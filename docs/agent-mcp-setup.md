@@ -11,7 +11,7 @@ Hostwren 可以让本机 AI Agent（Claude Code、Codex、DeepSeek Harness）访
 ## Claude Code
 
 ```bash
-claude mcp add orbit -- /Applications/Orbit.app/Contents/MacOS/orbit-mcp
+claude mcp add orbit -- /Applications/Hostwren.app/Contents/MacOS/orbit-mcp
 ```
 
 启动 Claude Code 后第一次调用 Hostwren 工具时，Hostwren 会弹出接入确认。批准后即可使用：
@@ -36,7 +36,7 @@ docker exec <container> cat /app/config.yml
 
 ```toml
 [mcp_servers.orbit]
-command = "/Applications/Orbit.app/Contents/MacOS/orbit-mcp"
+command = "/Applications/Hostwren.app/Contents/MacOS/orbit-mcp"
 ```
 
 ## DeepSeek Harness / 仅支持 shell 的 Agent
@@ -44,27 +44,27 @@ command = "/Applications/Orbit.app/Contents/MacOS/orbit-mcp"
 使用 Hostwren 内置 CLI：
 
 ```bash
-/Applications/Orbit.app/Contents/MacOS/orbit-cli auth --client "DeepSeek Harness"
+/Applications/Hostwren.app/Contents/MacOS/orbit-cli auth --client "DeepSeek Harness"
 # 按输出设置：
 export ORBIT_AGENT_SESSION=<sessionId>
 
-/Applications/Orbit.app/Contents/MacOS/orbit-cli servers
-/Applications/Orbit.app/Contents/MacOS/orbit-cli exec --server <服务器名> --mode read -- "docker ps -a"
-/Applications/Orbit.app/Contents/MacOS/orbit-cli exec --server <服务器名> --mode read -- "docker logs --tail 200 <container>"
+/Applications/Hostwren.app/Contents/MacOS/orbit-cli servers
+/Applications/Hostwren.app/Contents/MacOS/orbit-cli exec --server <服务器名> --mode read -- "docker ps -a"
+/Applications/Hostwren.app/Contents/MacOS/orbit-cli exec --server <服务器名> --mode read -- "docker logs --tail 200 <container>"
 
 # 第一次写操作会弹出 Hostwren 授权面板；授权后本会话对该服务器免问
-/Applications/Orbit.app/Contents/MacOS/orbit-cli exec --session <sessionId> --server <服务器名> --mode write -- "docker restart <container>"
+/Applications/Hostwren.app/Contents/MacOS/orbit-cli exec --session <sessionId> --server <服务器名> --mode write -- "docker restart <container>"
 
 # 长命令返回 jobId 后，用 job 子命令轮询或取消
-/Applications/Orbit.app/Contents/MacOS/orbit-cli job status --session <sessionId> --job <jobId>
-/Applications/Orbit.app/Contents/MacOS/orbit-cli job output --session <sessionId> --job <jobId> --cursor 0
-/Applications/Orbit.app/Contents/MacOS/orbit-cli job cancel --session <sessionId> --job <jobId>
+/Applications/Hostwren.app/Contents/MacOS/orbit-cli job status --session <sessionId> --job <jobId>
+/Applications/Hostwren.app/Contents/MacOS/orbit-cli job output --session <sessionId> --job <jobId> --cursor 0
+/Applications/Hostwren.app/Contents/MacOS/orbit-cli job cancel --session <sessionId> --job <jobId>
 
 # 持久 shell（写能力，首次需要写授权；保持 cd/环境变量）
-/Applications/Orbit.app/Contents/MacOS/orbit-cli shell open --session <sessionId> --server <服务器名>
-/Applications/Orbit.app/Contents/MacOS/orbit-cli shell exec --session <sessionId> --shell <shellId> -- "pwd; ls"
-/Applications/Orbit.app/Contents/MacOS/orbit-cli shell exec --session <sessionId> --shell <shellId> -- "docker exec -it <container> sh"
-/Applications/Orbit.app/Contents/MacOS/orbit-cli shell close --session <sessionId> --shell <shellId>
+/Applications/Hostwren.app/Contents/MacOS/orbit-cli shell open --session <sessionId> --server <服务器名>
+/Applications/Hostwren.app/Contents/MacOS/orbit-cli shell exec --session <sessionId> --shell <shellId> -- "pwd; ls"
+/Applications/Hostwren.app/Contents/MacOS/orbit-cli shell exec --session <sessionId> --shell <shellId> -- "docker exec -it <container> sh"
+/Applications/Hostwren.app/Contents/MacOS/orbit-cli shell close --session <sessionId> --shell <shellId>
 ```
 
 `orbit_exec` 在 `waitMs` 内没有结束时返回 `jobId`。MCP 客户端用 `orbit_job_status` 查看状态，用 `orbit_job_output` 从 `cursor` 开始读取增量输出，用 `orbit_job_cancel` 终止任务。CLI 调用可以传入 `--wait-ms` 控制等待时间。

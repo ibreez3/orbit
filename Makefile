@@ -1,5 +1,5 @@
-DMG_PATH ?= release/Orbit-local-AppleSilicon.dmg
-VOLUME_NAME ?= Orbit
+DMG_PATH ?= release/Hostwren-local-AppleSilicon.dmg
+VOLUME_NAME ?= Hostwren
 
 build-rs:
 	@./scripts/build-rust.sh

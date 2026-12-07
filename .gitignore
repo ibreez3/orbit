@@ -1,6 +1,7 @@
 # macOS
 .DS_Store
 *.local
+.idea/
 
 # Rust (orbit-rs native library)
 orbit-rs/target/

@@ -17,14 +17,14 @@
 
 ---
 
-Hostwren 把日常管理 Linux 服务器所需的工具集中到一个原生 macOS 应用里：SSH 终端、SFTP、远程编辑、资源监控、Docker、数据库、批量执行和 AI 辅助运维。界面基于 SwiftUI 与 AppKit，SSH、SFTP、存储和 AI Agent 网关由 Rust 核心实现，并以静态库方式链接进 App。
+Hostwren 把日常管理 Linux 服务器所需的工具集中到一个原生 macOS 应用里：SSH 终端、SFTP、远程编辑、资源监控、数据库、批量执行和 AI 辅助运维。界面基于 SwiftUI 与 AppKit，SSH、SFTP、存储和 AI Agent 网关由 Rust 核心实现，并以静态库方式链接进 App。
 
 Hostwren 面向每天需要操作多台服务器的开发者与运维人员：与其在终端、文件浏览器、监控面板和聊天窗口之间来回切换，不如把工作集中在一个专注的桌面应用里。
 
 ## 核心亮点
 
 - **原生实现，不是 Electron** —— SwiftUI/AppKit 界面 + Rust 核心，面向 Apple Silicon 打包。
-- **一个工作台覆盖日常运维** —— 终端标签页与分屏、SFTP、资源监控、Docker、数据库查询、批量执行、命令片段、跳板机和端口转发。
+- **一个工作台覆盖日常运维** —— 终端标签页与分屏、SFTP、资源监控、数据库查询、批量执行、命令片段、跳板机和端口转发。
 - **AI 能力可控** —— 内置兼容 OpenAI 接口的 AI 助手；可选开启 MCP/CLI 网关，让本机 AI Agent 经过 Hostwren 的授权与审计层执行命令。
 - **凭据留在本地** —— 密码和私钥使用 AES-256-GCM 加密，不会交给 AI Agent。
 
@@ -45,7 +45,6 @@ Hostwren 面向每天需要操作多台服务器的开发者与运维人员：�
 ### 监控与运维
 
 - 资源监控：CPU、内存、磁盘、网络、进程列表和 Swift Charts 趋势图。
-- Docker 管理：容器列表、状态、单容器 CPU/内存、日志，以及启动、停止、重启和删除。
 - 批量执行：跨多台服务器并发执行命令，支持超时、取消和逐台结果状态。
 - 命令片段：模板支持 `{{host}}`、`{{user}}`、`{{port}}`、`{{server_name}}` 和 `{{group}}` 变量。
 - 跳板机支持：通过堡垒机连接目标服务器，自动建立本地 TCP 转发。
@@ -86,7 +85,7 @@ Hostwren 可以把指定服务器开放给本机 AI Agent，例如 Claude Code�
 
 - macOS 13.0 或更高版本
 - Apple Silicon Mac（主要支持目标）
-- 资源监控与 Docker 功能面向 Linux 服务器
+- 资源监控功能面向 Linux 服务器
 
 开发环境：
 
@@ -97,7 +96,7 @@ Hostwren 可以把指定服务器开放给本机 AI Agent，例如 Claude Code�
 
 ## 安装
 
-Hostwren 原名 Orbit。仓库地址、`Orbit.app`、CLI 命令、Keychain 标识和 Sparkle 更新地址保持不变；现有配置无需迁移。
+Hostwren 原名 Orbit。如需更新 macOS 搜索中显示的名称，请退出应用，再到「应用程序」将现有的 `Orbit.app` 改名为 `Hostwren.app`。Sparkle 会沿用已安装的文件名。Bundle ID、凭据和设置继续兼容，使用旧绝对路径的 CLI 或 MCP 配置需要更新路径。
 
 前往 [GitHub Releases](https://github.com/ibreez3/orbit/releases) 下载最新版本。
 
@@ -106,10 +105,10 @@ Hostwren 原名 Orbit。仓库地址、`Orbit.app`、CLI 命令、Keychain 标�
 | `Orbit-v*-AppleSilicon.dmg` | 推荐的 Apple Silicon 安装包 |
 | `Orbit*.zip` | 可用时提供的压缩包 |
 
-发布版本使用临时签名（ad-hoc），暂未 Apple 公证。首次打开时，请右键点击 `Orbit.app`，选择「打开」，然后确认。也可以在终端执行：
+发布版本使用临时签名（ad-hoc），暂未 Apple 公证。首次打开时，请右键点击 `Hostwren.app`，选择「打开」，然后确认。也可以在终端执行：
 
 ```bash
-xattr -cr /Applications/Orbit.app
+xattr -cr /Applications/Hostwren.app
 ```
 
 ## 第一次连接
@@ -123,22 +122,22 @@ xattr -cr /Applications/Orbit.app
 Claude Code：
 
 ```bash
-claude mcp add orbit -- /Applications/Orbit.app/Contents/MacOS/orbit-mcp
+claude mcp add orbit -- /Applications/Hostwren.app/Contents/MacOS/orbit-mcp
 ```
 
 Codex（`~/.codex/config.toml`）：
 
 ```toml
 [mcp_servers.orbit]
-command = "/Applications/Orbit.app/Contents/MacOS/orbit-mcp"
+command = "/Applications/Hostwren.app/Contents/MacOS/orbit-mcp"
 ```
 
 不支持 MCP 的 Agent 可以直接使用 CLI：
 
 ```bash
-/Applications/Orbit.app/Contents/MacOS/orbit-cli auth --client "My Agent"
-/Applications/Orbit.app/Contents/MacOS/orbit-cli servers
-/Applications/Orbit.app/Contents/MacOS/orbit-cli exec --server "prod-1" --mode read -- "docker ps"
+/Applications/Hostwren.app/Contents/MacOS/orbit-cli auth --client "My Agent"
+/Applications/Hostwren.app/Contents/MacOS/orbit-cli servers
+/Applications/Hostwren.app/Contents/MacOS/orbit-cli exec --server "prod-1" --mode read -- "docker ps"
 ```
 
 需要修改状态时使用 `--mode write`。对某台服务器的第一次写操作会弹出一次授权面板，同一会话内的后续写操作复用该授权。长命令会返回 `jobId`，可用 `orbit-cli job status|output|cancel` 轮询或取消。
@@ -203,8 +202,8 @@ orbit/
 - SSH 在认证前校验主机公钥，直连、跳板机和经跳板机连接的目标分别校验。首次连接（包括升级前保存的服务器）需在 Hostwren 中核对并信任 SHA256 指纹；指纹变化默认阻止，核对新旧指纹并二次确认后才可替换。
 - 信任记录按主机地址和端口保存在本机数据库中，不依赖服务器名称或账号，也不自动导入 `~/.ssh/known_hosts`。确认后需手动重试连接或操作，不会自动重放命令。
 
-- 凭据使用 AES-256-GCM 本地加密，随机密钥保存在 macOS Keychain。旧凭据通过事务迁移；密钥不可用或密文损坏时保留原值并停止迁移。
-- 迁移加密数据需要匹配的 Keychain 密钥，详见[凭据恢复与 SFTP 行为](docs/credentials-and-sftp.md)。
+- 凭据使用 AES-256-GCM 本地加密，随机密钥保存在限制当前用户访问的本地 `orbit.key` 文件。旧凭据通过事务迁移；密钥不可用或密文损坏时保留原值并停止迁移。
+- 迁移加密数据需要匹配的 `orbit.key` 文件；已有系统密钥仅在首次迁移时读取，详见[凭据恢复与 SFTP 行为](docs/credentials-and-sftp.md)。
 - AI Agent 网关只监听本机 Unix socket，每个新 Agent 会话都需要显式批准。
 - 读命令不逐条确认；写命令需要绑定「Agent 会话 + 服务器」的授权。
 - 命令守卫和授权流程是安全辅助层，不是沙箱：如果命令本身暴露了远端敏感信息，Agent 仍可能把它带进自己的上下文。
