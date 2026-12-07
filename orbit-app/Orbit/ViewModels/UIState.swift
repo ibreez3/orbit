@@ -64,6 +64,7 @@ final class UIState: ObservableObject {
     @Published var spotlightQuery = ""
     @Published var dialogOpen = false
     @Published var cgDialogOpen = false
+    @Published var sshConfigImportOpen = false
     @Published var showQuitConfirmation = false
     @Published var pendingCloseTabId: String?
     @Published var assetTreeWidth: CGFloat
