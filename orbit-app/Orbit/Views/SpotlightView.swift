@@ -59,6 +59,10 @@ struct SpotlightView: View {
                 appState.closeSpotlight()
                 appState.openDialog()
             }),
+            ("从 SSH Config 导入…", "doc.text.magnifyingglass", {
+                appState.closeSpotlight()
+                appState.uiState.sshConfigImportOpen = true
+            }),
             ("添加数据库连接", "cylinder", {
                 appState.closeSpotlight()
                 appState.openDatabaseConnectionDialog()

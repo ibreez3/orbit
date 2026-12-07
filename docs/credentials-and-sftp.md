@@ -2,16 +2,16 @@
 
 ## 凭据存储与迁移
 
-Hostwren 将随机生成的 256 位 AES 密钥保存到 macOS 登录 Keychain，service 为 `com.orbit.terminal.credentials.v2`、account 为 `master-key`。服务器密码、私钥内容、私钥口令、凭据组和数据库密码使用新的 `ORB2:` 格式加密；AI API Key 也加密后写入偏好设置。内存中的连接信息仍按需解密使用。
+Hostwren 使用随机生成的 256 位密钥和 AES-256-GCM 加密服务器密码、私钥、私钥口令、凭据组、数据库密码与 AI API Key。数据库仍使用 `ORB2:` 密文；密钥保存在数据库旁边的 `orbit.key`，不再依赖系统凭据库进行日常读写。
 
-首次启动会验证 Keychain 密钥，迁移旧明文和 ORB1 凭据。数据库中的全部凭据迁移在一个 SQLite 事务中完成，并验证新密文可解密；任何错误都会回滚全部凭据改动。已迁移的字段不重复加密。AI 配置单独处理，仅在加解密与序列化均成功后替换旧配置。
-
-- Keychain 锁定或拒绝访问：解锁登录钥匙串并允许 Hostwren 访问，然后重启应用重试。不会回退到明文存储。
-- 已迁移数据库的密钥丢失：不会创建替代密钥覆盖旧数据。恢复原 Keychain 条目或匹配的整套备份，再重试；只有数据库文件不能恢复 ORB2 凭据。
-- ORB1 解密失败：保留原值并停止迁移。旧格式依赖原 Mac 的 hostname，须在原环境恢复或使用原始备份；不会把无法解密的密文当作密码继续使用。
-- 密文损坏：保留原数据，恢复有效备份后重试。不要为了消除错误删除数据库或 Keychain 条目。
-- 成功迁移后不支持用旧版 Hostwren 读写新密文。需要回退版本时，应恢复升级前数据库与相应设置备份。
-- 原有“导出配置”仍是明确提示的明文导出功能；Keychain 本地加密不改变该功能，导出文件需要单独妥善保管。
+- macOS：`~/Library/Application Support/orbit/orbit.key`，文件权限为 `0600`，仅当前用户可读写。
+- Windows：`%LOCALAPPDATA%\com.orbit.terminal.windows\orbit.key`，使用不继承的 ACL，仅文件所有者和 SYSTEM 可访问。
+- 新安装直接创建密钥文件，不访问 Keychain 或 Windows Credential Manager。密钥完整写入并同步后才以不覆盖方式发布，多个进程启动不会替换已有密钥。
+- 已有加密数据库但没有密钥文件时，仅为兼容迁移读取旧系统密钥（macOS service `com.orbit.terminal.credentials.v2` / account `master-key`；Windows target `com.orbit.terminal.credentials.v2/master-key`）。原密钥写入文件后，现有密文无需重加密。迁移可能需要一次系统授权；旧系统密钥不会自动删除。
+- 密钥文件存在时优先使用文件。损坏文件、错误密钥或旧密钥不可用都会停止启动，不生成替代密钥，不覆盖原凭据。迁移失败后恢复正确文件或解锁旧系统凭据库，再重试。
+- 备份与迁移需要同时保存数据库、`orbit.key` 和相关配置。只有数据库不能恢复凭据；如果数据库与密钥同时泄露，加密无法保护密码。本地文件方案不能防止当前用户权限下的其他程序读取。
+- 旧明文与 ORB1 的数据库迁移仍在 SQLite 事务中验证和完成，失败回滚；ORB1 仍需要原 hostname。AI 配置仅在加解密与序列化均成功后替换。
+- 配置导出若选择包含凭据，仍是明文导出，需要单独保管。旧版本仍依赖系统密钥；新安装的文件密钥不支持直接降级到旧版本。
 
 ## SFTP 行为
 
@@ -32,7 +32,7 @@ Hostwren 将随机生成的 256 位 AES 密钥保存到 macOS 登录 Keychain，
 ```bash
 cargo test --manifest-path orbit-rs/Cargo.toml --lib
 cargo test --manifest-path orbit-rs/Cargo.toml host_key::sshd_tests -- --ignored
-cargo test --manifest-path orbit-rs/Cargo.toml native_keychain_roundtrip -- --ignored
+cargo test --manifest-path orbit-rs/Cargo.toml credential_file::tests
 ```
 
-第二条命令创建临时本机 SSH 服务和测试密钥，验证直连、跳板机及 SFTP 上传、下载、覆盖、取消与临时文件清理。第三条命令只创建并删除唯一命名的测试 Keychain 条目，不修改已有条目。
+第二条命令创建临时本机 SSH 服务和测试密钥，验证直连、跳板机及 SFTP 上传、下载、覆盖、取消与临时文件清理。第三条命令验证密钥文件权限、旧密钥迁移、损坏保护和并发创建，只使用临时测试目录。

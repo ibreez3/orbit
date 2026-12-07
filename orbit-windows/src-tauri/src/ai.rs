@@ -10,12 +10,27 @@ use crate::{error, AppState};
 #[derive(Default)]
 pub struct Requests(pub Mutex<HashMap<String, oneshot::Sender<()>>>);
 
-#[derive(Default, Serialize, Deserialize)]
+fn default_true() -> bool { true }
+
+#[derive(Serialize, Deserialize)]
 pub struct Config {
     pub endpoint: String,
     pub model: String,
     #[serde(default)]
     pub api_key: String,
+    #[serde(default = "default_true")]
+    pub redact_secrets: bool,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            endpoint: String::new(),
+            model: String::new(),
+            api_key: String::new(),
+            redact_secrets: true,
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -28,7 +43,7 @@ fn load(state: &AppState) -> Result<Config, String> {
 #[tauri::command]
 pub fn ai_config(state: State<'_, AppState>) -> Result<Value, String> {
     let config = load(&state)?;
-    Ok(json!({"endpoint":config.endpoint, "model":config.model, "has_key":!config.api_key.is_empty()}))
+    Ok(json!({"endpoint":config.endpoint, "model":config.model, "has_key":!config.api_key.is_empty(), "redact_secrets":config.redact_secrets}))
 }
 
 #[tauri::command]
@@ -63,6 +78,17 @@ pub async fn ai_chat(state: State<'_, AppState>, requests: State<'_, Requests>, 
         if active.contains_key(&id) { return Err("请求已存在".into()); }
         active.insert(id.clone(), cancel);
     }
+    let messages: Vec<Message> = if config.redact_secrets {
+        messages
+            .into_iter()
+            .map(|m| Message {
+                role: m.role,
+                content: orbit_core::redact::redact_text(&m.content).text,
+            })
+            .collect()
+    } else {
+        messages
+    };
     let result = tokio::select! {
         _ = cancelled => Err("已取消生成".into()),
         result = stream(config, messages, output) => result,
@@ -141,7 +167,7 @@ mod tests {
             if let tauri::ipc::InvokeResponseBody::Json(text) = body { captured.lock().unwrap().push(serde_json::from_str::<String>(&text).unwrap()); }
             Ok(())
         });
-        let result = stream(Config { endpoint: format!("http://{address}/v1"), model: "fixture-model".into(), api_key: String::new() }, vec![Message { role: "user".into(), content: "测试".into() }], output).await.unwrap();
+        let result = stream(Config { endpoint: format!("http://{address}/v1"), model: "fixture-model".into(), api_key: String::new(), redact_secrets: true }, vec![Message { role: "user".into(), content: "测试".into() }], output).await.unwrap();
         server.join().unwrap();
         assert_eq!(result, "中文输出"); assert_eq!(received.lock().unwrap().concat(), result);
     }

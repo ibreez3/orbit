@@ -71,7 +71,8 @@ impl DatabaseManager {
                     }
                     _ => return Err(anyhow!("Unsupported database engine")),
                 };
-                agent_query_result(result)?
+                let redact_secrets = args["redact_secrets"].as_bool().unwrap_or(true);
+                agent_query_result(result, redact_secrets)?
             }
             "database.query" => serde_json::to_value(Self::execute_in_database(db, pool, text("id")?, &serde_json::from_value(args["input"].clone())?, database_name)?)?,
             "database.export_table" => {
@@ -367,14 +368,38 @@ impl DatabaseManager {
     }
 }
 
-fn agent_query_result(mut result: QueryResult) -> Result<serde_json::Value> {
+fn agent_query_result(mut result: QueryResult, redact_secrets: bool) -> Result<serde_json::Value> {
     const MAX_BYTES: usize = 256 * 1024;
     let mut bytes = serde_json::to_vec(&result.columns)?.len();
     if bytes >= MAX_BYTES {
         return Err(anyhow!("Column names exceed the result size limit"));
     }
+    let sensitive_cols: Vec<bool> = result
+        .columns
+        .iter()
+        .map(|col| crate::redact::is_sensitive_column_name(col))
+        .collect();
+    let mut redaction_count = 0usize;
     let mut count = 0;
-    for row in result.rows.iter().take(AGENT_MAX_ROWS) {
+    for row in result.rows.iter_mut().take(AGENT_MAX_ROWS) {
+        if redact_secrets {
+            for (idx, cell) in row.iter_mut().enumerate() {
+                if let Some(value) = cell.as_mut() {
+                    if sensitive_cols.get(idx).copied().unwrap_or(false)
+                        && !crate::redact::is_placeholder(value)
+                    {
+                        *value = "[REDACTED:SECRET]".to_string();
+                        redaction_count += 1;
+                    } else {
+                        let out = crate::redact::redact_text(value);
+                        if out.summary.redacted {
+                            *value = out.text;
+                            redaction_count += out.summary.count;
+                        }
+                    }
+                }
+            }
+        }
         bytes += serde_json::to_vec(row)?.len() + 1;
         if bytes > MAX_BYTES {
             break;
@@ -383,10 +408,14 @@ fn agent_query_result(mut result: QueryResult) -> Result<serde_json::Value> {
     }
     let truncated = count < result.rows.len();
     result.rows.truncate(count);
-    Ok(serde_json::json!({
+    let mut payload = serde_json::json!({
         "columns": result.columns, "rows": result.rows,
         "elapsedMs": result.elapsed_ms, "truncated": truncated,
-    }))
+    });
+    if redaction_count > 0 {
+        payload["redactionCount"] = serde_json::json!(redaction_count);
+    }
+    Ok(payload)
 }
 
 fn scoped_connection(mut connection: DatabaseConnection, database_name: Option<&str>) -> Result<DatabaseConnection> {
@@ -599,14 +628,34 @@ mod tests {
         let mut result = QueryResult::empty_message("", 0, 10);
         result.columns = vec!["n".into()];
         result.rows = vec![vec![None]; AGENT_MAX_ROWS + 1];
-        let limited = agent_query_result(result.clone()).unwrap();
+        let limited = agent_query_result(result.clone(), true).unwrap();
         assert_eq!(limited["rows"].as_array().unwrap().len(), AGENT_MAX_ROWS);
         assert!(limited["rows"][0][0].is_null());
         assert_eq!(limited["truncated"], true);
         result.rows.truncate(1);
-        assert_eq!(agent_query_result(result.clone()).unwrap()["truncated"], false);
+        assert_eq!(agent_query_result(result.clone(), true).unwrap()["truncated"], false);
         result.rows.push(vec![Some("x".repeat(256 * 1024))]);
-        assert_eq!(agent_query_result(result).unwrap()["rows"], serde_json::json!([[null]]));
+        assert_eq!(agent_query_result(result, true).unwrap()["rows"], serde_json::json!([[null]]));
+    }
+
+    #[test]
+    fn agent_result_redacts_sensitive_columns_and_embedded_secrets() {
+        let mut result = QueryResult::empty_message("", 0, 5);
+        result.columns = vec!["username".into(), "password_hash".into(), "notes".into()];
+        result.rows = vec![vec![
+            Some("alice".into()),
+            Some("s3cr3t_raw_value".into()),
+            Some("dsn=postgres://app:dbpass123@10.0.0.9:5432/app".into()),
+        ]];
+        let redacted = agent_query_result(result.clone(), true).unwrap();
+        assert_eq!(redacted["rows"][0][0], "alice");
+        assert_eq!(redacted["rows"][0][1], "[REDACTED:SECRET]");
+        assert_eq!(redacted["rows"][0][2], "dsn=postgres://app:[REDACTED:URL_SECRET]@10.0.0.9:5432/app");
+        assert_eq!(redacted["redactionCount"], 2);
+
+        let raw = agent_query_result(result, false).unwrap();
+        assert_eq!(raw["rows"][0][1], "s3cr3t_raw_value");
+        assert!(raw.get("redactionCount").is_none());
     }
 
     fn mysql_connection(database: &str) -> DatabaseConnection {

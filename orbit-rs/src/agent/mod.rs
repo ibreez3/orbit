@@ -8,6 +8,7 @@ use serde::Serialize;
 
 use crate::db::Database;
 use crate::models::Server;
+use crate::redact::{redact_text, StreamingRedactor};
 use crate::transport;
 use crate::transport::SessionPool;
 
@@ -27,6 +28,8 @@ pub struct AgentExecOutput {
     pub job_id: Option<String>,
     pub mode: String,
     pub escalated: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub redaction_count: Option<usize>,
 }
 
 /// Truncates a string to at most `limit` bytes without splitting a UTF-8
@@ -122,11 +125,17 @@ pub fn exec_agent_command(
                 channel.exit_status().unwrap_or(-1)
             };
 
+            let raw_stdout = String::from_utf8_lossy(&stdout).into_owned();
+            let raw_stderr = String::from_utf8_lossy(&stderr).into_owned();
+            let red_out = redact_text(&raw_stdout);
+            let red_err = redact_text(&raw_stderr);
+            let total_redactions = red_out.summary.count + red_err.summary.count;
+
             Ok(AgentExecOutput {
                 status: if timed_out { "timed_out" } else { "completed" }.to_string(),
                 server_id: server.id.clone(),
-                stdout: String::from_utf8_lossy(&stdout).into_owned(),
-                stderr: String::from_utf8_lossy(&stderr).into_owned(),
+                stdout: red_out.text,
+                stderr: red_err.text,
                 exit_code,
                 duration_ms: started.elapsed().as_millis() as u64,
                 truncated,
@@ -135,6 +144,7 @@ pub fn exec_agent_command(
                 job_id: None,
                 mode: "read".to_string(),
                 escalated: false,
+                redaction_count: if total_redactions > 0 { Some(total_redactions) } else { None },
             })
         })();
 
@@ -223,6 +233,11 @@ struct AgentJobInner {
     stdout_bytes: usize,
     stderr_bytes: usize,
     finished_at: Option<Instant>,
+    redact_secrets: bool,
+    stdout_redactor: StreamingRedactor,
+    stderr_redactor: StreamingRedactor,
+    combined_redactor: StreamingRedactor,
+    redaction_count: usize,
 }
 
 pub struct AgentJob {
@@ -240,6 +255,8 @@ pub struct AgentJobStatusDto {
     pub exit_code: Option<i32>,
     pub duration_ms: u64,
     pub truncated: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub redaction_count: Option<usize>,
 }
 
 #[derive(Serialize)]
@@ -250,10 +267,12 @@ pub struct AgentJobOutputDto {
     pub next_cursor: usize,
     pub eof: bool,
     pub truncated: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub redaction_count: Option<usize>,
 }
 
 impl AgentJob {
-    fn new(id: String, max_bytes: usize) -> Self {
+    fn new(id: String, max_bytes: usize, redact_secrets: bool) -> Self {
         Self {
             id,
             started: Instant::now(),
@@ -267,6 +286,11 @@ impl AgentJob {
                 stdout_bytes: 0,
                 stderr_bytes: 0,
                 finished_at: None,
+                redact_secrets,
+                stdout_redactor: StreamingRedactor::new(),
+                stderr_redactor: StreamingRedactor::new(),
+                combined_redactor: StreamingRedactor::new(),
+                redaction_count: 0,
             }),
         }
     }
@@ -285,22 +309,66 @@ impl AgentJob {
     fn push_stdout(&self, bytes: &[u8]) {
         if let Ok(mut inner) = self.inner.lock() {
             inner.stdout_bytes += bytes.len();
-            inner.stdout.push(bytes);
-            inner.combined.push(bytes);
+            if inner.redact_secrets {
+                let text = String::from_utf8_lossy(bytes);
+                let (out_text, out_summary) = inner.stdout_redactor.push(&text);
+                if !out_text.is_empty() {
+                    inner.stdout.push(out_text.as_bytes());
+                }
+                inner.redaction_count += out_summary.count;
+                let (comb_text, _) = inner.combined_redactor.push(&text);
+                if !comb_text.is_empty() {
+                    inner.combined.push(comb_text.as_bytes());
+                }
+            } else {
+                inner.stdout.push(bytes);
+                inner.combined.push(bytes);
+            }
         }
     }
 
     fn push_stderr(&self, bytes: &[u8]) {
         if let Ok(mut inner) = self.inner.lock() {
             inner.stderr_bytes += bytes.len();
-            inner.stderr.push(bytes);
-            inner.combined.push(bytes);
+            if inner.redact_secrets {
+                let text = String::from_utf8_lossy(bytes);
+                let (err_text, err_summary) = inner.stderr_redactor.push(&text);
+                if !err_text.is_empty() {
+                    inner.stderr.push(err_text.as_bytes());
+                }
+                inner.redaction_count += err_summary.count;
+                let (comb_text, _) = inner.combined_redactor.push(&text);
+                if !comb_text.is_empty() {
+                    inner.combined.push(comb_text.as_bytes());
+                }
+            } else {
+                inner.stderr.push(bytes);
+                inner.combined.push(bytes);
+            }
         }
     }
 
     fn finish(&self, state: AgentJobState, exit_code: Option<i32>) {
         if let Ok(mut inner) = self.inner.lock() {
             if inner.state == AgentJobState::Running {
+                if inner.redact_secrets {
+                    let (out_tail, out_summary) = inner.stdout_redactor.finish();
+                    if !out_tail.is_empty() {
+                        inner.stdout.push(out_tail.as_bytes());
+                    }
+                    inner.redaction_count += out_summary.count;
+
+                    let (err_tail, err_summary) = inner.stderr_redactor.finish();
+                    if !err_tail.is_empty() {
+                        inner.stderr.push(err_tail.as_bytes());
+                    }
+                    inner.redaction_count += err_summary.count;
+
+                    let (comb_tail, _) = inner.combined_redactor.finish();
+                    if !comb_tail.is_empty() {
+                        inner.combined.push(comb_tail.as_bytes());
+                    }
+                }
                 inner.state = state;
                 inner.exit_code = exit_code;
                 inner.finished_at = Some(Instant::now());
@@ -333,7 +401,7 @@ impl AgentJob {
     }
 
     pub fn status_dto(&self) -> AgentJobStatusDto {
-        let (state, exit_code, duration_ms, truncated) = match self.inner.lock() {
+        let (state, exit_code, duration_ms, truncated, redaction_count) = match self.inner.lock() {
             Ok(inner) => {
                 let duration = inner
                     .finished_at
@@ -345,9 +413,10 @@ impl AgentJob {
                     inner.exit_code,
                     duration,
                     inner.combined.is_truncated(),
+                    if inner.redaction_count > 0 { Some(inner.redaction_count) } else { None },
                 )
             }
-            Err(_) => (AgentJobState::Failed, None, 0, false),
+            Err(_) => (AgentJobState::Failed, None, 0, false, None),
         };
         AgentJobStatusDto {
             job_id: self.id.clone(),
@@ -355,6 +424,7 @@ impl AgentJob {
             exit_code,
             duration_ms,
             truncated,
+            redaction_count,
         }
     }
 
@@ -369,6 +439,7 @@ impl AgentJob {
                     next_cursor,
                     eof,
                     truncated: inner.combined.is_truncated(),
+                    redaction_count: if inner.redaction_count > 0 { Some(inner.redaction_count) } else { None },
                 }
             }
             Err(_) => AgentJobOutputDto {
@@ -377,12 +448,13 @@ impl AgentJob {
                 next_cursor: cursor,
                 eof: true,
                 truncated: false,
+                redaction_count: None,
             },
         }
     }
 
     pub fn completed_output(&self, server_id: &str) -> AgentExecOutput {
-        let (state, exit_code, stdout, stderr, truncated, stdout_bytes, stderr_bytes, duration_ms) =
+        let (state, exit_code, stdout, stderr, truncated, stdout_bytes, stderr_bytes, duration_ms, redaction_count) =
             match self.inner.lock() {
                 Ok(inner) => (
                     inner.state,
@@ -397,6 +469,7 @@ impl AgentJob {
                         .unwrap_or_else(Instant::now)
                         .duration_since(self.started)
                         .as_millis() as u64,
+                    if inner.redaction_count > 0 { Some(inner.redaction_count) } else { None },
                 ),
                 Err(_) => (
                     AgentJobState::Failed,
@@ -407,6 +480,7 @@ impl AgentJob {
                     0,
                     0,
                     0,
+                    None,
                 ),
             };
         AgentExecOutput {
@@ -422,6 +496,7 @@ impl AgentJob {
             job_id: None,
             mode: "read".to_string(),
             escalated: false,
+            redaction_count,
         }
     }
 }
@@ -466,8 +541,19 @@ pub fn start_agent_job(
     timeout_ms: u32,
     max_bytes: usize,
 ) -> (String, Arc<AgentJob>) {
+    start_agent_job_with_redaction(server, db_path, command, timeout_ms, max_bytes, true)
+}
+
+pub fn start_agent_job_with_redaction(
+    server: Server,
+    db_path: String,
+    command: String,
+    timeout_ms: u32,
+    max_bytes: usize,
+    redact_secrets: bool,
+) -> (String, Arc<AgentJob>) {
     let id = uuid::Uuid::new_v4().to_string();
-    let job = Arc::new(AgentJob::new(id.clone(), max_bytes));
+    let job = Arc::new(AgentJob::new(id.clone(), max_bytes, redact_secrets));
     let worker = job.clone();
     std::thread::spawn(move || {
         run_agent_job(worker, server, db_path, command, timeout_ms);
@@ -587,11 +673,38 @@ mod tests {
     fn job_registry_keeps_a_bounded_number_of_finished_jobs() {
         let mut registry = super::AgentJobRegistry::new();
         for index in 0..600 {
-            let job = std::sync::Arc::new(super::AgentJob::new(format!("job-{index}"), 1024));
+            let job = std::sync::Arc::new(super::AgentJob::new(format!("job-{index}"), 1024, true));
             job.finish(super::AgentJobState::Completed, Some(0));
             registry.insert(job);
         }
         assert!(registry.len() <= 512);
+    }
+
+    #[test]
+    fn job_redacts_streamed_secrets_across_chunks_and_reports_count() {
+        let job = super::AgentJob::new("job-redact".into(), 4096, true);
+        job.push_stdout(b"DATABASE_URL=postgres://admin:S3cr3t");
+        let early = job.output_dto(0);
+        assert_eq!(early.chunk, "");
+        job.push_stdout(b"Pass@10.0.0.2:5432/prod\n");
+        let mid = job.output_dto(0);
+        assert!(mid.chunk.contains("postgres://admin:[REDACTED:URL_SECRET]@10.0.0.2:5432/prod"));
+        assert!(!mid.chunk.contains("S3cr3tPass"));
+        job.push_stderr(b"Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.abcdef123456");
+        job.finish(super::AgentJobState::Completed, Some(0));
+        let done = job.completed_output("srv-1");
+        assert!(done.stderr.contains("Authorization: Bearer [REDACTED:AUTH_TOKEN]"));
+        assert_eq!(done.redaction_count, Some(2));
+    }
+
+    #[test]
+    fn job_allows_disabling_redaction_when_explicitly_off() {
+        let job = super::AgentJob::new("job-raw".into(), 4096, false);
+        job.push_stdout(b"DB_PASSWORD=plainsecret\n");
+        job.finish(super::AgentJobState::Completed, Some(0));
+        let done = job.completed_output("srv-1");
+        assert_eq!(done.stdout, "DB_PASSWORD=plainsecret\n");
+        assert_eq!(done.redaction_count, None);
     }
 
     #[test]

@@ -2,9 +2,51 @@ use crate::db::Database;
 use crate::models::{FileEntry, Server};
 use crate::ssh;
 use crate::transport;
-use anyhow::Result;
+use anyhow::{anyhow, bail, Result};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use ssh2::Sftp;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
 use tracing::{error, info};
+
+pub const DEFAULT_MAX_TEXT_FILE_BYTES: u64 = 2 * 1024 * 1024;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteTextDocument {
+    pub path: String,
+    pub content: String,
+    pub sha256: String,
+    pub size: u64,
+    pub permissions: Option<u32>,
+    pub mtime: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveRemoteTextRequest {
+    pub path: String,
+    pub content: String,
+    pub expected_sha256: Option<String>,
+    #[serde(default)]
+    pub allow_in_place_fallback: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum SaveRemoteTextOutcome {
+    Saved {
+        sha256: String,
+        size: u64,
+        mtime: Option<u64>,
+    },
+    Conflict {
+        remote_sha256: String,
+        remote_size: u64,
+        remote_mtime: Option<u64>,
+    },
+}
 
 pub type ProgressCallback = Box<dyn Fn(u64, u64) + Send + Sync>;
 
@@ -108,6 +150,139 @@ impl SftpManager {
         })
     }
 
+    pub fn read_text_document(
+        pool: &transport::SessionPool,
+        server: &Server,
+        db: &Database,
+        path: &str,
+        max_size: u64,
+    ) -> Result<RemoteTextDocument> {
+        let limit = if max_size == 0 { DEFAULT_MAX_TEXT_FILE_BYTES } else { max_size };
+        info!(target: "orbit::sftp", server = %server.name, path, max_size = limit, "read_text_document start");
+        Self::with_sftp(pool, server, db, |sftp| {
+            let (bytes, stat) = read_sftp_bytes_capped(sftp, Path::new(path), limit)?;
+            let content = validate_utf8_text(&bytes)?;
+            let sha256 = sha256_hex(&bytes);
+            Ok(RemoteTextDocument {
+                path: path.to_string(),
+                content,
+                sha256,
+                size: bytes.len() as u64,
+                permissions: stat.perm.map(|mode| mode & 0o777),
+                mtime: stat.mtime,
+            })
+        })
+    }
+
+    pub fn save_text_document(
+        pool: &transport::SessionPool,
+        server: &Server,
+        db: &Database,
+        request: &SaveRemoteTextRequest,
+    ) -> Result<SaveRemoteTextOutcome> {
+        info!(target: "orbit::sftp", server = %server.name, path = %request.path, content_len = request.content.len(), "save_text_document start");
+        let payload = request.content.as_bytes();
+        let new_sha = sha256_hex(payload);
+
+        Self::with_sftp(pool, server, db, |sftp| {
+            let target = Path::new(&request.path);
+            let existing = match sftp.stat(target) {
+                Ok(stat) => Some(stat),
+                Err(err) if err.code() == ssh2::ErrorCode::SFTP(2) => None,
+                Err(err) => return Err(err.into()),
+            };
+
+            if let Some(ref stat) = existing {
+                if !stat.is_file() {
+                    bail!("目标路径不是普通文件，无法写入");
+                }
+                if let Some(ref expected) = request.expected_sha256 {
+                    if stat.size.unwrap_or(0) > DEFAULT_MAX_TEXT_FILE_BYTES {
+                        return Ok(SaveRemoteTextOutcome::Conflict {
+                            remote_sha256: String::new(),
+                            remote_size: stat.size.unwrap_or(0),
+                            remote_mtime: stat.mtime,
+                        });
+                    }
+                    let (current_bytes, current_stat) =
+                        read_sftp_bytes_capped(sftp, target, DEFAULT_MAX_TEXT_FILE_BYTES)?;
+                    let current_sha = sha256_hex(&current_bytes);
+                    if current_sha != *expected {
+                        return Ok(SaveRemoteTextOutcome::Conflict {
+                            remote_sha256: current_sha,
+                            remote_size: current_bytes.len() as u64,
+                            remote_mtime: current_stat.mtime,
+                        });
+                    }
+                }
+            }
+
+            let perm = existing
+                .as_ref()
+                .and_then(|s| s.perm)
+                .map(|m| m & 0o777)
+                .unwrap_or(0o644);
+            let temp_path = remote_temp_path(&request.path)?;
+
+            match sftp.open_mode(
+                &temp_path,
+                ssh2::OpenFlags::WRITE | ssh2::OpenFlags::CREATE | ssh2::OpenFlags::EXCLUSIVE,
+                perm as i32,
+                ssh2::OpenType::File,
+            ) {
+                Ok(mut tmp_file) => {
+                    let write_res = (|| -> Result<()> {
+                        tmp_file.write_all(payload)?;
+                        tmp_file.flush()?;
+                        tmp_file.setstat(ssh2::FileStat {
+                            size: None,
+                            uid: None,
+                            gid: None,
+                            perm: Some(perm),
+                            atime: None,
+                            mtime: None,
+                        })?;
+                        tmp_file.close()?;
+                        let rename_res = sftp.rename(
+                            &temp_path,
+                            target,
+                            Some(ssh2::RenameFlags::OVERWRITE | ssh2::RenameFlags::ATOMIC),
+                        );
+                        if rename_res.is_err() {
+                            sftp.rename(&temp_path, target, Some(ssh2::RenameFlags::OVERWRITE))?;
+                        }
+                        Ok(())
+                    })();
+                    if write_res.is_err() {
+                        let _ = sftp.unlink(&temp_path);
+                    }
+                    write_res?;
+                }
+                Err(tmp_err) => {
+                    if !request.allow_in_place_fallback {
+                        bail!("无法在同目录创建原子保存临时文件（可能目录只读）: {}", tmp_err);
+                    }
+                    let mut direct = sftp.open_mode(
+                        target,
+                        ssh2::OpenFlags::WRITE | ssh2::OpenFlags::CREATE | ssh2::OpenFlags::TRUNCATE,
+                        perm as i32,
+                        ssh2::OpenType::File,
+                    )?;
+                    direct.write_all(payload)?;
+                    direct.flush()?;
+                    direct.close()?;
+                }
+            }
+
+            let updated_mtime = sftp.stat(target).ok().and_then(|s| s.mtime);
+            Ok(SaveRemoteTextOutcome::Saved {
+                sha256: new_sha,
+                size: payload.len() as u64,
+                mtime: updated_mtime,
+            })
+        })
+    }
+
     pub fn read_text_file(
         pool: &transport::SessionPool,
         server: &Server,
@@ -115,33 +290,8 @@ impl SftpManager {
         path: &str,
         max_size: u64,
     ) -> Result<String> {
-        info!(target: "orbit::sftp", server = %server.name, path, max_size, "🔵 read_text_file 开始");
-        let escaped = path.replace("'", "'\\''");
-        let size_cmd = format!("stat -c%s '{}' 2>/dev/null || echo 0", escaped);
-        let size_output = ssh::SshManager::exec_command(pool, server, db, &size_cmd)
-            .map_err(|e| {
-                error!(target: "orbit::sftp", server = %server.name, path, error = %e, "stat 命令执行失败");
-                e
-            })?;
-        let size: u64 = size_output.trim().parse().unwrap_or(0);
-        info!(target: "orbit::sftp", server = %server.name, path, size, "stat 结果");
-        if size > max_size {
-            error!(target: "orbit::sftp", server = %server.name, path, size, max_size, "文件过大");
-            return Err(anyhow::anyhow!(
-                "文件过大 ({} 字节)，超过限制 ({} 字节)",
-                size,
-                max_size
-            ));
-        }
-        let read_cmd = format!("head -c {} '{}' 2>/dev/null", max_size, escaped);
-        info!(target: "orbit::sftp", server = %server.name, path, cmd = %read_cmd, "执行 head 命令");
-        let content = ssh::SshManager::exec_command(pool, server, db, &read_cmd)
-            .map_err(|e| {
-                error!(target: "orbit::sftp", server = %server.name, path, error = %e, "head 命令执行失败");
-                e
-            })?;
-        info!(target: "orbit::sftp", server = %server.name, path, size, content_len = content.len(), "✅ read_text_file 完成");
-        Ok(content)
+        let doc = Self::read_text_document(pool, server, db, path, max_size)?;
+        Ok(doc.content)
     }
 
     pub fn write_text_file(
@@ -151,16 +301,17 @@ impl SftpManager {
         path: &str,
         content: &str,
     ) -> Result<()> {
-        info!(target: "orbit::sftp", server = %server.name, path, content_len = content.len(), "🔵 write_text_file 开始");
-        let escaped = path.replace("'", "'\\''");
-        let encoded = shell_encode(content);
-        let cmd = format!("printf '%s' '{}' > '{}'", encoded, escaped);
-        ssh::SshManager::exec_command(pool, server, db, &cmd)
-            .map_err(|e| {
-                error!(target: "orbit::sftp", server = %server.name, path, error = %e, "printf 写入失败");
-                e
-            })?;
-        info!(target: "orbit::sftp", server = %server.name, path, "✅ write_text_file 完成");
+        let _ = Self::save_text_document(
+            pool,
+            server,
+            db,
+            &SaveRemoteTextRequest {
+                path: path.to_string(),
+                content: content.to_string(),
+                expected_sha256: None,
+                allow_in_place_fallback: true,
+            },
+        )?;
         Ok(())
     }
 
@@ -185,17 +336,105 @@ impl SftpManager {
     }
 }
 
-fn shell_encode(s: &str) -> String {
-    s.replace('\'', "'\\''")
+fn read_sftp_bytes_capped(sftp: &Sftp, path: &Path, max_size: u64) -> Result<(Vec<u8>, ssh2::FileStat)> {
+    let stat = sftp.stat(path)?;
+    if !stat.is_file() {
+        bail!("目标路径不是普通文件");
+    }
+    if let Some(size) = stat.size {
+        if size > max_size {
+            bail!("文件过大 ({} 字节)，超过限制 ({} 字节)", size, max_size);
+        }
+    }
+    let mut file = sftp.open(path)?;
+    let mut data = Vec::with_capacity(stat.size.unwrap_or(0).min(max_size) as usize);
+    let mut chunk = [0u8; 32 * 1024];
+    loop {
+        let n = file.read(&mut chunk)?;
+        if n == 0 {
+            break;
+        }
+        if (data.len() as u64) + (n as u64) > max_size {
+            bail!("文件过大，读取超过限制 ({} 字节)", max_size);
+        }
+        data.extend_from_slice(&chunk[..n]);
+    }
+    Ok((data, stat))
+}
+
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    let digest = hasher.finalize();
+    let mut out = String::with_capacity(64);
+    for b in digest {
+        use std::fmt::Write as _;
+        let _ = write!(&mut out, "{:02x}", b);
+    }
+    out
+}
+
+pub fn validate_utf8_text(bytes: &[u8]) -> Result<String> {
+    if bytes.contains(&0) {
+        bail!("检测到二进制文件（包含 NUL 字节），不支持文本编辑");
+    }
+    std::str::from_utf8(bytes)
+        .map(str::to_string)
+        .map_err(|_| anyhow!("文件不是有效的 UTF-8 文本，无法以文本方式编辑"))
+}
+
+pub fn remote_temp_path(path: &str) -> Result<PathBuf> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() || trimmed.ends_with('/') {
+        bail!("无效的远程文件路径");
+    }
+    let name = format!(".hostwren-tmp-{}", uuid::Uuid::new_v4().simple());
+    if let Some(pos) = trimmed.rfind('/') {
+        let parent = if pos == 0 { "/" } else { &trimmed[..pos] };
+        let combined = if parent == "/" {
+            format!("/{name}")
+        } else {
+            format!("{parent}/{name}")
+        };
+        Ok(PathBuf::from(combined))
+    } else {
+        Ok(PathBuf::from(name))
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::shell_encode;
+    use super::*;
 
     #[test]
-    fn shell_encode_preserves_percent_in_content() {
-        assert_eq!(shell_encode("100% done"), "100% done");
-        assert_eq!(shell_encode("it's"), "it'\\''s");
+    fn validates_utf8_and_rejects_binary_nul() {
+        assert_eq!(validate_utf8_text(b"hello\nworld").unwrap(), "hello\nworld");
+        assert!(validate_utf8_text(b"abc\0def").is_err());
+        assert!(validate_utf8_text(&[0xff, 0xfe]).is_err());
+    }
+
+    #[test]
+    fn computes_deterministic_sha256_and_same_dir_temp_path() {
+        assert_eq!(
+            sha256_hex(b"hello"),
+            "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+        );
+        let tmp = remote_temp_path("/etc/nginx/nginx.conf").unwrap();
+        let s = tmp.to_string_lossy();
+        assert!(s.starts_with("/etc/nginx/.hostwren-tmp-"));
+        let root_tmp = remote_temp_path("/hosts").unwrap();
+        assert!(root_tmp.to_string_lossy().starts_with("/.hostwren-tmp-"));
+    }
+
+    #[test]
+    fn serializes_save_outcome_tagged_json() {
+        let conflict = SaveRemoteTextOutcome::Conflict {
+            remote_sha256: "abc".into(),
+            remote_size: 42,
+            remote_mtime: Some(1700000000),
+        };
+        let v = serde_json::to_value(&conflict).unwrap();
+        assert_eq!(v["status"], "conflict");
+        assert_eq!(v["remote_sha256"], "abc");
     }
 }

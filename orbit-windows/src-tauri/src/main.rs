@@ -227,7 +227,7 @@ fn main() {
             app.manage(AppState { core, connections: Mutex::new(HashMap::new()), locals: Mutex::new(HashMap::new()) });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![commands::command_start, commands::command_poll, commands::command_cancel, commands::command_release, gateway::gateway_snapshot, gateway::gateway_approve, gateway::gateway_revoke, gateway::gateway_expose, gateway::gateway_enable, ai::ai_config, ai::ai_save_config, ai::ai_chat, ai::ai_cancel, request, servers, add_server, delete_server, connect, acknowledge, disconnect, terminal_write, resize, resolve_host_key, files, reserve_transfer, cancel_transfer, transfer])
+        .invoke_handler(tauri::generate_handler![commands::command_start, commands::command_poll, commands::command_cancel, commands::command_release, commands::sync_remote, gateway::gateway_snapshot, gateway::gateway_approve, gateway::gateway_revoke, gateway::gateway_expose, gateway::gateway_enable, gateway::gateway_redact_secrets, ai::ai_config, ai::ai_save_config, ai::ai_chat, ai::ai_cancel, request, servers, add_server, delete_server, connect, acknowledge, disconnect, terminal_write, resize, resolve_host_key, files, reserve_transfer, cancel_transfer, transfer])
         .build(tauri::generate_context!())
         .expect("无法启动 Orbit");
     app.run(|app, event| {

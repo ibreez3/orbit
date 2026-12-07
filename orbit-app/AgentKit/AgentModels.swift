@@ -26,6 +26,7 @@ public struct AgentExecResult: Codable, Equatable, Sendable {
     public var jobId: String?
     public var mode: AgentExecMode
     public var escalated: Bool
+    public var redactionCount: Int?
 
     public init(
         status: AgentExecStatus,
@@ -39,7 +40,8 @@ public struct AgentExecResult: Codable, Equatable, Sendable {
         stderrBytes: Int = 0,
         jobId: String? = nil,
         mode: AgentExecMode = .read,
-        escalated: Bool = false
+        escalated: Bool = false,
+        redactionCount: Int? = nil
     ) {
         self.status = status
         self.serverId = serverId
@@ -53,6 +55,7 @@ public struct AgentExecResult: Codable, Equatable, Sendable {
         self.jobId = jobId
         self.mode = mode
         self.escalated = escalated
+        self.redactionCount = redactionCount
     }
 }
 
@@ -184,19 +187,22 @@ public struct AgentJobStatus: Codable, Equatable, Sendable {
     public var exitCode: Int32?
     public var durationMs: UInt64
     public var truncated: Bool
+    public var redactionCount: Int?
 
     public init(
         jobId: String,
         status: AgentExecStatus,
         exitCode: Int32?,
         durationMs: UInt64,
-        truncated: Bool
+        truncated: Bool,
+        redactionCount: Int? = nil
     ) {
         self.jobId = jobId
         self.status = status
         self.exitCode = exitCode
         self.durationMs = durationMs
         self.truncated = truncated
+        self.redactionCount = redactionCount
     }
 }
 
@@ -206,19 +212,22 @@ public struct AgentJobOutput: Codable, Equatable, Sendable {
     public var nextCursor: Int
     public var eof: Bool
     public var truncated: Bool
+    public var redactionCount: Int?
 
     public init(
         jobId: String,
         chunk: String,
         nextCursor: Int,
         eof: Bool,
-        truncated: Bool
+        truncated: Bool,
+        redactionCount: Int? = nil
     ) {
         self.jobId = jobId
         self.chunk = chunk
         self.nextCursor = nextCursor
         self.eof = eof
         self.truncated = truncated
+        self.redactionCount = redactionCount
     }
 }
 
