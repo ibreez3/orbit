@@ -9,6 +9,14 @@
 #include <stdint.h>
 #include <stdlib.h>
 
+#define DEFAULT_MAX_TEXT_FILE_BYTES ((2 * 1024) * 1024)
+
+#define ENVELOPE_SCHEMA_VERSION 1
+
+#define DEFAULT_KDF_ITERATIONS 600000
+
+#define TOMBSTONE_RETENTION_DAYS 90
+
 typedef struct OrbitApp OrbitApp;
 
 typedef void (*OrbitDataCallback)(const char*, const uint8_t*, size_t, void*);
@@ -131,6 +139,10 @@ ORBIT_API int32_t orbit_sftp_remove(struct OrbitApp *app, const char *server_id,
 
 ORBIT_API int32_t orbit_sftp_disconnect(struct OrbitApp *app, const char *server_id);
 
+ORBIT_API int32_t orbit_sftp_read_document(struct OrbitApp *app, const char *server_id, const char *path, uint64_t max_size, char **out_json);
+
+ORBIT_API int32_t orbit_sftp_save_document(struct OrbitApp *app, const char *server_id, const char *request_json, char **out_json);
+
 ORBIT_API int32_t orbit_sftp_read_text_file(struct OrbitApp *app, const char *server_id, const char *path, uint64_t max_size, char **out_content);
 
 ORBIT_API int32_t orbit_sftp_write_text_file(struct OrbitApp *app, const char *server_id, const char *path, const char *content);
@@ -152,6 +164,14 @@ ORBIT_API int32_t orbit_set_connection_settings(struct OrbitApp *app, uint32_t t
 
 ORBIT_API int32_t orbit_exec_command(struct OrbitApp *app, const char *server_id, const char *command, uint32_t timeout_ms, char **out_output);
 
+ORBIT_API int32_t orbit_preview_ssh_config(struct OrbitApp *app, const char *config_path, char **out_json);
+
+ORBIT_API int32_t orbit_apply_ssh_import(struct OrbitApp *app, const char *request_json, char **out_json);
+
+ORBIT_API int32_t orbit_redact_text(const char *text, char **out_json);
+
+ORBIT_API int32_t orbit_set_agent_redact_secrets(struct OrbitApp *app, bool enabled);
+
 ORBIT_API int32_t orbit_agent_exec(struct OrbitApp *app, const char *server_id, const char *command, uint32_t timeout_ms, uint32_t wait_ms, uint32_t max_output_bytes, char **out_json);
 
 ORBIT_API int32_t orbit_agent_job_status(struct OrbitApp *app, const char *job_id, char **out_json);
@@ -159,6 +179,28 @@ ORBIT_API int32_t orbit_agent_job_status(struct OrbitApp *app, const char *job_i
 ORBIT_API int32_t orbit_agent_job_output(struct OrbitApp *app, const char *job_id, uint64_t cursor, char **out_json);
 
 ORBIT_API int32_t orbit_agent_job_cancel(struct OrbitApp *app, const char *job_id);
+
+ORBIT_API int32_t orbit_sync_export_backup(struct OrbitApp *app, const char *path, const char *passphrase, char **out_json);
+
+ORBIT_API int32_t orbit_sync_import_backup(struct OrbitApp *app, const char *path, const char *passphrase, char **out_json);
+
+ORBIT_API int32_t orbit_sync_prepare_pull(struct OrbitApp *app, const char *config_json, char **out_json);
+
+ORBIT_API int32_t orbit_sync_apply_and_prepare_push(struct OrbitApp *app, const char *request_json, char **out_json);
+
+ORBIT_API int32_t orbit_tunnel_list_rules(struct OrbitApp *app, const char *server_id, char **out_json);
+
+ORBIT_API int32_t orbit_tunnel_save_rule(struct OrbitApp *app, const char *rule_json, char **out_json);
+
+ORBIT_API int32_t orbit_tunnel_delete_rule(struct OrbitApp *app, const char *rule_id);
+
+ORBIT_API int32_t orbit_tunnel_start(struct OrbitApp *app, const char *rule_id, const char *owner_session, char **out_json);
+
+ORBIT_API int32_t orbit_tunnel_stop(struct OrbitApp *app, const char *rule_id);
+
+ORBIT_API int32_t orbit_tunnel_stop_for_session(struct OrbitApp *app, const char *owner_session);
+
+ORBIT_API int32_t orbit_tunnel_list_active(struct OrbitApp *app, char **out_json);
 
 ORBIT_API int32_t orbit_start_port_forward(struct OrbitApp *app, const char *forwarding_id, const char *server_id, uint16_t local_port, const char *remote_host, uint16_t remote_port, uint16_t *out_local_port);
 

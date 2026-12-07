@@ -40,10 +40,29 @@ impl DesktopCore {
         Ok(Self { app })
     }
 
+    pub fn set_agent_redact_secrets(&self, enabled: bool) {
+        self.app
+            .agent_redact_secrets
+            .store(enabled, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub fn agent_redact_secrets(&self) -> bool {
+        self.app
+            .agent_redact_secrets
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     pub fn start_job(&self, server_id: &str, command: String, timeout_ms: u32, max_bytes: usize) -> Result<Arc<crate::agent::AgentJob>> {
         if command.trim().is_empty() || command.len() > 64 * 1024 { anyhow::bail!("命令为空或过长"); }
         let server = self.app.db.get_server(server_id)?;
-        let (_, job) = crate::agent::start_agent_job(server, self.app.db_path.clone(), command, timeout_ms.clamp(1, 300_000), max_bytes.clamp(1024, 1_048_576));
+        let (_, job) = crate::agent::start_agent_job_with_redaction(
+            server,
+            self.app.db_path.clone(),
+            command,
+            timeout_ms.clamp(1, 300_000),
+            max_bytes.clamp(1024, 1_048_576),
+            self.agent_redact_secrets(),
+        );
         Ok(job)
     }
 
@@ -212,7 +231,7 @@ impl DesktopCore {
                 return Ok(redact(serde_json::to_value(group)?));
             }
             "credentials.delete" => self.app.db.delete_credential_group(id()?)?,
-            "sftp.mkdir" | "sftp.remove" | "sftp.rename" | "sftp.read" | "sftp.write" => {
+            "sftp.mkdir" | "sftp.remove" | "sftp.rename" | "sftp.read" | "sftp.write" | "sftp.read_document" | "sftp.save_document" => {
                 let server = self.app.db.get_server(text("server_id")?)?;
                 let path = text("path")?;
                 match action {
@@ -221,6 +240,19 @@ impl DesktopCore {
                     "sftp.rename" => SftpManager::rename(&self.app.pool, &server, &self.app.db, path, text("new_path")?)?,
                     "sftp.read" => return Ok(json!(SftpManager::read_text_file(&self.app.pool, &server, &self.app.db, path, 2 * 1024 * 1024)?)),
                     "sftp.write" => SftpManager::write_text_file(&self.app.pool, &server, &self.app.db, path, text("content")?)?,
+                    "sftp.read_document" => {
+                        let max_size = args["max_size"].as_u64().unwrap_or(crate::sftp::DEFAULT_MAX_TEXT_FILE_BYTES);
+                        return Ok(serde_json::to_value(SftpManager::read_text_document(&self.app.pool, &server, &self.app.db, path, max_size)?)?);
+                    }
+                    "sftp.save_document" => {
+                        let req = crate::sftp::SaveRemoteTextRequest {
+                            path: path.to_string(),
+                            content: text("content")?.to_string(),
+                            expected_sha256: args["expected_sha256"].as_str().map(str::to_string),
+                            allow_in_place_fallback: args["allow_in_place_fallback"].as_bool().unwrap_or(false),
+                        };
+                        return Ok(serde_json::to_value(SftpManager::save_text_document(&self.app.pool, &server, &self.app.db, &req)?)?);
+                    }
                     _ => unreachable!(),
                 }
             }
@@ -243,14 +275,129 @@ impl DesktopCore {
             }
             "database.delete" => DatabaseStore::delete_connection(&self.app.db, id()?)?,
             "database.test" => return Ok(serde_json::to_value(DatabaseManager::test_connection(&self.app.db, &self.app.pool, id()?, args["install_sqlite"].as_bool().unwrap_or(false))?)?),
-            "database.catalogs" | "database.schema" | "database.query" | "database.backup" | "database.restore" | "database.prepare_import" | "database.import" => return DatabaseManager::request(&self.app.db, &self.app.pool, action, &args),
+            "database.catalogs" | "database.schema" | "database.query" | "database.backup" | "database.restore" | "database.prepare_import" | "database.import" | "database.agent_list" | "database.agent_schema" | "database.agent_query" => {
+                if action == "database.agent_query" {
+                    let mut scoped_args = args.clone();
+                    if let Some(obj) = scoped_args.as_object_mut() {
+                        if !obj.contains_key("redact_secrets") {
+                            obj.insert("redact_secrets".to_string(), Value::Bool(self.agent_redact_secrets()));
+                        }
+                    }
+                    return DatabaseManager::request(&self.app.db, &self.app.pool, action, &scoped_args);
+                }
+                return DatabaseManager::request(&self.app.db, &self.app.pool, action, &args);
+            }
             "database.history" => return Ok(serde_json::to_value(DatabaseStore::list_backup_records(&self.app.db)?)?),
+            "redact.text" => return Ok(serde_json::to_value(crate::redact::redact_text(text("text")?))?),
+            "agent.set_redact_secrets" => {
+                let enabled = args["enabled"].as_bool().unwrap_or(true);
+                self.set_agent_redact_secrets(enabled);
+                return Ok(json!({ "enabled": enabled }));
+            }
+            "ssh_config.preview" => {
+                let path = args["path"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(std::path::PathBuf::from);
+                return Ok(serde_json::to_value(crate::ssh_import::preview_ssh_config(
+                    &self.app.db,
+                    path.as_deref(),
+                )?)?);
+            }
+            "ssh_config.apply" => {
+                let req: crate::ssh_import::SshImportApplyRequest =
+                    serde_json::from_value(args["input"].clone())?;
+                return Ok(serde_json::to_value(crate::ssh_import::apply_ssh_import(
+                    &self.app.db,
+                    &req,
+                )?)?);
+            }
+            "tunnel.list_rules" => {
+                let sid = args["server_id"].as_str();
+                return Ok(serde_json::to_value(crate::tunnel::TunnelRegistry::list_rules(
+                    &self.app.db,
+                    sid,
+                )?)?);
+            }
+            "tunnel.save_rule" => {
+                let input: crate::tunnel::TunnelRuleInput = serde_json::from_value(args["input"].clone())?;
+                return Ok(serde_json::to_value(crate::tunnel::TunnelRegistry::save_rule(
+                    &self.app.db,
+                    &input,
+                )?)?);
+            }
+            "tunnel.delete_rule" => {
+                self.app.tunnels.delete_rule(&self.app.db, id()?)?;
+            }
+            "tunnel.start" => {
+                let owner = args["owner_session"].as_str().map(str::to_string);
+                return Ok(serde_json::to_value(self.app.tunnels.start_tunnel(
+                    &self.app.db,
+                    id()?,
+                    owner,
+                )?)?);
+            }
+            "tunnel.stop" => {
+                self.app.tunnels.stop_tunnel(id()?);
+            }
+            "tunnel.stop_session" => {
+                let owner = text("owner_session")?;
+                return Ok(json!({ "stopped": self.app.tunnels.stop_tunnels_for_session(owner) }));
+            }
+            "tunnel.list_active" => {
+                return Ok(serde_json::to_value(self.app.tunnels.list_active())?);
+            }
+            "sync.export_backup" => {
+                let path = text("path")?;
+                let passphrase = text("passphrase")?;
+                let count = crate::sync::export_encrypted_backup(
+                    &self.app.db,
+                    std::path::Path::new(path),
+                    passphrase,
+                )?;
+                return Ok(json!({ "exportedCount": count }));
+            }
+            "sync.import_backup" => {
+                let path = text("path")?;
+                let passphrase = text("passphrase")?;
+                return Ok(serde_json::to_value(crate::sync::import_encrypted_backup(
+                    &self.app.db,
+                    std::path::Path::new(path),
+                    passphrase,
+                )?)?);
+            }
+            "sync.prepare_pull" => {
+                let cfg: crate::sync::providers::SyncEndpointConfig =
+                    serde_json::from_value(args["config"].clone())?;
+                return Ok(serde_json::to_value(crate::sync::prepare_pull_request(&cfg)?)?);
+            }
+            "sync.apply_and_prepare_push" => {
+                use base64::Engine as _;
+                let cfg: crate::sync::providers::SyncEndpointConfig =
+                    serde_json::from_value(args["config"].clone())?;
+                let passphrase = text("passphrase")?;
+                let status = args["remote_status"].as_u64().unwrap_or(404) as u16;
+                let body_b64 = args["remote_body_b64"].as_str().unwrap_or("");
+                let body = base64::engine::general_purpose::STANDARD.decode(body_b64)?;
+                let etag = args["remote_etag"].as_str();
+                let (report, push_req) = crate::sync::apply_pulled_and_prepare_push(
+                    &self.app.db,
+                    &cfg,
+                    passphrase,
+                    status,
+                    &body,
+                    etag,
+                )?;
+                return Ok(json!({ "report": report, "pushRequest": push_req }));
+            }
             _ => anyhow::bail!("不支持的操作: {}", action),
         }
         Ok(Value::Null)
     }
 
     pub fn shutdown(&self) {
+        self.app.tunnels.stop_all();
         if let Ok(mut ssh) = self.app.ssh.lock() {
             ssh.shutdown();
         }

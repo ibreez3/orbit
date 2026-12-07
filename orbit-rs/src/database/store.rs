@@ -117,8 +117,17 @@ impl DatabaseStore {
     }
 
     pub fn delete_connection(db: &Database, id: &str) -> Result<()> {
-        let conn = db.conn.lock().unwrap();
-        conn.execute("DELETE FROM database_connections WHERE id = ?1", [id])?;
+        let mut conn = db.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        if tx.execute("DELETE FROM database_connections WHERE id = ?1", [id])? > 0 {
+            let now = crate::sync::merge::monotonic_timestamp(None);
+            tx.execute(
+                "INSERT INTO sync_tombstones (entity_type, entity_id, deleted_at) VALUES ('database_connection', ?1, ?2)
+                 ON CONFLICT(entity_type, entity_id) DO UPDATE SET deleted_at = excluded.deleted_at",
+                rusqlite::params![id, now],
+            )?;
+        }
+        tx.commit()?;
         Ok(())
     }
 

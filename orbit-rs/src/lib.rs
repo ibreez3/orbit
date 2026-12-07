@@ -2,20 +2,25 @@ pub mod agent;
 mod crypto;
 mod credential_file;
 pub mod database;
-mod db;
+pub mod db;
 mod ffi;
 mod host_key;
-mod models;
+pub mod models;
 mod monitor;
+pub mod redact;
 pub mod server_organization;
 mod sftp;
 mod sftp_transfer;
 mod ssh;
+pub mod ssh_import;
+pub mod sync;
+pub mod tunnel;
 mod service;
 pub mod desktop;
 mod desktop_config;
 mod transport;
 
+use std::sync::atomic::AtomicBool;
 use std::sync::Mutex;
 
 pub struct OrbitApp {
@@ -25,6 +30,8 @@ pub struct OrbitApp {
     pub ssh: Mutex<ssh::SshManager>,
     pub pool: transport::SessionPool,
     pub agent_jobs: Mutex<agent::AgentJobRegistry>,
+    pub tunnels: tunnel::TunnelRegistry,
+    pub agent_redact_secrets: AtomicBool,
     pub last_error: Mutex<Option<String>>,
 }
 
@@ -38,6 +45,8 @@ impl OrbitApp {
             ssh: Mutex::new(ssh::SshManager::new()),
             pool: transport::SessionPool::new(),
             agent_jobs: Mutex::new(agent::AgentJobRegistry::new()),
+            tunnels: tunnel::TunnelRegistry::new(),
+            agent_redact_secrets: AtomicBool::new(true),
             last_error: Mutex::new(None),
         })
     }

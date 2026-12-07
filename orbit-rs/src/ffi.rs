@@ -782,7 +782,17 @@ pub extern "C" fn orbit_db_test_connection(
 pub extern "C" fn orbit_db_request(app: *mut OrbitApp, action: *const c_char, args: *const c_char, out_json: *mut *mut c_char) -> i32 {
     database_json_operation(app, out_json, |app| {
         let action = cstr_to_str(action, "数据库操作")?;
-        let args = parse_json_input_with_error::<serde_json::Value>(args).map_err(anyhow::Error::msg)?;
+        let mut args = parse_json_input_with_error::<serde_json::Value>(args).map_err(anyhow::Error::msg)?;
+        if action == "database.agent_query" {
+            if let Some(obj) = args.as_object_mut() {
+                if !obj.contains_key("redact_secrets") {
+                    obj.insert(
+                        "redact_secrets".to_string(),
+                        serde_json::Value::Bool(app.agent_redact_secrets.load(std::sync::atomic::Ordering::Relaxed)),
+                    );
+                }
+            }
+        }
         DatabaseManager::request(&app.db, &app.pool, action, &args)
     })
 }
@@ -1559,6 +1569,82 @@ pub extern "C" fn orbit_sftp_disconnect(app: *mut OrbitApp, server_id: *const c_
 }
 
 #[no_mangle]
+pub extern "C" fn orbit_sftp_read_document(
+    app: *mut OrbitApp,
+    server_id: *const c_char,
+    path: *const c_char,
+    max_size: u64,
+    out_json: *mut *mut c_char,
+) -> i32 {
+    if app.is_null() || server_id.is_null() || path.is_null() || out_json.is_null() {
+        return -1;
+    }
+    let app = unsafe { &*app };
+    app.clear_error();
+    let sid = match unsafe { CStr::from_ptr(server_id) }.to_str() {
+        Ok(s) => s,
+        Err(_) => return -2,
+    };
+    let path_str = match unsafe { CStr::from_ptr(path) }.to_str() {
+        Ok(s) => s,
+        Err(_) => return -2,
+    };
+    let server = match app.db.get_server(sid) {
+        Ok(s) => s,
+        Err(e) => {
+            app.set_error(e.to_string());
+            return -3;
+        }
+    };
+    match SftpManager::read_text_document(&app.pool, &server, &app.db, path_str, max_size) {
+        Ok(doc) => json_to_out(&doc, out_json),
+        Err(e) => {
+            app.set_error(e.to_string());
+            -4
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn orbit_sftp_save_document(
+    app: *mut OrbitApp,
+    server_id: *const c_char,
+    request_json: *const c_char,
+    out_json: *mut *mut c_char,
+) -> i32 {
+    if app.is_null() || server_id.is_null() || request_json.is_null() || out_json.is_null() {
+        return -1;
+    }
+    let app = unsafe { &*app };
+    app.clear_error();
+    let sid = match unsafe { CStr::from_ptr(server_id) }.to_str() {
+        Ok(s) => s,
+        Err(_) => return -2,
+    };
+    let req = match parse_json_input_with_error::<crate::sftp::SaveRemoteTextRequest>(request_json) {
+        Ok(r) => r,
+        Err(msg) => {
+            app.set_error(msg);
+            return -2;
+        }
+    };
+    let server = match app.db.get_server(sid) {
+        Ok(s) => s,
+        Err(e) => {
+            app.set_error(e.to_string());
+            return -3;
+        }
+    };
+    match SftpManager::save_text_document(&app.pool, &server, &app.db, &req) {
+        Ok(outcome) => json_to_out(&outcome, out_json),
+        Err(e) => {
+            app.set_error(e.to_string());
+            -4
+        }
+    }
+}
+
+#[no_mangle]
 pub extern "C" fn orbit_sftp_read_text_file(
     app: *mut OrbitApp,
     server_id: *const c_char,
@@ -1856,6 +1942,89 @@ pub extern "C" fn orbit_exec_command(
 }
 
 #[no_mangle]
+pub extern "C" fn orbit_preview_ssh_config(
+    app: *mut OrbitApp,
+    config_path: *const c_char,
+    out_json: *mut *mut c_char,
+) -> i32 {
+    if app.is_null() || out_json.is_null() {
+        return -1;
+    }
+    let app = unsafe { &*app };
+    app.clear_error();
+    let path_opt = if config_path.is_null() {
+        None
+    } else {
+        match unsafe { CStr::from_ptr(config_path) }.to_str() {
+            Ok(s) if !s.trim().is_empty() => Some(std::path::PathBuf::from(s)),
+            Ok(_) => None,
+            Err(_) => return -2,
+        }
+    };
+    match crate::ssh_import::preview_ssh_config(&app.db, path_opt.as_deref()) {
+        Ok(preview) => json_to_out(&preview, out_json),
+        Err(e) => {
+            app.set_error(e.to_string());
+            -4
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn orbit_apply_ssh_import(
+    app: *mut OrbitApp,
+    request_json: *const c_char,
+    out_json: *mut *mut c_char,
+) -> i32 {
+    if app.is_null() || request_json.is_null() || out_json.is_null() {
+        return -1;
+    }
+    let app = unsafe { &*app };
+    app.clear_error();
+    let req = match parse_json_input_with_error::<crate::ssh_import::SshImportApplyRequest>(request_json) {
+        Ok(r) => r,
+        Err(msg) => {
+            app.set_error(msg);
+            return -2;
+        }
+    };
+    match crate::ssh_import::apply_ssh_import(&app.db, &req) {
+        Ok(result) => json_to_out(&result, out_json),
+        Err(e) => {
+            app.set_error(e.to_string());
+            -4
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn orbit_redact_text(
+    text: *const c_char,
+    out_json: *mut *mut c_char,
+) -> i32 {
+    if text.is_null() || out_json.is_null() {
+        return -1;
+    }
+    let input = match unsafe { CStr::from_ptr(text) }.to_str() {
+        Ok(s) => s,
+        Err(_) => return -2,
+    };
+    let output = crate::redact::redact_text(input);
+    json_to_out(&output, out_json)
+}
+
+#[no_mangle]
+pub extern "C" fn orbit_set_agent_redact_secrets(app: *mut OrbitApp, enabled: bool) -> i32 {
+    if app.is_null() {
+        return -1;
+    }
+    let app = unsafe { &*app };
+    app.agent_redact_secrets
+        .store(enabled, std::sync::atomic::Ordering::Relaxed);
+    0
+}
+
+#[no_mangle]
 pub extern "C" fn orbit_agent_exec(
     app: *mut OrbitApp,
     server_id: *const c_char,
@@ -1889,12 +2058,14 @@ pub extern "C" fn orbit_agent_exec(
         max_output_bytes as usize
     };
 
-    let (job_id, job) = crate::agent::start_agent_job(
+    let redact_secrets = app.agent_redact_secrets.load(std::sync::atomic::Ordering::Relaxed);
+    let (job_id, job) = crate::agent::start_agent_job_with_redaction(
         server.clone(),
         app.db_path.clone(),
         cmd.to_string(),
         timeout_ms,
         max_bytes,
+        redact_secrets,
     );
     if let Ok(mut jobs) = app.agent_jobs.lock() {
         jobs.insert(job.clone());
@@ -1919,6 +2090,7 @@ pub extern "C" fn orbit_agent_exec(
             job_id: Some(job_id),
             mode: "read".to_string(),
             escalated: false,
+            redaction_count: status.redaction_count,
         };
         json_to_out(&result, out_json)
     }
@@ -1994,6 +2166,288 @@ pub extern "C" fn orbit_agent_job_cancel(app: *mut OrbitApp, job_id: *const c_ch
         }
         None => -3,
     }
+}
+
+#[no_mangle]
+pub extern "C" fn orbit_sync_export_backup(
+    app: *mut OrbitApp,
+    path: *const c_char,
+    passphrase: *const c_char,
+    out_json: *mut *mut c_char,
+) -> i32 {
+    if app.is_null() || path.is_null() || passphrase.is_null() || out_json.is_null() {
+        return -1;
+    }
+    let app = unsafe { &*app };
+    app.clear_error();
+    let path_str = match unsafe { CStr::from_ptr(path) }.to_str() {
+        Ok(s) => s,
+        Err(_) => return -2,
+    };
+    let pass_str = match unsafe { CStr::from_ptr(passphrase) }.to_str() {
+        Ok(s) => s,
+        Err(_) => return -2,
+    };
+    match crate::sync::export_encrypted_backup(&app.db, std::path::Path::new(path_str), pass_str) {
+        Ok(count) => json_to_out(&serde_json::json!({ "exportedCount": count }), out_json),
+        Err(e) => {
+            app.set_error(e.to_string());
+            -4
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn orbit_sync_import_backup(
+    app: *mut OrbitApp,
+    path: *const c_char,
+    passphrase: *const c_char,
+    out_json: *mut *mut c_char,
+) -> i32 {
+    if app.is_null() || path.is_null() || passphrase.is_null() || out_json.is_null() {
+        return -1;
+    }
+    let app = unsafe { &*app };
+    app.clear_error();
+    let path_str = match unsafe { CStr::from_ptr(path) }.to_str() {
+        Ok(s) => s,
+        Err(_) => return -2,
+    };
+    let pass_str = match unsafe { CStr::from_ptr(passphrase) }.to_str() {
+        Ok(s) => s,
+        Err(_) => return -2,
+    };
+    match crate::sync::import_encrypted_backup(&app.db, std::path::Path::new(path_str), pass_str) {
+        Ok(report) => json_to_out(&report, out_json),
+        Err(e) => {
+            app.set_error(e.to_string());
+            -4
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn orbit_sync_prepare_pull(
+    app: *mut OrbitApp,
+    config_json: *const c_char,
+    out_json: *mut *mut c_char,
+) -> i32 {
+    if app.is_null() || config_json.is_null() || out_json.is_null() {
+        return -1;
+    }
+    let app = unsafe { &*app };
+    app.clear_error();
+    let cfg = match parse_json_input_with_error::<crate::sync::providers::SyncEndpointConfig>(config_json) {
+        Ok(c) => c,
+        Err(msg) => {
+            app.set_error(msg);
+            return -2;
+        }
+    };
+    match crate::sync::prepare_pull_request(&cfg) {
+        Ok(spec) => json_to_out(&spec, out_json),
+        Err(e) => {
+            app.set_error(e.to_string());
+            -4
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn orbit_sync_apply_and_prepare_push(
+    app: *mut OrbitApp,
+    request_json: *const c_char,
+    out_json: *mut *mut c_char,
+) -> i32 {
+    if app.is_null() || request_json.is_null() || out_json.is_null() {
+        return -1;
+    }
+    let app = unsafe { &*app };
+    app.clear_error();
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct ApplyPullReq {
+        config: crate::sync::providers::SyncEndpointConfig,
+        passphrase: String,
+        remote_status: u16,
+        remote_body_b64: String,
+        remote_etag: Option<String>,
+    }
+    let req = match parse_json_input_with_error::<ApplyPullReq>(request_json) {
+        Ok(r) => r,
+        Err(msg) => {
+            app.set_error(msg);
+            return -2;
+        }
+    };
+    use base64::Engine as _;
+    let body_bytes = match base64::engine::general_purpose::STANDARD.decode(&req.remote_body_b64) {
+        Ok(b) => b,
+        Err(_) => {
+            app.set_error("远端同步包 Base64 解码失败");
+            return -2;
+        }
+    };
+    match crate::sync::apply_pulled_and_prepare_push(
+        &app.db,
+        &req.config,
+        &req.passphrase,
+        req.remote_status,
+        &body_bytes,
+        req.remote_etag.as_deref(),
+    ) {
+        Ok((report, push_spec)) => json_to_out(
+            &serde_json::json!({ "report": report, "pushRequest": push_spec }),
+            out_json,
+        ),
+        Err(e) => {
+            app.set_error(e.to_string());
+            -4
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn orbit_tunnel_list_rules(
+    app: *mut OrbitApp,
+    server_id: *const c_char,
+    out_json: *mut *mut c_char,
+) -> i32 {
+    if app.is_null() || out_json.is_null() {
+        return -1;
+    }
+    let app = unsafe { &*app };
+    app.clear_error();
+    let sid = if server_id.is_null() {
+        None
+    } else {
+        unsafe { CStr::from_ptr(server_id) }.to_str().ok()
+    };
+    match crate::tunnel::TunnelRegistry::list_rules(&app.db, sid) {
+        Ok(rules) => json_to_out(&rules, out_json),
+        Err(e) => {
+            app.set_error(e.to_string());
+            -4
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn orbit_tunnel_save_rule(
+    app: *mut OrbitApp,
+    rule_json: *const c_char,
+    out_json: *mut *mut c_char,
+) -> i32 {
+    if app.is_null() || rule_json.is_null() || out_json.is_null() {
+        return -1;
+    }
+    let app = unsafe { &*app };
+    app.clear_error();
+    let input = match parse_json_input_with_error::<crate::tunnel::TunnelRuleInput>(rule_json) {
+        Ok(v) => v,
+        Err(msg) => {
+            app.set_error(msg);
+            return -2;
+        }
+    };
+    match crate::tunnel::TunnelRegistry::save_rule(&app.db, &input) {
+        Ok(rule) => json_to_out(&rule, out_json),
+        Err(e) => {
+            app.set_error(e.to_string());
+            -4
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn orbit_tunnel_delete_rule(app: *mut OrbitApp, rule_id: *const c_char) -> i32 {
+    if app.is_null() || rule_id.is_null() {
+        return -1;
+    }
+    let app = unsafe { &*app };
+    app.clear_error();
+    let id = match unsafe { CStr::from_ptr(rule_id) }.to_str() {
+        Ok(s) => s,
+        Err(_) => return -2,
+    };
+    match app.tunnels.delete_rule(&app.db, id) {
+        Ok(()) => 0,
+        Err(e) => {
+            app.set_error(e.to_string());
+            -4
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn orbit_tunnel_start(
+    app: *mut OrbitApp,
+    rule_id: *const c_char,
+    owner_session: *const c_char,
+    out_json: *mut *mut c_char,
+) -> i32 {
+    if app.is_null() || rule_id.is_null() || out_json.is_null() {
+        return -1;
+    }
+    let app = unsafe { &*app };
+    app.clear_error();
+    let id = match unsafe { CStr::from_ptr(rule_id) }.to_str() {
+        Ok(s) => s,
+        Err(_) => return -2,
+    };
+    let owner = if owner_session.is_null() {
+        None
+    } else {
+        unsafe { CStr::from_ptr(owner_session) }
+            .to_str()
+            .ok()
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    };
+    match app.tunnels.start_tunnel(&app.db, id, owner) {
+        Ok(status) => json_to_out(&status, out_json),
+        Err(e) => {
+            app.set_error(e.to_string());
+            -4
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn orbit_tunnel_stop(app: *mut OrbitApp, rule_id: *const c_char) -> i32 {
+    if app.is_null() || rule_id.is_null() {
+        return -1;
+    }
+    let app = unsafe { &*app };
+    let id = match unsafe { CStr::from_ptr(rule_id) }.to_str() {
+        Ok(s) => s,
+        Err(_) => return -2,
+    };
+    app.tunnels.stop_tunnel(id);
+    0
+}
+
+#[no_mangle]
+pub extern "C" fn orbit_tunnel_stop_for_session(app: *mut OrbitApp, owner_session: *const c_char) -> i32 {
+    if app.is_null() || owner_session.is_null() {
+        return -1;
+    }
+    let app = unsafe { &*app };
+    let session = match unsafe { CStr::from_ptr(owner_session) }.to_str() {
+        Ok(s) => s,
+        Err(_) => return -2,
+    };
+    app.tunnels.stop_tunnels_for_session(session) as i32
+}
+
+#[no_mangle]
+pub extern "C" fn orbit_tunnel_list_active(app: *mut OrbitApp, out_json: *mut *mut c_char) -> i32 {
+    if app.is_null() || out_json.is_null() {
+        return -1;
+    }
+    let app = unsafe { &*app };
+    let active = app.tunnels.list_active();
+    json_to_out(&active, out_json)
 }
 
 #[no_mangle]

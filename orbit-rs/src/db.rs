@@ -144,6 +144,35 @@ impl Database {
                 server_id TEXT NOT NULL REFERENCES servers(id) ON DELETE CASCADE,
                 tag_id TEXT NOT NULL REFERENCES server_tags(id) ON DELETE CASCADE,
                 PRIMARY KEY (server_id, tag_id)
+            );
+            CREATE TABLE IF NOT EXISTS tunnel_rules (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                server_id TEXT NOT NULL REFERENCES servers(id) ON DELETE CASCADE,
+                kind TEXT NOT NULL CHECK(kind IN ('local', 'remote', 'dynamic_socks5')),
+                bind_host TEXT NOT NULL DEFAULT '127.0.0.1',
+                bind_port INTEGER NOT NULL,
+                target_host TEXT NOT NULL DEFAULT '',
+                target_port INTEGER NOT NULL DEFAULT 0,
+                lifecycle TEXT NOT NULL DEFAULT 'manual' CHECK(lifecycle IN ('manual', 'FollowSession')),
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS sync_tombstones (
+                entity_type TEXT NOT NULL,
+                entity_id TEXT NOT NULL,
+                deleted_at TEXT NOT NULL,
+                PRIMARY KEY (entity_type, entity_id)
+            );
+            CREATE TABLE IF NOT EXISTS command_snippets (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                command TEXT NOT NULL,
+                group_name TEXT NOT NULL DEFAULT '',
+                description TEXT NOT NULL DEFAULT '',
+                tags_json TEXT NOT NULL DEFAULT '[]',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
             );",
         )?;
 
@@ -539,8 +568,17 @@ impl Database {
     }
 
     pub fn delete_server(&self, id: &str) -> Result<()> {
-        let conn = self.conn.lock().unwrap();
-        conn.execute("DELETE FROM servers WHERE id = ?1", [id])?;
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        if tx.execute("DELETE FROM servers WHERE id = ?1", [id])? > 0 {
+            let now = crate::sync::merge::monotonic_timestamp(None);
+            tx.execute(
+                "INSERT INTO sync_tombstones (entity_type, entity_id, deleted_at) VALUES ('server', ?1, ?2)
+                 ON CONFLICT(entity_type, entity_id) DO UPDATE SET deleted_at = excluded.deleted_at",
+                rusqlite::params![id, now],
+            )?;
+        }
+        tx.commit()?;
         Ok(())
     }
 
@@ -746,6 +784,12 @@ impl Database {
 
         for folder_id in folder_ids.iter().rev() {
             tx.execute("DELETE FROM server_folders WHERE id = ?1", [folder_id])?;
+            let now = crate::sync::merge::monotonic_timestamp(None);
+            tx.execute(
+                "INSERT INTO sync_tombstones (entity_type, entity_id, deleted_at) VALUES ('server_folder', ?1, ?2)
+                 ON CONFLICT(entity_type, entity_id) DO UPDATE SET deleted_at = excluded.deleted_at",
+                rusqlite::params![folder_id, now],
+            )?;
         }
         tx.commit()?;
         Ok(())
@@ -779,10 +823,18 @@ impl Database {
     }
 
     pub fn delete_server_tag(&self, id: &str) -> Result<()> {
-        let conn = self.conn.lock().unwrap();
-        if conn.execute("DELETE FROM server_tags WHERE id = ?1", [id])? == 0 {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        if tx.execute("DELETE FROM server_tags WHERE id = ?1", [id])? == 0 {
             bail!("标签不存在");
         }
+        let now = crate::sync::merge::monotonic_timestamp(None);
+        tx.execute(
+            "INSERT INTO sync_tombstones (entity_type, entity_id, deleted_at) VALUES ('server_tag', ?1, ?2)
+             ON CONFLICT(entity_type, entity_id) DO UPDATE SET deleted_at = excluded.deleted_at",
+            rusqlite::params![id, now],
+        )?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -992,12 +1044,21 @@ impl Database {
     }
 
     pub fn delete_credential_group(&self, id: &str) -> Result<()> {
-        let conn = self.conn.lock().unwrap();
-        conn.execute("DELETE FROM credential_groups WHERE id = ?1", [id])?;
-        conn.execute(
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        if tx.execute("DELETE FROM credential_groups WHERE id = ?1", [id])? > 0 {
+            let now = crate::sync::merge::monotonic_timestamp(None);
+            tx.execute(
+                "INSERT INTO sync_tombstones (entity_type, entity_id, deleted_at) VALUES ('credential_group', ?1, ?2)
+                 ON CONFLICT(entity_type, entity_id) DO UPDATE SET deleted_at = excluded.deleted_at",
+                rusqlite::params![id, now],
+            )?;
+        }
+        tx.execute(
             "UPDATE servers SET credential_group_id = '' WHERE credential_group_id = ?1",
             [id],
         )?;
+        tx.commit()?;
         Ok(())
     }
 }
