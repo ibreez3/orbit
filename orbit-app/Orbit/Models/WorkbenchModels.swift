@@ -77,6 +77,7 @@ enum SessionTool: String, Codable, CaseIterable, Identifiable {
     case ai
     case sftp
     case monitor
+    case tunnels
     case logs
     case snippets
 

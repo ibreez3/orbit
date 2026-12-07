@@ -11,6 +11,7 @@ struct SessionToolDockView: View {
             dockButton(.ai, symbol: "sparkles", title: "AI 助手")
             dockButton(.sftp, symbol: "folder", title: "文件管理")
             dockButton(.monitor, symbol: "waveform.path.ecg", title: "监控")
+            dockButton(.tunnels, symbol: "arrow.left.arrow.right.circle", title: "隧道")
             dockButton(.snippets, symbol: "text.insert", title: "命令片段")
             dockButton(.logs, symbol: "list.bullet.rectangle", title: "日志")
 
