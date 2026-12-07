@@ -13,6 +13,8 @@ struct SftpView: View {
     @State private var pathHistory: [String] = []
     let compact: Bool
     @ObservedObject private var queue: SftpTransferQueue
+    @ObservedObject private var drawerState: SftpDrawerState
+    @FocusState private var isPathFieldFocused: Bool
     @State private var search = ""
     @State private var showHidden = true
     @State private var pathInput = ""
@@ -30,6 +32,7 @@ struct SftpView: View {
         self.appState = appState
         self.compact = compact
         self.queue = appState.sftpQueue(for: tab)
+        self.drawerState = appState.sftpDrawer
     }
 
     private var filteredEntries: [FileEntry] {
@@ -45,7 +48,26 @@ struct SftpView: View {
             statusBar
         }
         .background(Color(nsColor: .windowBackgroundColor))
-        .onAppear { if path.isEmpty { loadHome() } }
+        .onAppear {
+            if path.isEmpty {
+                if drawerState.followTerminalDirectory,
+                   let synced = drawerState.terminalDirectories[tab.id],
+                   !synced.isEmpty {
+                    navigateTo(synced)
+                } else {
+                    loadHome()
+                }
+            }
+        }
+        .onChange(of: drawerState.terminalDirectories[tab.id]) { newDir in
+            guard drawerState.followTerminalDirectory,
+                  let newDir,
+                  !newDir.isEmpty,
+                  !loading,
+                  !isPathFieldFocused,
+                  newDir != path else { return }
+            navigateTo(newDir)
+        }
         .onChange(of: queue.revision) { _ in if !path.isEmpty { loadDir(path) } }
         .alert("替换已有文件？", isPresented: Binding(get: { overwriteItem != nil }, set: { if !$0 { overwriteItem = nil } })) {
             Button("取消", role: .cancel) { overwriteItem = nil }
@@ -114,6 +136,7 @@ struct SftpView: View {
                 TextField("远程路径", text: $pathInput)
                     .textFieldStyle(.roundedBorder)
                     .font(.system(size: 12, design: .monospaced))
+                    .focused($isPathFieldFocused)
                     .onSubmit { if !pathInput.isEmpty { navigateTo(pathInput) } }
                     .accessibilityIdentifier("sftpPathField")
                 Button { loadDir(path) } label: { Image(systemName: "arrow.clockwise") }.disabled(path.isEmpty || loading).help("刷新目录")

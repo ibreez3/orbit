@@ -798,7 +798,17 @@ struct TerminalView: NSViewRepresentable {
         }
 
         @MainActor func setTerminalTitle(source: SwiftTerm.TerminalView, title: String) {}
-        @MainActor func hostCurrentDirectoryUpdate(source: SwiftTerm.TerminalView, directory: String?) {}
+        @MainActor func hostCurrentDirectoryUpdate(source: SwiftTerm.TerminalView, directory: String?) {
+            guard alive, !isLocal else { return }
+            let focusedSessionId = appState.tabState.tab(id: tabId).flatMap { $0.focusedChannelId ?? $0.sessionId }
+            let isFocusedPane = sessionId != nil && focusedSessionId == sessionId
+            appState.sftpDrawer.updateTerminalDirectory(
+                tabId: tabId,
+                rawDirectory: directory,
+                isLocal: isLocal,
+                isFocusedPane: isFocusedPane
+            )
+        }
         @MainActor func scrolled(source: SwiftTerm.TerminalView, position: Double) {}
         @MainActor func requestOpenLink(source: SwiftTerm.TerminalView, request: TerminalLinkRequest) {
             request.openDefault()
