@@ -1567,8 +1567,11 @@ class AppState: ObservableObject {
         if context.kind == .none {
             return "当前没有活动会话"
         }
-        if tool == .sftp || tool == .monitor {
+        if tool == .sftp || tool == .monitor || tool == .tunnels {
             if context.kind != .terminal || context.sessionId == nil || context.connectionStatus != .connected {
+                if tool == .tunnels {
+                    return "SSH 连接建立后可用隧道"
+                }
                 return tool == .sftp ? "SSH 连接建立后可用 SFTP" : "SSH 连接建立后可用监控"
             }
         }
@@ -1604,6 +1607,7 @@ class AppState: ObservableObject {
         case .ai: return .ai
         case .sftp: return .sftp
         case .monitor: return .monitor
+        case .tunnels: return .sftp
         case .logs: return .logs
         case .snippets: return .snippets
         }
@@ -1615,6 +1619,8 @@ class AppState: ObservableObject {
             return context.kind == .localShell ? "本地终端不支持 SFTP" : "当前会话不支持 SFTP"
         case .monitor:
             return context.kind == .localShell ? "本地终端不支持远端监控" : "当前会话不支持监控"
+        case .tunnels:
+            return context.kind == .localShell ? "本地终端不支持 SSH 隧道" : "当前会话不支持 SSH 隧道"
         default:
             return "当前会话不支持该工具"
         }
@@ -1883,6 +1889,8 @@ class AppState: ObservableObject {
     }
 
     func removeTab(_ id: String) {
+        OrbitBridge.shared.stopTunnelsForSession(id)
+        sftpDrawer.clearTerminalDirectory(for: id)
         performRemoveTab(id)
     }
 
@@ -2823,6 +2831,7 @@ class AppState: ObservableObject {
     }
 
     func loadPortForwardRules() {
+        _ = OrbitBridge.shared.migrateLegacyPortForwardRulesIfNeeded()
         guard let data = UserDefaults.standard.data(forKey: "portForwardRules") else { return }
         do {
             portForwardRules = try Self.decoder.decode([PortForwardRule].self, from: data)

@@ -114,6 +114,7 @@ public struct AgentAuditEvent: Codable, Equatable, Sendable {
     public var stdoutBytes: Int?
     public var stderrBytes: Int?
     public var result: String?
+    public var redactionCount: Int?
 
     public init(
         id: String = UUID().uuidString,
@@ -129,7 +130,8 @@ public struct AgentAuditEvent: Codable, Equatable, Sendable {
         durationMs: UInt64? = nil,
         stdoutBytes: Int? = nil,
         stderrBytes: Int? = nil,
-        result: String? = nil
+        result: String? = nil,
+        redactionCount: Int? = nil
     ) {
         self.id = id
         self.timestamp = timestamp
@@ -145,6 +147,7 @@ public struct AgentAuditEvent: Codable, Equatable, Sendable {
         self.stdoutBytes = stdoutBytes
         self.stderrBytes = stderrBytes
         self.result = result
+        self.redactionCount = redactionCount
     }
 }
 

@@ -22,13 +22,19 @@ struct HomeView: View {
                     )
                     .accessibilityIdentifier("homeAddServerButton")
                     HomeActionButton(
+                        icon: "doc.text.magnifyingglass",
+                        label: "导入 SSH Config",
+                        action: { appState.uiState.sshConfigImportOpen = true }
+                    )
+                    .accessibilityIdentifier("homeImportSshConfigButton")
+                    HomeActionButton(
                         icon: "magnifyingglass",
                         label: "命令面板",
                         action: { appState.openWorkspaceEntry(.commandPalette) }
                     )
                     .accessibilityIdentifier("homeCommandPaletteButton")
                 }
-                .frame(minWidth: 360, idealWidth: 390, maxWidth: 420)
+                .frame(minWidth: 420, idealWidth: 480, maxWidth: 540)
             }
             .frame(maxWidth: 800)
             .padding(.horizontal, 16)

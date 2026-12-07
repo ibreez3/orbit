@@ -147,6 +147,83 @@ class OrbitBridge: SftpTransferClient {
         let clampedTimeout = UInt32(max(1, min(300, timeout.rounded())))
         let clampedKeepalive = UInt32(max(0, min(3600, keepalive.rounded())))
         _ = orbit_set_connection_settings(app, clampedTimeout, clampedKeepalive)
+        let redactSecrets = defaults.object(forKey: "agentRedactSecrets") as? Bool ?? true
+        _ = orbit_set_agent_redact_secrets(app, redactSecrets)
+    }
+
+    struct SecretRedactSummary: Codable, Equatable {
+        let redacted: Bool
+        let count: Int
+        let kinds: [String]
+    }
+
+    struct SecretRedactOutput: Codable, Equatable {
+        let text: String
+        let summary: SecretRedactSummary
+    }
+
+    func redactText(_ text: String) -> SecretRedactOutput {
+        guard !text.isEmpty else {
+            return SecretRedactOutput(text: text, summary: SecretRedactSummary(redacted: false, count: 0, kinds: []))
+        }
+        var outJSON: UnsafeMutablePointer<CChar>?
+        let rc = text.withCString { ptr in
+            orbit_redact_text(ptr, &outJSON)
+        }
+        guard rc == 0, let outJSON else {
+            return SecretRedactOutput(text: text, summary: SecretRedactSummary(redacted: false, count: 0, kinds: []))
+        }
+        defer { orbit_free_string(outJSON) }
+        let data = Data(String(cString: outJSON).utf8)
+        if let decoded = try? JSONDecoder().decode(SecretRedactOutput.self, from: data) {
+            return decoded
+        }
+        return SecretRedactOutput(text: text, summary: SecretRedactSummary(redacted: false, count: 0, kinds: []))
+    }
+
+    func setAgentRedactSecrets(_ enabled: Bool) {
+        guard (try? ensureInitialized()) != nil else { return }
+        initLock.lock()
+        defer { initLock.unlock() }
+        guard let app else { return }
+        _ = orbit_set_agent_redact_secrets(app, enabled)
+    }
+
+    func previewSshConfig(path: String? = nil) throws -> SshImportPreview {
+        try ensureInitialized()
+        var outJSON: UnsafeMutablePointer<CChar>?
+        let rc: Int32
+        if let path, !path.isEmpty {
+            rc = path.withCString { ptr in
+                orbit_preview_ssh_config(app, ptr, &outJSON)
+            }
+        } else {
+            rc = orbit_preview_ssh_config(app, nil, &outJSON)
+        }
+        guard rc == 0, let outJSON else {
+            throw OrbitError.apiErrorWithMessage(rc, lastErrorMessage() ?? "无法解析 SSH 配置文件 (code: \(rc))")
+        }
+        defer { orbit_free_string(outJSON) }
+        let data = Data(String(cString: outJSON).utf8)
+        return try JSONDecoder().decode(SshImportPreview.self, from: data)
+    }
+
+    func applySshConfigImport(_ request: SshImportApplyRequest) throws -> SshImportApplyResult {
+        try ensureInitialized()
+        let encoded = try JSONEncoder().encode(request)
+        guard let jsonString = String(data: encoded, encoding: .utf8) else {
+            throw OrbitError.apiErrorWithMessage(-2, "编码导入请求失败")
+        }
+        var outJSON: UnsafeMutablePointer<CChar>?
+        let rc = jsonString.withCString { ptr in
+            orbit_apply_ssh_import(app, ptr, &outJSON)
+        }
+        guard rc == 0, let outJSON else {
+            throw OrbitError.apiErrorWithMessage(rc, lastErrorMessage() ?? "导入 SSH 配置失败 (code: \(rc))")
+        }
+        defer { orbit_free_string(outJSON) }
+        let data = Data(String(cString: outJSON).utf8)
+        return try JSONDecoder().decode(SshImportApplyResult.self, from: data)
     }
 
     static func databaseURL(
@@ -1227,6 +1304,93 @@ class OrbitBridge: SftpTransferClient {
         guard rc == 0 else { throw OrbitError.apiError(rc) }
     }
 
+    struct RemoteTextDocument: Codable, Equatable {
+        let path: String
+        let content: String
+        let sha256: String
+        let size: UInt64
+        let permissions: UInt32?
+        let mtime: UInt64?
+    }
+
+    struct SaveRemoteTextRequest: Codable, Equatable {
+        let path: String
+        let content: String
+        let expectedSha256: String?
+        let allowInPlaceFallback: Bool
+    }
+
+    enum SaveRemoteTextOutcome: Equatable {
+        case saved(sha256: String, size: UInt64, mtime: UInt64?)
+        case conflict(remoteSha256: String, remoteSize: UInt64, remoteMtime: UInt64?)
+
+        private struct Wire: Decodable {
+            let status: String
+            let sha256: String?
+            let size: UInt64?
+            let mtime: UInt64?
+            let remote_sha256: String?
+            let remote_size: UInt64?
+            let remote_mtime: UInt64?
+        }
+
+        static func decode(from data: Data) throws -> SaveRemoteTextOutcome {
+            let wire = try JSONDecoder().decode(Wire.self, from: data)
+            switch wire.status {
+            case "saved":
+                return .saved(
+                    sha256: wire.sha256 ?? "",
+                    size: wire.size ?? 0,
+                    mtime: wire.mtime
+                )
+            case "conflict":
+                return .conflict(
+                    remoteSha256: wire.remote_sha256 ?? "",
+                    remoteSize: wire.remote_size ?? 0,
+                    remoteMtime: wire.remote_mtime
+                )
+            default:
+                throw OrbitError.apiErrorWithMessage(-4, "未知保存状态: \(wire.status)")
+            }
+        }
+    }
+
+    func sftpReadDocument(serverId: String, path: String, maxSize: UInt64 = 2 * 1024 * 1024) throws -> RemoteTextDocument {
+        try ensureInitialized()
+        var outJSON: UnsafeMutablePointer<CChar>?
+        let rc = serverId.withCString { sidPtr in
+            path.withCString { pathPtr in
+                orbit_sftp_read_document(app, sidPtr, pathPtr, maxSize, &outJSON)
+            }
+        }
+        guard rc == 0, let outJSON else {
+            throw OrbitError.apiErrorWithMessage(rc, lastErrorMessage())
+        }
+        defer { orbit_free_string(outJSON) }
+        let data = Data(String(cString: outJSON).utf8)
+        return try JSONDecoder().decode(RemoteTextDocument.self, from: data)
+    }
+
+    func sftpSaveDocument(serverId: String, request: SaveRemoteTextRequest) throws -> SaveRemoteTextOutcome {
+        try ensureInitialized()
+        let encoded = try JSONEncoder().encode(request)
+        guard let jsonString = String(data: encoded, encoding: .utf8) else {
+            throw OrbitError.apiErrorWithMessage(-2, "编码保存请求失败")
+        }
+        var outJSON: UnsafeMutablePointer<CChar>?
+        let rc = serverId.withCString { sidPtr in
+            jsonString.withCString { reqPtr in
+                orbit_sftp_save_document(app, sidPtr, reqPtr, &outJSON)
+            }
+        }
+        guard rc == 0, let outJSON else {
+            throw OrbitError.apiErrorWithMessage(rc, lastErrorMessage())
+        }
+        defer { orbit_free_string(outJSON) }
+        let data = Data(String(cString: outJSON).utf8)
+        return try SaveRemoteTextOutcome.decode(from: data)
+    }
+
     func sftpReadTextFile(serverId: String, path: String, maxSize: UInt64 = 2 * 1024 * 1024) throws -> String {
         try ensureInitialized()
         print("[OrbitBridge] sftpReadTextFile serverId=\(serverId) path=\(path) maxSize=\(maxSize)")
@@ -1447,6 +1611,358 @@ class OrbitBridge: SftpTransferClient {
                 throw OrbitError.apiError(rc)
             }
         }
+    }
+
+    struct SyncEndpointConfig: Codable, Equatable {
+        var provider: String
+        var endpointUrl: String
+        var remotePath: String
+        var username: String
+        var passwordOrSecret: String
+        var accessKey: String
+        var region: String
+        var bucket: String
+        var allowInsecureHttp: Bool
+    }
+
+    struct SyncHttpRequestSpec: Codable, Equatable {
+        let method: String
+        let url: String
+        let headers: [[String]]
+        let bodyB64: String?
+    }
+
+    struct SyncMergeReport: Codable, Equatable {
+        let appliedUpserts: Int
+        let appliedDeletes: Int
+        let localNewerCount: Int
+        let needsPush: Bool
+        let mergedAt: String
+        let warnings: [String]
+    }
+
+    struct SyncRunSummary: Equatable {
+        let report: SyncMergeReport
+        let pushed: Bool
+        let retries: Int
+        let remoteEtag: String?
+    }
+
+    private struct SyncApplyPullResult: Decodable {
+        let report: SyncMergeReport
+        let pushRequest: SyncHttpRequestSpec?
+    }
+
+    private final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate {
+        func urlSession(
+            _ session: URLSession,
+            task: URLSessionTask,
+            willPerformHTTPRedirection response: HTTPURLResponse,
+            newRequest request: URLRequest,
+            completionHandler: @escaping (URLRequest?) -> Void
+        ) {
+            completionHandler(nil)
+        }
+    }
+
+    func exportEncryptedBackup(path: String, passphrase: String) throws -> Int {
+        try ensureInitialized()
+        var outJSON: UnsafeMutablePointer<CChar>?
+        let rc = path.withCString { pPtr in
+            passphrase.withCString { passPtr in
+                orbit_sync_export_backup(app, pPtr, passPtr, &outJSON)
+            }
+        }
+        guard rc == 0, let outJSON else {
+            throw OrbitError.apiErrorWithMessage(rc, lastErrorMessage() ?? "导出加密备份失败")
+        }
+        defer { orbit_free_string(outJSON) }
+        struct Res: Decodable { let exportedCount: Int }
+        let decoded = try JSONDecoder().decode(Res.self, from: Data(String(cString: outJSON).utf8))
+        return decoded.exportedCount
+    }
+
+    func importEncryptedBackup(path: String, passphrase: String) throws -> SyncMergeReport {
+        try ensureInitialized()
+        var outJSON: UnsafeMutablePointer<CChar>?
+        let rc = path.withCString { pPtr in
+            passphrase.withCString { passPtr in
+                orbit_sync_import_backup(app, pPtr, passPtr, &outJSON)
+            }
+        }
+        guard rc == 0, let outJSON else {
+            throw OrbitError.apiErrorWithMessage(rc, lastErrorMessage() ?? "恢复加密备份失败")
+        }
+        defer { orbit_free_string(outJSON) }
+        return try JSONDecoder().decode(SyncMergeReport.self, from: Data(String(cString: outJSON).utf8))
+    }
+
+    func runRemoteSync(config: SyncEndpointConfig, passphrase: String) async throws -> SyncRunSummary {
+        let session = URLSession(configuration: .ephemeral, delegate: NoRedirectDelegate(), delegateQueue: nil)
+        defer { session.invalidateAndCancel() }
+
+        var retries = 0
+        for attempt in 0..<2 {
+            let pullSpec = try await runOffThread { try self.syncPreparePull(config: config) }
+            let (pullStatus, pullEtag, pullBody) = try await executeSyncHTTP(session: session, spec: pullSpec)
+            let applyRes = try await runOffThread {
+                try self.syncApplyAndPreparePush(
+                    config: config,
+                    passphrase: passphrase,
+                    remoteStatus: pullStatus,
+                    remoteBody: pullBody,
+                    remoteEtag: pullEtag
+                )
+            }
+            guard let pushSpec = applyRes.pushRequest else {
+                return SyncRunSummary(report: applyRes.report, pushed: false, retries: retries, remoteEtag: pullEtag)
+            }
+            let (pushStatus, pushEtag, _) = try await executeSyncHTTP(session: session, spec: pushSpec)
+            if (200...299).contains(pushStatus) {
+                return SyncRunSummary(report: applyRes.report, pushed: true, retries: retries, remoteEtag: pushEtag ?? pullEtag)
+            }
+            if pushStatus == 412 && attempt == 0 {
+                retries += 1
+                continue
+            }
+            throw OrbitError.apiErrorWithMessage(-4, "上传远端加密同步包失败 (HTTP \(pushStatus))")
+        }
+        throw OrbitError.apiErrorWithMessage(-4, "远端同步包并发冲突，请稍后重试")
+    }
+
+    private func syncPreparePull(config: SyncEndpointConfig) throws -> SyncHttpRequestSpec {
+        try ensureInitialized()
+        let encoded = try JSONEncoder().encode(config)
+        guard let jsonStr = String(data: encoded, encoding: .utf8) else {
+            throw OrbitError.apiErrorWithMessage(-2, "编码同步配置失败")
+        }
+        var outJSON: UnsafeMutablePointer<CChar>?
+        let rc = jsonStr.withCString { ptr in
+            orbit_sync_prepare_pull(app, ptr, &outJSON)
+        }
+        guard rc == 0, let outJSON else {
+            throw OrbitError.apiErrorWithMessage(rc, lastErrorMessage() ?? "构造同步拉取请求失败")
+        }
+        defer { orbit_free_string(outJSON) }
+        return try JSONDecoder().decode(SyncHttpRequestSpec.self, from: Data(String(cString: outJSON).utf8))
+    }
+
+    private func syncApplyAndPreparePush(
+        config: SyncEndpointConfig,
+        passphrase: String,
+        remoteStatus: Int,
+        remoteBody: Data,
+        remoteEtag: String?
+    ) throws -> SyncApplyPullResult {
+        try ensureInitialized()
+        struct Req: Encodable {
+            let config: SyncEndpointConfig
+            let passphrase: String
+            let remoteStatus: Int
+            let remoteBodyB64: String
+            let remoteEtag: String?
+        }
+        let encoded = try JSONEncoder().encode(Req(
+            config: config,
+            passphrase: passphrase,
+            remoteStatus: remoteStatus,
+            remoteBodyB64: remoteBody.base64EncodedString(),
+            remoteEtag: remoteEtag
+        ))
+        guard let jsonStr = String(data: encoded, encoding: .utf8) else {
+            throw OrbitError.apiErrorWithMessage(-2, "编码合并请求失败")
+        }
+        var outJSON: UnsafeMutablePointer<CChar>?
+        let rc = jsonStr.withCString { ptr in
+            orbit_sync_apply_and_prepare_push(app, ptr, &outJSON)
+        }
+        guard rc == 0, let outJSON else {
+            throw OrbitError.apiErrorWithMessage(rc, lastErrorMessage() ?? "合并同步数据失败")
+        }
+        defer { orbit_free_string(outJSON) }
+        return try JSONDecoder().decode(SyncApplyPullResult.self, from: Data(String(cString: outJSON).utf8))
+    }
+
+    private func executeSyncHTTP(session: URLSession, spec: SyncHttpRequestSpec) async throws -> (Int, String?, Data) {
+        guard let url = URL(string: spec.url) else {
+            throw OrbitError.apiErrorWithMessage(-2, "无效的同步 URL: \(spec.url)")
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = spec.method
+        req.timeoutInterval = 30
+        for pair in spec.headers where pair.count == 2 {
+            req.setValue(pair[1], forHTTPHeaderField: pair[0])
+        }
+        if let b64 = spec.bodyB64, let bodyData = Data(base64Encoded: b64) {
+            req.httpBody = bodyData
+        }
+        let (data, response) = try await session.data(for: req)
+        guard let http = response as? HTTPURLResponse else {
+            throw OrbitError.apiErrorWithMessage(-4, "无效的 HTTP 响应")
+        }
+        let etag = http.value(forHTTPHeaderField: "ETag")
+        return (http.statusCode, etag, data)
+    }
+
+    struct TunnelRule: Codable, Equatable, Identifiable {
+        let id: String
+        let name: String
+        let serverId: String
+        let kind: String
+        let bindHost: String
+        let bindPort: UInt16
+        let targetHost: String
+        let targetPort: UInt16
+        let lifecycle: String
+        let createdAt: String
+        let updatedAt: String
+    }
+
+    struct TunnelRuleInput: Codable, Equatable {
+        let id: String?
+        let name: String
+        let serverId: String
+        let kind: String
+        let bindHost: String?
+        let bindPort: UInt16
+        let targetHost: String?
+        let targetPort: UInt16?
+        let lifecycle: String?
+    }
+
+    struct TunnelRuntimeStatus: Codable, Equatable, Identifiable {
+        let id: String
+        let serverId: String
+        let ownerSession: String?
+        let kind: String
+        let bindHost: String
+        let actualBindPort: UInt16
+        let targetHost: String
+        let targetPort: UInt16
+        let lifecycle: String
+        let activeConnections: Int
+        let bytesIn: UInt64
+        let bytesOut: UInt64
+        let lastError: String?
+    }
+
+    func listTunnelRules(serverId: String? = nil) throws -> [TunnelRule] {
+        try ensureInitialized()
+        var outJSON: UnsafeMutablePointer<CChar>?
+        let rc: Int32
+        if let serverId, !serverId.isEmpty {
+            rc = serverId.withCString { sidPtr in
+                orbit_tunnel_list_rules(app, sidPtr, &outJSON)
+            }
+        } else {
+            rc = orbit_tunnel_list_rules(app, nil, &outJSON)
+        }
+        guard rc == 0, let outJSON else {
+            throw OrbitError.apiErrorWithMessage(rc, lastErrorMessage())
+        }
+        defer { orbit_free_string(outJSON) }
+        return try JSONDecoder().decode([TunnelRule].self, from: Data(String(cString: outJSON).utf8))
+    }
+
+    func saveTunnelRule(_ input: TunnelRuleInput) throws -> TunnelRule {
+        try ensureInitialized()
+        let encoded = try JSONEncoder().encode(input)
+        guard let jsonString = String(data: encoded, encoding: .utf8) else {
+            throw OrbitError.apiErrorWithMessage(-2, "编码隧道规则失败")
+        }
+        var outJSON: UnsafeMutablePointer<CChar>?
+        let rc = jsonString.withCString { ptr in
+            orbit_tunnel_save_rule(app, ptr, &outJSON)
+        }
+        guard rc == 0, let outJSON else {
+            throw OrbitError.apiErrorWithMessage(rc, lastErrorMessage())
+        }
+        defer { orbit_free_string(outJSON) }
+        return try JSONDecoder().decode(TunnelRule.self, from: Data(String(cString: outJSON).utf8))
+    }
+
+    func deleteTunnelRule(id: String) throws {
+        try ensureInitialized()
+        let rc = id.withCString { ptr in
+            orbit_tunnel_delete_rule(app, ptr)
+        }
+        guard rc == 0 else {
+            throw OrbitError.apiErrorWithMessage(rc, lastErrorMessage())
+        }
+    }
+
+    func startTunnel(ruleId: String, ownerSession: String? = nil) throws -> TunnelRuntimeStatus {
+        try ensureInitialized()
+        var outJSON: UnsafeMutablePointer<CChar>?
+        let rc: Int32 = ruleId.withCString { idPtr in
+            if let ownerSession, !ownerSession.isEmpty {
+                return ownerSession.withCString { sessPtr in
+                    orbit_tunnel_start(app, idPtr, sessPtr, &outJSON)
+                }
+            } else {
+                return orbit_tunnel_start(app, idPtr, nil, &outJSON)
+            }
+        }
+        guard rc == 0, let outJSON else {
+            throw OrbitError.apiErrorWithMessage(rc, lastErrorMessage())
+        }
+        defer { orbit_free_string(outJSON) }
+        return try JSONDecoder().decode(TunnelRuntimeStatus.self, from: Data(String(cString: outJSON).utf8))
+    }
+
+    func stopTunnel(ruleId: String) {
+        guard (try? ensureInitialized()) != nil else { return }
+        _ = ruleId.withCString { ptr in
+            orbit_tunnel_stop(app, ptr)
+        }
+    }
+
+    @discardableResult
+    func stopTunnelsForSession(_ ownerSession: String) -> Int {
+        guard (try? ensureInitialized()) != nil else { return 0 }
+        let count = ownerSession.withCString { ptr in
+            orbit_tunnel_stop_for_session(app, ptr)
+        }
+        return max(0, Int(count))
+    }
+
+    func listActiveTunnels() -> [TunnelRuntimeStatus] {
+        guard (try? ensureInitialized()) != nil else { return [] }
+        var outJSON: UnsafeMutablePointer<CChar>?
+        let rc = orbit_tunnel_list_active(app, &outJSON)
+        guard rc == 0, let outJSON else { return [] }
+        defer { orbit_free_string(outJSON) }
+        return (try? JSONDecoder().decode([TunnelRuntimeStatus].self, from: Data(String(cString: outJSON).utf8))) ?? []
+    }
+
+    @discardableResult
+    func migrateLegacyPortForwardRulesIfNeeded(defaults: UserDefaults = .standard) -> Int {
+        let markerKey = "tunnelRulesMigratedV1"
+        guard !defaults.bool(forKey: markerKey) else { return 0 }
+        guard let data = defaults.data(forKey: "portForwardRules"),
+              let legacy = try? JSONDecoder().decode([PortForwardRule].self, from: data) else {
+            defaults.set(true, forKey: markerKey)
+            return 0
+        }
+        var migrated = 0
+        for rule in legacy {
+            let input = TunnelRuleInput(
+                id: rule.id,
+                name: "本地转发 :\(rule.localPort) → \(rule.remoteHost):\(rule.remotePort)",
+                serverId: rule.serverId,
+                kind: "local",
+                bindHost: "127.0.0.1",
+                bindPort: rule.localPort,
+                targetHost: rule.remoteHost,
+                targetPort: rule.remotePort,
+                lifecycle: "manual"
+            )
+            if (try? saveTunnelRule(input)) != nil {
+                migrated += 1
+            }
+        }
+        defaults.set(true, forKey: markerKey)
+        return migrated
     }
 
     @discardableResult

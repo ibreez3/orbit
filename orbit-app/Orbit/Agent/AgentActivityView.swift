@@ -6,7 +6,9 @@ struct AgentPane: View {
     let appState: AppState
     @EnvironmentObject private var inventoryState: InventoryState
     @AppStorage("agentGatewayEnabled") private var gatewayEnabled = true
+    @AppStorage("agentRedactSecrets") private var agentRedactSecrets = true
 
+    @State private var showDisableRedactionAlert = false
     @State private var sessions: [AgentActiveSession] = []
     @State private var auditEvents: [AgentAuditEvent] = []
     @State private var gatewayRunning = false
@@ -49,6 +51,22 @@ struct AgentPane: View {
                             .toggleStyle(.switch)
                             .accessibilityIdentifier("agentGatewayEnabledToggle")
                         Text("接入需要在本机由用户批准；凭据只保留在 Hostwren 中。")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                        Toggle("自动脱敏 Agent 返回的敏感凭据", isOn: Binding(
+                            get: { agentRedactSecrets },
+                            set: { newValue in
+                                if !newValue {
+                                    showDisableRedactionAlert = true
+                                } else {
+                                    agentRedactSecrets = true
+                                    OrbitBridge.shared.setAgentRedactSecrets(true)
+                                }
+                            }
+                        ))
+                        .toggleStyle(.switch)
+                        .accessibilityIdentifier("agentRedactSecretsToggle")
+                        Text("自动遮蔽远端命令、持久 Shell 与只读数据库查询结果中的私钥、数据库密码、Bearer Token 和常见 API Key。")
                             .font(.system(size: 11))
                             .foregroundStyle(.secondary)
                         if let errorMessage {
@@ -169,6 +187,11 @@ struct AgentPane: View {
                                                 .font(.system(size: 10))
                                                 .foregroundStyle(.tertiary)
                                         }
+                                        if let count = event.redactionCount, count > 0 {
+                                            Text("已自动脱敏 \(count) 处敏感凭据")
+                                                .font(.system(size: 10, weight: .medium))
+                                                .foregroundStyle(.orange)
+                                        }
                                     }
                                 }
                             }
@@ -178,8 +201,8 @@ struct AgentPane: View {
 
                 SettingsGroup("MCP / CLI 接入") {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("MCP bridge：Orbit.app/Contents/MacOS/orbit-mcp")
-                        Text("CLI：Orbit.app/Contents/MacOS/orbit-cli")
+                        Text("MCP bridge：\(Bundle.main.bundleURL.lastPathComponent)/Contents/MacOS/orbit-mcp")
+                        Text("CLI：\(Bundle.main.bundleURL.lastPathComponent)/Contents/MacOS/orbit-cli")
                         Text("Claude Code：claude mcp add orbit -- <上面的 orbit-mcp 路径>")
                         Text("Codex：在 ~/.codex/config.toml 中配置 [mcp_servers.orbit] command")
                     }
@@ -192,10 +215,20 @@ struct AgentPane: View {
         }
         .onAppear {
             appState.loadDatabaseConnections()
+            OrbitBridge.shared.setAgentRedactSecrets(agentRedactSecrets)
             if gatewayEnabled {
                 startGateway()
             }
             refresh()
+        }
+        .alert("关闭敏感信息自动脱敏？", isPresented: $showDisableRedactionAlert) {
+            Button("保持开启", role: .cancel) {}
+            Button("确认关闭", role: .destructive) {
+                agentRedactSecrets = false
+                OrbitBridge.shared.setAgentRedactSecrets(false)
+            }
+        } message: {
+            Text("关闭后，远端服务器输出中的 .env 密码、私钥和 API Token 将以明文返回给外部 AI Agent。建议仅在必要时临时关闭。")
         }
         .onReceive(refreshTimer) { _ in
             refresh()

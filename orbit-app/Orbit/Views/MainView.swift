@@ -68,6 +68,13 @@ struct MainView: View {
             DatabaseConnectionDialog(appState: appState)
                 .environmentObject(appState.inventoryState)
         }
+        .sheet(isPresented: Binding(
+            get: { uiState.sshConfigImportOpen },
+            set: { uiState.sshConfigImportOpen = $0 }
+        )) {
+            SshConfigImportSheet(appState: appState)
+                .environmentObject(appState.inventoryState)
+        }
         .modifier(AlertModifier(appState: appState, uiState: uiState))
         .background(WorkspaceWindowReader { windowNumber in
             workspaceWindowIdentity.windowNumber = windowNumber

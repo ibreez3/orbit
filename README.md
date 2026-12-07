@@ -17,14 +17,14 @@ A native macOS SSH workspace for developers and operators.
 
 ---
 
-Hostwren brings the tools you use to run Linux servers into a single native macOS app: SSH terminals, SFTP, remote editing, resource monitoring, Docker, databases, batch execution, and AI-assisted operations. The UI is built with SwiftUI and AppKit; SSH, SFTP, storage, and the AI agent gateway run in a Rust core linked as a static library.
+Hostwren brings the tools you use to run Linux servers into a single native macOS app: SSH terminals, SFTP, remote editing, resource monitoring, databases, batch execution, and AI-assisted operations. The UI is built with SwiftUI and AppKit; SSH, SFTP, storage, and the AI agent gateway run in a Rust core linked as a static library.
 
 Hostwren is designed for developers and operators who work with many servers every day and would rather keep one focused workspace open than juggle a terminal, a file browser, a monitor, and a chat window.
 
 ## Highlights
 
 - **Native, not Electron** — a SwiftUI/AppKit app with a Rust core, packaged for Apple Silicon.
-- **One workspace for daily operations** — terminal tabs and split panes, SFTP, monitoring, Docker, database queries, batch execution, snippets, jump hosts, and port forwarding.
+- **One workspace for daily operations** — terminal tabs and split panes, SFTP, monitoring, database queries, batch execution, snippets, jump hosts, and port forwarding.
 - **AI under your control** — a built-in assistant for any OpenAI-compatible endpoint, plus an opt-in MCP/CLI gateway that lets local agents run commands through Hostwren's approval and audit layer.
 - **Credentials stay local** — passwords and private keys are encrypted with AES-256-GCM and are never handed to AI agents.
 
@@ -45,7 +45,6 @@ Hostwren is designed for developers and operators who work with many servers eve
 ### Monitoring and operations
 
 - Resource monitoring: CPU, memory, disk, network, process list, and Swift Charts trend views.
-- Docker management: container list, status, per-container CPU and memory, logs, start, stop, restart, and remove.
 - Batch execution across multiple servers with concurrency, timeout, cancellation, and per-server status.
 - Snippets with `{{host}}`, `{{user}}`, `{{port}}`, `{{server_name}}`, and `{{group}}` variables.
 - Jump host support through bastion servers with local TCP forwarding.
@@ -86,7 +85,7 @@ Using the app:
 
 - macOS 13.0 or later
 - Apple Silicon Mac (primary supported target)
-- Linux servers for monitoring and Docker features
+- Linux servers for monitoring features
 
 Development:
 
@@ -97,7 +96,7 @@ Development:
 
 ## Install
 
-Hostwren was previously called Orbit. The repository URL, `Orbit.app` bundle path, CLI commands, Keychain identifiers and Sparkle feed stay unchanged; existing configurations need no migration.
+Hostwren was previously called Orbit. To update the name shown in macOS search, quit the app and rename the existing `Orbit.app` to `Hostwren.app` in Applications. Sparkle updates keep the installed filename. The bundle ID, credentials and settings remain compatible. Update any CLI or MCP configuration that uses the old absolute path.
 
 Download the latest release from [GitHub Releases](https://github.com/ibreez3/orbit/releases).
 
@@ -106,10 +105,10 @@ Download the latest release from [GitHub Releases](https://github.com/ibreez3/or
 | `Orbit-v*-AppleSilicon.dmg` | Recommended installer for Apple Silicon Macs |
 | `Orbit*.zip` | Archive build when available |
 
-Release builds are ad-hoc signed but not Apple-notarized yet. On first launch, right-click `Orbit.app`, choose **Open**, then confirm. You can also clear quarantine from Terminal:
+Release builds are ad-hoc signed but not Apple-notarized yet. On first launch, right-click `Hostwren.app`, choose **Open**, then confirm. You can also clear quarantine from Terminal:
 
 ```bash
-xattr -cr /Applications/Orbit.app
+xattr -cr /Applications/Hostwren.app
 ```
 
 ## First connection
@@ -123,22 +122,22 @@ Enable **Settings → AI Agent → 允许 MCP / CLI Agent 接入 Hostwren** (All
 Claude Code:
 
 ```bash
-claude mcp add orbit -- /Applications/Orbit.app/Contents/MacOS/orbit-mcp
+claude mcp add orbit -- /Applications/Hostwren.app/Contents/MacOS/orbit-mcp
 ```
 
 Codex (`~/.codex/config.toml`):
 
 ```toml
 [mcp_servers.orbit]
-command = "/Applications/Orbit.app/Contents/MacOS/orbit-mcp"
+command = "/Applications/Hostwren.app/Contents/MacOS/orbit-mcp"
 ```
 
 Agents without MCP support can use the CLI:
 
 ```bash
-/Applications/Orbit.app/Contents/MacOS/orbit-cli auth --client "My Agent"
-/Applications/Orbit.app/Contents/MacOS/orbit-cli servers
-/Applications/Orbit.app/Contents/MacOS/orbit-cli exec --server "prod-1" --mode read -- "docker ps"
+/Applications/Hostwren.app/Contents/MacOS/orbit-cli auth --client "My Agent"
+/Applications/Hostwren.app/Contents/MacOS/orbit-cli servers
+/Applications/Hostwren.app/Contents/MacOS/orbit-cli exec --server "prod-1" --mode read -- "docker ps"
 ```
 
 Use `--mode write` for changes. The first write to a server opens a one-time approval panel; later writes in the same session reuse the grant. Long commands return a `jobId` that can be polled with `orbit-cli job status|output|cancel`.
@@ -203,8 +202,8 @@ orbit/
 - SSH host keys are checked before authentication for direct connections, jump hosts, and tunneled targets. First use (including previously saved servers) requires SHA256 fingerprint approval in Hostwren. Changed keys block the connection and require reviewing both fingerprints and confirming replacement twice.
 - Trust is stored locally by host and port, independent of server name or username; `~/.ssh/known_hosts` is not imported automatically. After approval, manually retry the connection or operation. Commands are not replayed automatically.
 
-- Credentials are encrypted locally with AES-256-GCM using a random key stored in macOS Keychain. Legacy credentials migrate transactionally; unavailable keys or damaged ciphertext stop migration without replacing the original values.
-- Moving encrypted data requires the matching Keychain key. See [credential recovery and SFTP behavior](docs/credentials-and-sftp.md).
+- Credentials are encrypted locally with AES-256-GCM using a random key stored in a user-restricted local `orbit.key` file. Legacy credentials migrate transactionally; unavailable keys or damaged ciphertext stop migration without replacing the original values.
+- Moving encrypted data requires the matching `orbit.key` file (existing system keys are read once for migration). See [credential recovery and SFTP behavior](docs/credentials-and-sftp.md).
 - The AI agent gateway listens on a local Unix socket only and requires explicit approval for every new agent session.
 - Read commands run without per-command confirmation. Write commands require a grant that is scoped to one agent session and one server.
 - The command guard and approval flow are safety layers, not a sandbox: an agent can still read remote secrets into its own context if a command exposes them.

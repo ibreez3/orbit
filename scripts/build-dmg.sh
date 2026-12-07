@@ -7,7 +7,7 @@ usage() {
 
 APP_PATH="${1:-${APP_PATH:-}}"
 OUTPUT_PATH="${2:-${OUTPUT_PATH:-}}"
-VOLUME_NAME="${3:-${VOLUME_NAME:-Orbit}}"
+VOLUME_NAME="${3:-${VOLUME_NAME:-Hostwren}}"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 TMP_DIR=""
 MOUNT_DIR=""
@@ -45,7 +45,7 @@ mkdir -p "$(dirname "$OUTPUT_PATH")"
 rm -f "$OUTPUT_PATH"
 
 echo "==> Preparing DMG contents..."
-ditto "$APP_PATH" "$TMP_DIR/Orbit.app"
+ditto "$APP_PATH" "$TMP_DIR/Hostwren.app"
 ln -s /Applications "$TMP_DIR/Applications"
 
 echo "==> Creating DMG..."
@@ -71,7 +71,7 @@ echo "==> Verifying mounted DMG contents..."
 MOUNT_DIR="$(mktemp -d /tmp/orbit-dmg-check.XXXXXX)"
 hdiutil attach "$OUTPUT_PATH" -mountpoint "$MOUNT_DIR" -nobrowse -quiet
 MOUNT_ATTACHED=1
-bash "$SCRIPT_DIR/verify-app.sh" "$MOUNT_DIR/Orbit.app"
+bash "$SCRIPT_DIR/verify-app.sh" "$MOUNT_DIR/Hostwren.app"
 hdiutil detach "$MOUNT_DIR" -quiet
 MOUNT_ATTACHED=0
 rmdir "$MOUNT_DIR"

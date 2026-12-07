@@ -13,6 +13,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
     case monitor = "监控"
     case database = "数据库"
     case exportImport = "导入导出"
+    case sync = "备份与同步"
     case portForwarding = "端口转发"
 
     var id: String { rawValue }
@@ -29,6 +30,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
         case .monitor:       return "gauge.with.dots.needle.33percent"
         case .database:      return "cylinder"
         case .exportImport:  return "arrow.triangle.pull"
+        case .sync:          return "icloud.and.arrow.up"
         case .portForwarding: return "point.topleft.down.to.point.bottomright.curvepath"
         }
     }
@@ -90,6 +92,7 @@ struct SettingsView: View {
         case .monitor:       MonitorPane()
         case .database:      DatabasePane()
         case .exportImport:  ExportImportPane(appState: appState)
+        case .sync:          SyncSettingsView(appState: appState)
         case .portForwarding: PortForwardingPane(appState: appState)
         }
     }
@@ -428,6 +431,8 @@ private struct KeywordsPane: View {
 private struct AIPane: View {
     let appState: AppState
     @EnvironmentObject var aiState: AIState
+    @AppStorage("aiChatRedactSecrets") private var aiChatRedactSecrets = true
+    @State private var showDisableAIRedactionAlert = false
 
     var body: some View {
         ScrollView {
@@ -435,17 +440,36 @@ private struct AIPane: View {
                 SettingsHeader("AI 助手", "接入 OpenAI 兼容接口辅助排障")
 
                 SettingsGroup("基本设置") {
-                    LabeledRow("启用 AI 面板") {
-                        Toggle("", isOn: Binding(
-                            get: { aiState.aiConfig.enabled },
-                            set: {
-                                aiState.aiConfig.enabled = $0
-                                appState.saveAIConfig()
-                                appState.applyAIEnabledSetting()
-                            }
-                        ))
-                        .toggleStyle(.switch)
-                        .accessibilityIdentifier("aiEnabledToggle")
+                    VStack(alignment: .leading, spacing: 10) {
+                        LabeledRow("启用 AI 面板") {
+                            Toggle("", isOn: Binding(
+                                get: { aiState.aiConfig.enabled },
+                                set: {
+                                    aiState.aiConfig.enabled = $0
+                                    appState.saveAIConfig()
+                                    appState.applyAIEnabledSetting()
+                                }
+                            ))
+                            .toggleStyle(.switch)
+                            .accessibilityIdentifier("aiEnabledToggle")
+                        }
+                        LabeledRow("发送上下文前自动脱敏") {
+                            Toggle("", isOn: Binding(
+                                get: { aiChatRedactSecrets },
+                                set: { newValue in
+                                    if !newValue {
+                                        showDisableAIRedactionAlert = true
+                                    } else {
+                                        aiChatRedactSecrets = true
+                                    }
+                                }
+                            ))
+                            .toggleStyle(.switch)
+                            .accessibilityIdentifier("aiChatRedactSecretsToggle")
+                        }
+                        Text("发往外部模型前自动遮蔽终端输出中的私钥、连接密码与 API Token。")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.tertiary)
                     }
                 }
 
@@ -486,6 +510,14 @@ private struct AIPane: View {
                 }
             }
             .padding(24)
+        }
+        .alert("关闭 AI 助手敏感信息脱敏？", isPresented: $showDisableAIRedactionAlert) {
+            Button("保持开启", role: .cancel) {}
+            Button("确认关闭", role: .destructive) {
+                aiChatRedactSecrets = false
+            }
+        } message: {
+            Text("关闭后，发送给外部大模型的终端上下文将不再自动遮蔽密码、私钥与 API Token。")
         }
     }
 }
@@ -735,6 +767,10 @@ private struct ExportImportPane: View {
                         HStack {
                             Button(action: performImport) {
                                 Label("导入配置", systemImage: "square.and.arrow.down")
+                            }
+
+                            Button(action: { appState.uiState.sshConfigImportOpen = true }) {
+                                Label("从 ~/.ssh/config 导入…", systemImage: "doc.text.magnifyingglass")
                             }
 
                             if !importResult.isEmpty {

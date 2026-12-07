@@ -30,7 +30,7 @@ struct Session {
 
 #[derive(Default)]
 struct Inner {
-    enabled: bool, exposed: HashSet<String>, sessions: HashMap<String, Session>, approvals: HashMap<String, Approval>, audit: Vec<Value>,
+    enabled: bool, redact_secrets: bool, exposed: HashSet<String>, sessions: HashMap<String, Session>, approvals: HashMap<String, Approval>, audit: Vec<Value>,
 }
 
 pub struct Gateway {
@@ -54,7 +54,9 @@ impl Gateway {
     pub fn new(core: Arc<DesktopCore>, app: tauri::AppHandle) -> Result<Self, String> {
         let exposed = core.private_setting("agent.exposed").map_err(error)?.map(|value| serde_json::from_str(&value).map_err(error)).transpose()?.unwrap_or_default();
         let audit = core.private_setting("agent.audit").map_err(error)?.map(|value| serde_json::from_str(&value).map_err(error)).transpose()?.unwrap_or_default();
-        Ok(Self { core, app, inner: Mutex::new(Inner { exposed, audit, ..Inner::default() }), listener: Mutex::new(None) })
+        let redact_secrets = core.private_setting("agent.redact_secrets").map_err(error)?.map(|value| value != "false").unwrap_or(true);
+        core.set_agent_redact_secrets(redact_secrets);
+        Ok(Self { core, app, inner: Mutex::new(Inner { redact_secrets, exposed, audit, ..Inner::default() }), listener: Mutex::new(None) })
     }
 
     fn changed(&self) { let _ = self.app.emit("agent-changed", ()); }
@@ -92,7 +94,7 @@ impl Gateway {
 
     pub fn snapshot(&self) -> Result<Value, String> {
         let mut inner = self.inner.lock().map_err(error)?; Self::expire(&mut inner);
-        Ok(json!({"enabled":inner.enabled,"exposed":inner.exposed,"approvals":inner.approvals.values().filter(|approval| approval.status == "pending").collect::<Vec<_>>(),"sessions":inner.sessions.iter().map(|(id, session)| json!({"sessionId":id,"agentName":session.name,"createdAt":session.created_at,"writeServers":session.writes,"openShellCount":session.shells.len(),"openJobCount":session.jobs.values().filter(|job| !job.value.is_finished()).count()})).collect::<Vec<_>>(),"audit":inner.audit}))
+        Ok(json!({"enabled":inner.enabled,"redactSecrets":inner.redact_secrets,"exposed":inner.exposed,"approvals":inner.approvals.values().filter(|approval| approval.status == "pending").collect::<Vec<_>>(),"sessions":inner.sessions.iter().map(|(id, session)| json!({"sessionId":id,"agentName":session.name,"createdAt":session.created_at,"writeServers":session.writes,"openShellCount":session.shells.len(),"openJobCount":session.jobs.values().filter(|job| !job.value.is_finished()).count()})).collect::<Vec<_>>(),"audit":inner.audit}))
     }
 
     fn authenticated<'a>(inner: &'a mut Inner, request: &Request) -> Result<&'a mut Session, Value> {
@@ -187,11 +189,26 @@ impl Gateway {
                 let command = request.args["command"].as_str().ok_or_else(|| invalid("缺少 command"))?;
                 let timeout = request.args.get("timeoutMs").map(|value| value.as_u64().filter(|value| (1..=50_000).contains(value)).ok_or_else(|| invalid("timeoutMs 无效"))).transpose()?.unwrap_or(30_000);
                 drop(inner);
-                let result = shell.execute(command, timeout);
+                let mut result = shell.execute(command, timeout);
+                let mut redaction_count = 0usize;
+                if self.core.agent_redact_secrets() {
+                    if let Ok(ref mut payload) = result {
+                        if let Some(raw) = payload["output"].as_str() {
+                            let redacted = orbit_core::redact::redact_text(raw);
+                            redaction_count = redacted.summary.count;
+                            payload["output"] = json!(redacted.text);
+                            if redaction_count > 0 {
+                                payload["redactionCount"] = json!(redaction_count);
+                            }
+                        }
+                    }
+                }
                 let mut inner = self.inner.lock().map_err(|_| invalid("网关锁定失败"))?;
                 Self::expire(&mut inner); Self::authenticated(&mut inner, request)?;
                 if !inner.enabled || !inner.exposed.contains(&shell.server) { return Err(failure("server_not_exposed", "服务器已停止开放")); }
-                self.record(&mut inner, json!({"timestamp":now(),"sessionId":session_id,"serverId":shell.server,"tool":"orbit_shell_exec","command":command,"result":if result.is_ok(){"completed"}else{"failed"}}));
+                let mut audit_entry = json!({"timestamp":now(),"sessionId":session_id,"serverId":shell.server,"tool":"orbit_shell_exec","command":command,"result":if result.is_ok(){"completed"}else{"failed"}});
+                if redaction_count > 0 { audit_entry["redactionCount"] = json!(redaction_count); }
+                self.record(&mut inner, audit_entry);
                 result.map_err(|error| failure("shell_timeout", &error))
             }
             "orbit_exec" => {
@@ -304,6 +321,15 @@ pub fn gateway_expose(gateway: State<'_, Arc<Gateway>>, id: String, enabled: boo
         inner.approvals.retain(|_, approval| approval.server_id.as_deref() != Some(&id));
     }
     drop(inner); gateway.changed(); Ok(())
+}
+
+#[tauri::command]
+pub fn gateway_redact_secrets(gateway: State<'_, Arc<Gateway>>, enabled: bool) -> Result<(), String> {
+    gateway.core.save_private_setting("agent.redact_secrets", if enabled { "true" } else { "false" }).map_err(error)?;
+    gateway.core.set_agent_redact_secrets(enabled);
+    gateway.inner.lock().map_err(error)?.redact_secrets = enabled;
+    gateway.changed();
+    Ok(())
 }
 
 #[tauri::command]

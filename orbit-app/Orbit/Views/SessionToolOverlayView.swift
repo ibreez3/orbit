@@ -29,6 +29,12 @@ struct SessionToolOverlayView: View {
             SftpQuickOverlay(appState: appState, context: state.boundContext)
         case .monitor:
             MonitorQuickOverlay(appState: appState, context: state.boundContext)
+        case .tunnels:
+            SessionTunnelView(
+                appState: appState,
+                serverId: state.boundContext.serverId,
+                ownerSession: state.boundContext.tabId
+            )
         case .logs:
             LogsQuickOverlay(context: state.boundContext)
         case .snippets:
@@ -46,6 +52,8 @@ struct SessionToolOverlayView: View {
             return "SFTP"
         case .monitor:
             return "Monitor"
+        case .tunnels:
+            return "Tunnels"
         case .logs:
             return "Logs"
         case .snippets:
