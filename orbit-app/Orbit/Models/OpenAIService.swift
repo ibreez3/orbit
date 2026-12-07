@@ -28,6 +28,12 @@ class OpenAIService: ObservableObject {
 
     // MARK: - Agent Loop (single-shot: call AI → extract ```execute → callback)
 
+    static func redactOutbound(_ content: String, enabled: Bool? = nil) -> String {
+        let shouldRedact = enabled ?? (UserDefaults.standard.object(forKey: "aiChatRedactSecrets") as? Bool ?? true)
+        guard shouldRedact else { return content }
+        return OrbitBridge.shared.redactText(content).text
+    }
+
     func runAgent(
         messages: [AIChatMessage],
         systemPrompt: String,
@@ -49,12 +55,11 @@ class OpenAIService: ObservableObject {
                 }
             }
 
-            // Build API messages
             var apiMessages: [[String: String]] = []
-            apiMessages.append(["role": "system", "content": systemPrompt])
+            apiMessages.append(["role": "system", "content": Self.redactOutbound(systemPrompt)])
             let recent = Array(messages.suffix(30))
             for msg in recent {
-                apiMessages.append(["role": msg.role, "content": msg.content])
+                apiMessages.append(["role": msg.role, "content": Self.redactOutbound(msg.content)])
             }
 
             let content = await self.callAndCollect(
@@ -203,10 +208,10 @@ class OpenAIService: ObservableObject {
         }
 
         var msgs: [[String: String]] = []
-        msgs.append(["role": "system", "content": systemPrompt])
+        msgs.append(["role": "system", "content": Self.redactOutbound(systemPrompt)])
         let recent = Array(messages.suffix(20))
         for msg in recent {
-            msgs.append(["role": msg.role, "content": msg.content])
+            msgs.append(["role": msg.role, "content": Self.redactOutbound(msg.content)])
         }
 
         let body: [String: Any] = [
@@ -413,10 +418,10 @@ class OpenAIService: ObservableObject {
         }
 
         var msgs: [[String: String]] = []
-        msgs.append(["role": "system", "content": systemPrompt])
+        msgs.append(["role": "system", "content": Self.redactOutbound(systemPrompt)])
         let recent = Array(messages.suffix(20))
         for msg in recent {
-            msgs.append(["role": msg.role, "content": msg.content])
+            msgs.append(["role": msg.role, "content": Self.redactOutbound(msg.content)])
         }
 
         let body: [String: Any] = [

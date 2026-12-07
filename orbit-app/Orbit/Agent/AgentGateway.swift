@@ -436,10 +436,12 @@ final class AgentGateway {
         let db = args["db"]?.stringValue ?? ""
         var target: String?
         var outcome = "failed"
+        var redactionCount: Int?
         defer {
             record(AgentAuditEvent(type: "agent.database", sessionId: sessionId,
                                    agent: sessions.agentName(sessionId: sessionId), tool: tool,
-                                   command: target, mode: "read", result: outcome))
+                                   command: target, mode: "read", result: outcome,
+                                   redactionCount: redactionCount))
         }
         do {
             if tool != AgentToolName.dbList && !exposure.isEnabled(databaseId: db) {
@@ -481,9 +483,13 @@ final class AgentGateway {
                 guard let sql = args["sql"]?.stringValue, !sql.isEmpty else {
                     return errorResponse(request.id, .invalidRequest, "Expected a read-only SQL query")
                 }
+                let redactSecrets = UserDefaults.standard.object(forKey: "agentRedactSecrets") as? Bool ?? true
                 result = try await bridge.databaseRequestAsync("database.agent_query", arguments: [
-                    "id": db, "database_name": catalog ?? "", "sql": sql
+                    "id": db, "database_name": catalog ?? "", "sql": sql, "redact_secrets": redactSecrets
                 ], as: AgentJSONValue.self)
+                if let count = result.objectValue?["redactionCount"]?.numberValue {
+                    redactionCount = Int(count)
+                }
             }
             guard sessions.validate(credential) == .valid else {
                 return errorResponse(request.id, .sessionExpired, "The agent session ended")
@@ -606,7 +612,8 @@ final class AgentGateway {
                 durationMs: result.durationMs,
                 stdoutBytes: result.stdoutBytes,
                 stderrBytes: result.stderrBytes,
-                result: result.escalated ? "escalated" : result.status.rawValue
+                result: result.escalated ? "escalated" : result.status.rawValue,
+                redactionCount: result.redactionCount
             ))
             let value = try AgentJSONValue.encoding(result)
             return ok(request.id, value)
@@ -746,6 +753,10 @@ final class AgentGateway {
                 command: command,
                 timeout: timeout
             )
+            let redactEnabled = UserDefaults.standard.object(forKey: "agentRedactSecrets") as? Bool ?? true
+            let redacted = redactEnabled ? OrbitBridge.shared.redactText(result.output) : nil
+            let outputText = redacted?.text ?? result.output
+            let redactionCount = (redacted?.summary.count ?? 0) > 0 ? redacted?.summary.count : nil
             record(AgentAuditEvent(
                 type: "agent.shell.exec",
                 sessionId: sessionId,
@@ -754,13 +765,18 @@ final class AgentGateway {
                 command: command,
                 mode: "write",
                 exitCode: result.exitCode,
-                result: "completed"
+                result: "completed",
+                redactionCount: redactionCount
             ))
-            return ok(request.id, .object([
-                "output": .string(result.output),
+            var responseObj: [String: AgentJSONValue] = [
+                "output": .string(outputText),
                 "exitCode": .number(Double(result.exitCode)),
                 "truncated": .bool(result.truncated)
-            ]))
+            ]
+            if let redactionCount {
+                responseObj["redactionCount"] = .number(Double(redactionCount))
+            }
+            return ok(request.id, .object(responseObj))
         } catch let shellError as AgentShellError {
             return errorResponse(request.id, shellError.code, shellError.errorDescription ?? "Shell error")
         } catch {

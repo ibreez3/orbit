@@ -4,8 +4,8 @@ import { listen } from '@tauri-apps/api/event';
 import { message, Server } from './api';
 
 type Approval = { requestId: string; kind: string; agentName: string; serverId: string | null; command: string };
-type Snapshot = { enabled: boolean; exposed: string[]; approvals: Approval[]; sessions: { sessionId: string; agentName: string; createdAt: number; openJobCount: number; writeServers: string[] }[]; audit: Record<string, unknown>[] };
-const empty: Snapshot = { enabled: false, exposed: [], approvals: [], sessions: [], audit: [] };
+type Snapshot = { enabled: boolean; redactSecrets?: boolean; exposed: string[]; approvals: Approval[]; sessions: { sessionId: string; agentName: string; createdAt: number; openJobCount: number; writeServers: string[] }[]; audit: Record<string, unknown>[] };
+const empty: Snapshot = { enabled: false, redactSecrets: true, exposed: [], approvals: [], sessions: [], audit: [] };
 
 export function Agent({ servers, visible, close }: { servers: Server[]; visible: boolean; close: () => void }) {
   const [snapshot, setSnapshot] = useState<Snapshot>(empty); const [error, setError] = useState(''); const [busy, setBusy] = useState(false);
@@ -20,6 +20,7 @@ export function Agent({ servers, visible, close }: { servers: Server[]; visible:
   const approval = snapshot.approvals[0];
   return <>{visible && <section className="tool-panel"><div className="dialog-heading"><h2>Agent 授权与活动</h2><button onClick={close}>关闭</button></div>
     <label className="toolbar"><input type="checkbox" disabled={busy} checked={snapshot.enabled} onChange={event => void run('gateway_enable', { enabled: event.target.checked })} />启用本机 Agent 网关</label>
+    <label className="toolbar"><input type="checkbox" disabled={busy} checked={snapshot.redactSecrets !== false} onChange={event => { const next = event.target.checked; if (!next && !window.confirm('关闭后，远端输出中的 .env 密码、私钥和 API Token 将以明文返回给外部 AI Agent。确认关闭？')) return; void run('gateway_redact_secrets', { enabled: next }); }} />自动脱敏 Agent 返回的敏感凭据</label>
     <p className="muted">客户端通过 Windows 本机命名管道连接。每个客户端首次连接需批准；仅开放下方选中的服务器。写权限按客户端会话和服务器授予，撤销会停止该会话的作业。</p>
     {error && <p className="error" role="alert">{error}</p>}
     <fieldset disabled={busy}><legend>向 Agent 开放的服务器</legend>{servers.map(server => <label className="toolbar" key={server.id}><input type="checkbox" checked={snapshot.exposed.includes(server.id)} onChange={event => void run('gateway_expose', { id: server.id, enabled: event.target.checked })} />{server.name} · {server.host}</label>)}</fieldset>
