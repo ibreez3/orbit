@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+## [v0.1.7] - 2026-12-07
+
+### Added
+- **AI / Agent Secret Auto-Redaction**: Automatic deterministic redaction (`PemPrivateKey`, `UrlCredentials`, `BearerAuth`, `KnownApiToken`, `SensitiveKv`) across streaming Agent jobs, persistent shells, read-only database Agent queries, and built-in AI chat on macOS and Windows, with redaction audit counts and opt-out warning dialogs.
+- **`~/.ssh/config` Host & Jump-Host Import**: Two-step Preview → Apply importer supporting First-Match-Wins evaluation, safe recursive `Include`, wildcard/negation patterns, `IdentityFile` probing, and multi-hop `ProxyJump` dependency linking without overwriting existing secrets.
+- **OSC 7 Directory Sync & Native SFTP Safe Remote Editor**: Real-time terminal `OSC 7` directory following in the SFTP drawer, plus a native `ssh2::Sftp` text editor with SHA-256 conflict detection, permission-preserving atomic save, multi-window editing (macOS), line numbers, find/replace, and go-to-line.
+- **Dynamic SOCKS5 (`-D`) & Remote (`-R`) Port Forwarding**: SQLite-persisted `-L`/`-R`/`-D` tunnel rules with RFC 1928 loopback-only SOCKS5 proxy, live connection/byte telemetry, `FollowSession` lifecycle cleanup, and a session-scoped tunnel dock panel on macOS & Windows.
+- **Encrypted Offline Backup & WebDAV / S3 Cross-Device Sync**: Portable `.hostwrenbak` encrypted vault (`ORBSYNC1`, PBKDF2-HMAC-SHA256 600k + AES-256-GCM with AAD) and cross-device WebDAV / AWS S3 SigV4 sync with monotonic LWW + 90-day tombstone merging.
+
+### Changed
+- Aligned local DMG packaging scripts (`Makefile`, `scripts/build-dmg.sh`) and user documentation with `Hostwren.app` and file-backed `orbit.key` credential storage.
+
 ## [v0.0.14] - 2026-11-12
 
 ### Added
