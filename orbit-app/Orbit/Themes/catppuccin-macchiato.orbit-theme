@@ -1,0 +1,27 @@
+name = Catppuccin Macchiato
+
+[palette]
+background = #24273a
+foreground = #cad3f5
+ansi-0 = #494d64
+ansi-1 = #ed8796
+ansi-2 = #a6da95
+ansi-3 = #eed49f
+ansi-4 = #8aadf4
+ansi-5 = #f5bde6
+ansi-6 = #8bd5ca
+ansi-7 = #b8c0e0
+ansi-8 = #5b6078
+ansi-9 = #ed8796
+ansi-10 = #a6da95
+ansi-11 = #eed49f
+ansi-12 = #8aadf4
+ansi-13 = #f5bde6
+ansi-14 = #8bd5ca
+ansi-15 = #a5adcb
+
+[window]
+background = #1e2030
+
+[cursor]
+color = #f4dbd6

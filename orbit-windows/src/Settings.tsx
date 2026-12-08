@@ -7,10 +7,135 @@ import { chord, keyActions } from './keyboard';
 import { Icon } from './WorkspaceChrome';
 import type { ITheme } from '@xterm/xterm';
 
-export type Settings = { autoUpdate: boolean; theme: string; fontFamily: string; fontSize: number; scrollback: number; cursorBlink: boolean; timeout: number; keepalive: number; customTheme: string; cursorStyle: 'block' | 'bar' | 'underline'; selectToCopy: boolean; reconnect: boolean; reconnectInterval: number; monitorInterval: number; monitorHistory: number; diskThreshold: number; dbLimit: number; dbTimeout: number; dbReadOnly: boolean; dbAutoLimit: boolean; bindings: Record<string, string>; keywords: { text: string; color: string; enabled: boolean }[] };
-export const defaults: Settings = { autoUpdate: true, theme: 'dark', fontFamily: 'Maple Mono Normal, Cascadia Mono, Consolas, monospace', fontSize: 14, scrollback: 10000, cursorBlink: true, timeout: 15, keepalive: 30, customTheme: '', cursorStyle: 'bar', selectToCopy: true, reconnect: true, reconnectInterval: 3, monitorInterval: 3, monitorHistory: 60, diskThreshold: 80, dbLimit: 200, dbTimeout: 30, dbReadOnly: true, dbAutoLimit: true, bindings: {}, keywords: [{ text: 'ERROR', color: '#ff4444', enabled: true }, { text: 'WARN(ING)?', color: '#ffaa00', enabled: true }, { text: 'fail(ed|ure)?', color: '#ff6644', enabled: true }, { text: 'success(ful(ly)?)?', color: '#44dd44', enabled: true }, { text: 'FATAL|panic', color: '#ff0044', enabled: true }] };
+export type Settings = {
+  autoUpdate: boolean;
+  theme: string;
+  fontFamily: string;
+  fontSize: number;
+  scrollback: number;
+  cursorBlink: boolean;
+  timeout: number;
+  keepalive: number;
+  customTheme: string;
+  cursorStyle: 'block' | 'bar' | 'underline';
+  selectToCopy: boolean;
+  reconnect: boolean;
+  reconnectInterval: number;
+  monitorInterval: number;
+  monitorHistory: number;
+  diskThreshold: number;
+  dbLimit: number;
+  dbTimeout: number;
+  dbReadOnly: boolean;
+  dbAutoLimit: boolean;
+  bindings: Record<string, string>;
+  keywords: { text: string; color: string; enabled: boolean }[];
+  backgroundImage?: string;
+  backgroundDimming?: number;
+  backgroundBlurRadius?: number;
+};
+
+export const defaults: Settings = {
+  autoUpdate: true,
+  theme: 'dark',
+  fontFamily: 'Maple Mono Normal, Cascadia Mono, Consolas, monospace',
+  fontSize: 14,
+  scrollback: 10000,
+  cursorBlink: true,
+  timeout: 15,
+  keepalive: 30,
+  customTheme: '',
+  cursorStyle: 'bar',
+  selectToCopy: true,
+  reconnect: true,
+  reconnectInterval: 3,
+  monitorInterval: 3,
+  monitorHistory: 60,
+  diskThreshold: 80,
+  dbLimit: 200,
+  dbTimeout: 30,
+  dbReadOnly: true,
+  dbAutoLimit: true,
+  bindings: {},
+  keywords: [
+    { text: 'ERROR', color: '#ff4444', enabled: true },
+    { text: 'WARN(ING)?', color: '#ffaa00', enabled: true },
+    { text: 'fail(ed|ure)?', color: '#ff6644', enabled: true },
+    { text: 'success(ful(ly)?)?', color: '#44dd44', enabled: true },
+    { text: 'FATAL|panic', color: '#ff0044', enabled: true },
+  ],
+  backgroundImage: '',
+  backgroundDimming: 0.78,
+  backgroundBlurRadius: 6,
+};
+
 const themes = import.meta.glob('../../orbit-app/Orbit/Themes/*.orbit-theme', { eager: true, query: '?raw', import: 'default' }) as Record<string, string>;
-export const themeNames = Object.keys(themes).map(path => path.split('/').pop()!.replace('.orbit-theme', ''));
+export const themeNames = Object.keys(themes).map(path => path.split('/').pop()!.replace('.orbit-theme', '')).sort();
+
+export function convertExternalThemeToOrbit(content: string, fileName: string): string {
+  if (content.includes('[palette]')) return content;
+  const baseName = fileName.replace(/\.[^.]+$/, '') || 'Custom';
+  if (fileName.toLowerCase().endsWith('.itermcolors') || content.includes('<plist')) {
+    const parser = new DOMParser();
+    const doc = parser.parseFromString(content, 'application/xml');
+    const rootDict = doc.querySelector('plist > dict');
+    if (!rootDict) throw new Error('无效的 .itermcolors 文件');
+    const colors: Record<string, string> = {};
+    const children = Array.from(rootDict.children);
+    for (let i = 0; i < children.length - 1; i += 2) {
+      if (children[i].tagName !== 'key' || children[i + 1].tagName !== 'dict') continue;
+      const key = children[i].textContent?.trim() || '';
+      const dictKids = Array.from(children[i + 1].children);
+      let r = 0, g = 0, b = 0;
+      for (let j = 0; j < dictKids.length - 1; j += 2) {
+        const ck = dictKids[j].textContent?.trim();
+        const cv = Number(dictKids[j + 1].textContent?.trim() || '0');
+        if (ck === 'Red Component') r = Math.round(Math.min(1, Math.max(0, cv)) * 255);
+        if (ck === 'Green Component') g = Math.round(Math.min(1, Math.max(0, cv)) * 255);
+        if (ck === 'Blue Component') b = Math.round(Math.min(1, Math.max(0, cv)) * 255);
+      }
+      const hex = `#${[r, g, b].map(v => v.toString(16).padStart(2, '0')).join('')}`;
+      if (key === 'Background Color') colors['background'] = hex;
+      else if (key === 'Foreground Color') colors['foreground'] = hex;
+      else if (key === 'Cursor Color') colors['cursor'] = hex;
+      else {
+        const m = /^Ansi (\d+) Color$/.exec(key);
+        if (m) colors[`ansi-${m[1]}`] = hex;
+      }
+    }
+    if (!colors['background'] && !colors['foreground']) throw new Error('未在 .itermcolors 中找到颜色定义');
+    const lines = [`name = ${baseName}`, '', '[palette]'];
+    if (colors['background']) lines.push(`background = ${colors['background']}`);
+    if (colors['foreground']) lines.push(`foreground = ${colors['foreground']}`);
+    for (let i = 0; i < 16; i++) if (colors[`ansi-${i}`]) lines.push(`ansi-${i} = ${colors[`ansi-${i}`]}`);
+    if (colors['cursor']) lines.push('', '[cursor]', `color = ${colors['cursor']}`);
+    return lines.join('\n');
+  }
+  const palette: Record<string, string> = {};
+  let cursor = '';
+  for (const rawLine of content.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+    const eq = line.indexOf('=');
+    if (eq < 0) continue;
+    const key = line.slice(0, eq).trim();
+    const val = line.slice(eq + 1).trim();
+    if (key === 'background' || key === 'foreground') palette[key] = val.startsWith('#') ? val : `#${val}`;
+    else if (key === 'cursor-color') cursor = val.startsWith('#') ? val : `#${val}`;
+    else if (key === 'palette') {
+      const m = /^(\d+)\s*=\s*(#?[\da-fA-F]{6})$/.exec(val);
+      if (m) palette[`ansi-${m[1]}`] = m[2].startsWith('#') ? m[2] : `#${m[2]}`;
+    }
+  }
+  if (!palette.background && !palette.foreground) throw new Error('不支持的主题格式（支持 .orbit-theme / Ghostty / .itermcolors）');
+  const lines = [`name = ${baseName}`, '', '[palette]'];
+  if (palette.background) lines.push(`background = ${palette.background}`);
+  if (palette.foreground) lines.push(`foreground = ${palette.foreground}`);
+  for (let i = 0; i < 16; i++) if (palette[`ansi-${i}`]) lines.push(`ansi-${i} = ${palette[`ansi-${i}`]}`);
+  if (cursor) lines.push('', '[cursor]', `color = ${cursor}`);
+  return lines.join('\n');
+}
+
 export function terminalTheme(settings: Settings): ITheme {
   const source = settings.theme === 'custom' ? settings.customTheme : Object.entries(themes).find(([path]) => path.endsWith(`/${settings.theme}.orbit-theme`))?.[1] || '';
   const values: Record<string, string> = {}; let section = '';
@@ -24,9 +149,11 @@ export function terminalTheme(settings: Settings): ITheme {
   keys.forEach((key, index) => { if (values[`palette.ansi-${index}`]) theme[key] = values[`palette.ansi-${index}`]; });
   return theme;
 }
+
 export function readSettings(): Settings {
   try { const saved = JSON.parse(localStorage.getItem('orbit-settings') || '{}'); if (saved.fontFamily === 'Cascadia Mono, Consolas, monospace') delete saved.fontFamily; return { ...defaults, ...saved }; } catch { return defaults; }
 }
+
 export function SettingsDialog({ settings, save, close, imported, openPanel, checkUpdates }: { settings: Settings; checkUpdates: () => void; imported: () => void; save: (settings: Settings) => void; close: () => void; openPanel: (panel: 'ai' | 'agent' | 'forwards') => void }) {
   const [category, setCategory] = useState('外观');
   const [version, setVersion] = useState('');
@@ -112,9 +239,19 @@ export function SettingsDialog({ settings, save, close, imported, openPanel, che
     { title: '数据与系统', items: [{ name: '备份与同步', icon: 'folder' }, { name: '导入导出', icon: 'folder' }, { name: '关于', icon: 'terminal' }] },
   ];
   return <div className="scrim"><form className="dialog settings-dialog" role="dialog" aria-label="设置" onSubmit={event => { event.preventDefault(); try { draft.keywords.forEach(rule => new RegExp(rule.text)); save(draft); close(); } catch { setError('关键词正则表达式无效，请检查后保存'); } }}><div className="dialog-heading"><h2>设置</h2><button type="button" onClick={close}>关闭</button></div>
-    <div className="settings-layout"><nav className="settings-nav">{navGroups.map(group => <div key={group.title} className="settings-nav-group"><div className="settings-nav-heading">{group.title}</div>{group.items.map(item => <button key={item.name} type="button" aria-pressed={category === item.name} onClick={() => setCategory(item.name)}><Icon name={item.icon} />{item.name}</button>)}</div>)}</nav><div className="settings-content"><h2>{category}</h2><section hidden={category !== '外观'} className="settings-section"><p className="muted">选择终端主题配色</p><div className="theme-grid">{themeNames.map(name => { const preview = terminalTheme({ ...draft, theme: name }); return <button key={name} type="button" className={`theme-card ${draft.theme === name ? 'selected' : ''}`} aria-label={`选择主题 ${name}`} aria-pressed={draft.theme === name} onClick={() => setDraft({ ...draft, theme: name })}><div style={{ background: preview.background, color: preview.foreground }}><code><span style={{ color: preview.green }}>user@host</span> ~<br />$ ls -la<br /><span style={{ color: preview.blue }}>Documents</span>  README.md</code><span className="theme-colors">{[preview.red, preview.green, preview.yellow, preview.blue, preview.magenta, preview.cyan].map((color, index) => <i key={index} style={{ background: color }} />)}</span></div><span>{name}</span></button>; })}</div>
+    <div className="settings-layout"><nav className="settings-nav">{navGroups.map(group => <div key={group.title} className="settings-nav-group"><div className="settings-nav-heading">{group.title}</div>{group.items.map(item => <button key={item.name} type="button" aria-pressed={category === item.name} onClick={() => setCategory(item.name)}><Icon name={item.icon} />{item.name}</button>)}</div>)}</nav><div className="settings-content"><h2>{category}</h2><section hidden={category !== '外观'} className="settings-section"><p className="muted">内置 {themeNames.length} 套终端配色方案，并支持导入 Ghostty / iTerm2 主题</p><div className="theme-grid">{themeNames.map(name => { const preview = terminalTheme({ ...draft, theme: name }); return <button key={name} type="button" className={`theme-card ${draft.theme === name ? 'selected' : ''}`} aria-label={`选择主题 ${name}`} aria-pressed={draft.theme === name} onClick={() => setDraft({ ...draft, theme: name })}><div style={{ background: preview.background, color: preview.foreground }}><code><span style={{ color: preview.green }}>user@host</span> ~<br />$ ls -la<br /><span style={{ color: preview.blue }}>Documents</span>  README.md</code><span className="theme-colors">{[preview.red, preview.green, preview.yellow, preview.blue, preview.magenta, preview.cyan].map((color, index) => <i key={index} style={{ background: color }} />)}</span></div><span>{name}</span></button>; })}</div>
     <label>终端主题<select value={draft.theme} onChange={event => setDraft({ ...draft, theme: event.target.value })}>{themeNames.map(name => <option key={name}>{name}</option>)}<option value="custom">自定义主题</option></select></label>
-    <label>导入 .orbit-theme<input type="file" accept=".orbit-theme" onChange={event => { const file = event.target.files?.[0]; if (file) void file.text().then(text => { if (!text.includes('[palette]')) throw new Error('缺少 palette 配置'); setDraft({ ...draft, theme: 'custom', customTheme: text }); }).catch(error => setError(String(error))); }} /></label>
+    <label>导入主题 (.orbit-theme / Ghostty / .itermcolors)<input type="file" accept=".orbit-theme,.itermcolors,.conf,.txt,*" onChange={event => { const file = event.target.files?.[0]; if (file) void file.text().then(text => { const converted = convertExternalThemeToOrbit(text, file.name); setDraft({ ...draft, theme: 'custom', customTheme: converted }); setStatus(`已导入主题：${file.name}`); setError(''); }).catch(err => setError(String(err))); }} /></label>
+    <fieldset><legend>终端背景图片</legend>
+      <div className="toolbar">
+        <label style={{ flex: 1 }}>选择背景图片<input type="file" accept="image/*" onChange={event => { const file = event.target.files?.[0]; if (!file) return; const reader = new FileReader(); reader.onload = () => setDraft(prev => ({ ...prev, backgroundImage: String(reader.result || '') })); reader.readAsDataURL(file); }} /></label>
+        {draft.backgroundImage && <button type="button" onClick={() => setDraft({ ...draft, backgroundImage: '' })}>清除背景图</button>}
+      </div>
+      {draft.backgroundImage && <div className="fields">
+        <label>遮罩暗度 ({Math.round((draft.backgroundDimming ?? 0.78) * 100)}%)<input type="range" min="0.2" max="0.95" step="0.02" value={draft.backgroundDimming ?? 0.78} onChange={e => setDraft({ ...draft, backgroundDimming: Number(e.target.value) })} /></label>
+        <label>模糊半径 ({draft.backgroundBlurRadius ?? 6}px)<input type="range" min="0" max="24" step="1" value={draft.backgroundBlurRadius ?? 6} onChange={e => setDraft({ ...draft, backgroundBlurRadius: Number(e.target.value) })} /></label>
+      </div>}
+    </fieldset>
     </section><section hidden={category !== '终端'} className="settings-section"><label>终端字体<input list="terminal-fonts" required value={draft.fontFamily} onChange={event => setDraft({ ...draft, fontFamily: event.target.value })} /></label>
     <datalist id="terminal-fonts"><option value="Maple Mono Normal, Cascadia Mono, Consolas, monospace" /><option value="Cascadia Mono, Consolas, monospace" /><option value="Consolas, monospace" /></datalist><p className="muted">内置 Maple Mono Normal，与 macOS 终端字体保持一致；也可填写其他已安装的等宽字体。</p><div className="fields"><label>字号<input type="number" min="10" max="40" required value={draft.fontSize} onChange={event => setDraft({ ...draft, fontSize: Number(event.target.value) })} /></label><label>回滚行数<input type="number" min="100" max="100000" required value={draft.scrollback} onChange={event => setDraft({ ...draft, scrollback: Number(event.target.value) })} /></label></div>
     <label>光标样式<select value={draft.cursorStyle} onChange={event => setDraft({ ...draft, cursorStyle: event.target.value as Settings['cursorStyle'] })}><option value="bar">竖线</option><option value="block">方块</option><option value="underline">下划线</option></select></label><label className="check"><input type="checkbox" checked={draft.selectToCopy} onChange={event => setDraft({ ...draft, selectToCopy: event.target.checked })} />选中即复制</label><label className="check"><input type="checkbox" checked={draft.cursorBlink} onChange={event => setDraft({ ...draft, cursorBlink: event.target.checked })} />光标闪烁</label>

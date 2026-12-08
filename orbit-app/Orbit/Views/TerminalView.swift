@@ -139,7 +139,8 @@ final class TerminalOutputPump {
 
     private func compactPendingChunksIfNeeded() {
         if pendingBytes == 0 {
-            pendingChunks.removeAll(keepingCapacity: true)
+            let keepCapacity = pendingChunks.capacity <= 64
+            pendingChunks.removeAll(keepingCapacity: keepCapacity)
             pendingHeadIndex = 0
             pendingOffset = 0
             return
@@ -289,6 +290,7 @@ struct TerminalView: NSViewRepresentable {
     let connectionTarget: ServerConnectionTarget
     let tabId: String
     var sessionGeneration: Int = 0
+    var isActive: Bool = true
     @EnvironmentObject var themeState: ThemeState
     let appState: AppState
 
@@ -304,11 +306,11 @@ struct TerminalView: NSViewRepresentable {
     }
 
     func makeNSView(context: Context) -> OrbitTerminalView {
-        // Reuse cached terminal view if available (preserves buffer on pane tree changes)
         if let cid = channelId, let cached = OrbitBridge.shared.terminalView(for: cid) as? OrbitTerminalView {
             context.coordinator.sessionId = cid
             context.coordinator.terminalView = cached
             cached.terminalDelegate = context.coordinator
+            cached.isHidden = !isActive
             context.coordinator.refreshInteractionState()
             if isLocalTarget {
                 context.coordinator.adoptLocalShell()
@@ -324,6 +326,7 @@ struct TerminalView: NSViewRepresentable {
         let tv = OrbitTerminalView()
         tv.tabId = tabId
         tv.appState = appState
+        tv.isHidden = !isActive
         Self.applySettings(tv, theme: themeState.theme)
         tv.terminalDelegate = context.coordinator
         context.coordinator.terminalView = tv
@@ -371,7 +374,16 @@ struct TerminalView: NSViewRepresentable {
         }
         nsView.tabId = tabId
         nsView.appState = appState
-        Self.applySettings(nsView, theme: themeState.theme)
+        let shouldBeHidden = !isActive
+        if nsView.isHidden != shouldBeHidden {
+            nsView.isHidden = shouldBeHidden
+            if isActive {
+                nsView.needsDisplay = true
+            }
+        }
+        if isActive {
+            Self.applySettings(nsView, theme: themeState.theme)
+        }
     }
 
     func makeCoordinator() -> Coordinator {
@@ -721,10 +733,10 @@ struct TerminalView: NSViewRepresentable {
             guard alive else { return }
             let bytes = Data(data)
 
-            // AI ! prefix interception
-            if interactionMode == .normalShell && _aiMode {
+            let isBroadcast = appState.isChannelBroadcastTargeted(sessionId)
+
+            if !isBroadcast && interactionMode == .normalShell && _aiMode {
                 if bytes.contains(0x0d) || bytes.contains(0x0a) {
-                    // Enter pressed — submit the question
                     _aiMode = false
                     let question = _aiBuffer.trimmingCharacters(in: .whitespaces)
                     _aiBuffer = ""
@@ -739,12 +751,10 @@ struct TerminalView: NSViewRepresentable {
                 return
             }
 
-            // Detect ! prefix at the start of a new input
             let str = String(data: bytes, encoding: .utf8) ?? ""
-            if interactionMode == .normalShell && str.hasPrefix("! ") {
+            if !isBroadcast && interactionMode == .normalShell && str.hasPrefix("! ") {
                 _aiMode = true
                 let remaining = String(str.dropFirst(2))
-                // Check if Enter is embedded in the same chunk (e.g. paste)
                 if let crIndex = remaining.firstIndex(where: { $0 == "\r" || $0 == "\n" }) {
                     let question = String(remaining[..<crIndex]).trimmingCharacters(in: .whitespaces)
                     _aiBuffer = ""
@@ -760,15 +770,12 @@ struct TerminalView: NSViewRepresentable {
                 return
             }
 
-            if isLocal {
-                localShell?.write(bytes)
-            } else if let sid = sessionId {
-                do {
-                    try OrbitBridge.shared.writeSSH(sessionId: sid, data: bytes)
-                } catch {
-                    print("[Orbit] writeSSH failed for session \(sid): \(error)")
-                }
-            }
+            _ = appState.dispatchTerminalInput(
+                fromChannelId: sessionId,
+                isLocal: isLocal,
+                localShell: localShell,
+                data: bytes
+            )
         }
 
         @MainActor func sizeChanged(source: SwiftTerm.TerminalView, newCols: Int, newRows: Int) {

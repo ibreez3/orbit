@@ -913,6 +913,8 @@ final class FakeServerWorkspaceBridge: ServerWorkspaceBridge {
     private(set) var promotedInput: PromoteTemporaryServerInput?
     private(set) var promotionCallCount = 0
     private(set) var disconnectedSessionIds: [String] = []
+    private(set) var writtenSSHPayloads: [(sessionId: String, data: Data)] = []
+    var failingWriteSessionIds: Set<String> = []
     private(set) var addServerCallCount = 0
     private(set) var updateServerCallCount = 0
     private(set) var movedServerFolders: [String?] = []
@@ -1070,6 +1072,17 @@ final class FakeServerWorkspaceBridge: ServerWorkspaceBridge {
             }
         }
         return "spawned-channel"
+    }
+
+    func writeSSH(sessionId: String, data: Data) throws {
+        if failingWriteSessionIds.contains(sessionId) {
+            throw NSError(
+                domain: "FakeServerWorkspaceBridge",
+                code: -1,
+                userInfo: [NSLocalizedDescriptionKey: "simulated write failure"]
+            )
+        }
+        writtenSSHPayloads.append((sessionId: sessionId, data: data))
     }
 
     func disconnectSSHAsync(sessionId: String) async throws {

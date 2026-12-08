@@ -1,0 +1,27 @@
+name = Kanagawa
+
+[palette]
+background = #1f1f28
+foreground = #dcd7ba
+ansi-0 = #090618
+ansi-1 = #c34043
+ansi-2 = #76946a
+ansi-3 = #c0a36e
+ansi-4 = #7e9cd8
+ansi-5 = #957fb8
+ansi-6 = #6a9589
+ansi-7 = #c8c093
+ansi-8 = #727169
+ansi-9 = #e82424
+ansi-10 = #98bb6c
+ansi-11 = #e6c384
+ansi-12 = #7fb4ca
+ansi-13 = #938aa9
+ansi-14 = #7aa89f
+ansi-15 = #dcd7ba
+
+[window]
+background = #16161d
+
+[cursor]
+color = #c8c093

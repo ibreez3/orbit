@@ -7,25 +7,34 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <description>Orbit macOS stable updates</description>
     <language>zh-CN</language>
     <item>
-      <title>Orbit 0.1.7</title>
-      <description sparkle:format="markdown"><![CDATA[## 新增功能
+      <title>Orbit 0.1.8</title>
+      <description sparkle:format="markdown"><![CDATA[## 更新亮点
 
-- **AI / Agent 敏感凭据自动脱敏**：在 Rust 核心层默认开启敏感信息自动脱敏（支持 PEM 私钥、URL 凭据、Bearer Token、常见 API Token 与敏感键值），覆盖 Agent 异步任务流、持久 Shell、只读数据库 Agent 查询与内置 AI 助手，并提供脱敏计数审计与关闭风险提示。
-- **`~/.ssh/config` 主机与跳板机一键导入**：支持两步「预览 → 导入」流程、First-Match-Wins 匹配、递归 `Include`、通配与排除规则、`IdentityFile` 自动探测，以及多跳 `ProxyJump` 跳板机依赖关联；更新已有主机时保留原有敏感凭据。
-- **终端 OSC 7 目录联动与原生 SFTP 安全远程编辑器**：SFTP 抽屉可实时跟随终端当前目录；远程文本编辑器切换为原生 `ssh2::Sftp` 实现，支持 SHA-256 远端冲突检测、保留权限的同目录原子保存、多窗口编辑（macOS）、行号、查找替换（`⌘F`）与跳转行（`⌘L`）。
-- **动态 SOCKS5 (`-D`) 与远程 (`-R`) 端口转发**：SQLite 持久化管理 `-L` / `-R` / `-D` 隧道规则，内置仅监听环回地址的 RFC 1928 SOCKS5 代理、会话级隧道面板、实时连接与流量统计，以及 `FollowSession` 会话结束自动清理。
-- **加密离线备份 (`.hostwrenbak`) 与 WebDAV / S3 跨设备同步**：支持 `ORBSYNC1` 加密备份包（PBKDF2-HMAC-SHA256 600k + AES-256-GCM + AAD）以及 WebDAV / AWS S3 SigV4 跨设备资产同步（单调 LWW + 90 天墓碑删除合并）。
+### 设置页二级分组导航（macOS & Windows 同步）
+- 将设置页重组为 5 大分组：**工作台**（外观、终端、快捷键、关键词高亮）、**连接与网络**（连接、端口转发）、**AI 与 Agent**（AI 助手、AI Agent）、**扩展工具**（监控、数据库）、**数据与系统**（备份与同步、导入导出、关于）。
+- 修复 macOS `SettingsGroup` 多子项卡片分裂问题，统一开关对齐、输入框宽度、标题规范与浅色模式对比度。
+- macOS 设置页内置「关于与更新」（支持 Sparkle 自动检查开关与手动检查更新），并在「端口转发」中接入统一 `-L / -R / -D` SSH 隧道管理。
 
-## 改进与说明
+### 右侧工具栏与浮层固定抽屉
+- 修复浅色模式下右侧工具栏深灰底色，支持点击已激活工具图标直接收起。
+- 打通工具面板图钉（Pin）功能，可在「浮层卡片」与「右侧通高固定抽屉」之间自由切换；仅在支持独立标签页展开的面板（SFTP、监控）显示展开按钮。
+- 统一所有工具浮层为中文标题与提示，移除重复内嵌标题（SFTP 紧凑栏直接提供「跟随终端目录」开关）。
 
-- macOS 与 Windows 同步升级至 `v0.1.7`（macOS build `23`），对齐本地打包脚本与 `Hostwren.app` / `orbit.key` 文档。
-- **升级提示**：旧版本（≤ v0.0.8）因 Sparkle 公钥轮换仍需手动下载安装一次，之后可正常使用应用内自动更新。]]></description>
-      <sparkle:fullReleaseNotesLink>https://github.com/ibreez3/orbit/releases/tag/v0.1.7</sparkle:fullReleaseNotesLink>
-      <pubDate>Mon, 07 Dec 2026 07:34:22 +0000</pubDate>
-      <enclosure url="https://github.com/ibreez3/orbit/releases/download/v0.1.7/Orbit-v0.1.7-AppleSilicon.dmg" sparkle:version="23" sparkle:shortVersionString="0.1.7" sparkle:minimumSystemVersion="13.0" sparkle:edSignature="TYj22oEfbbNUF/5cBOyY3lMXPTcQITHV7qXXHXc8sAKzdiE3Ce0GHiy+m0718kxW41BPl0ncIXZ9bm9q8UTmAQ==" length="17080231" type="application/x-apple-diskimage"></enclosure>
+### Linux 监控网卡识别与实时速率
+- 优化 Linux 监控脚本默认网卡回退逻辑：优先默认路由并自动跳过 `docker* / veth* / br-* / virbr* / cni*` 等虚拟网卡，避免内网机器误选 `docker0`。
+- 监控浮层支持定时自动刷新与字节差值实时网速计算，整合内存/磁盘容量至指标卡片，并本地化展示系统运行时间。
+
+### 首页、资产侧栏与标签栏优化
+- 修复首页「查看全部」无响应问题，支持「最近连接 / 全部服务器 / 标签筛选」联动切换，行尾新增连接状态徽标，并将「添加服务器」突出为主操作。
+- 资产侧栏「服务器」标题栏补充 `+` 添加服务器快捷入口；精简标签胶囊内关闭/SFTP 按钮尺寸，移除已连接时标签栏右侧多余绿点。
+
+> **升级提示**：macOS 旧版本（≤ v0.0.8）因更新签名公钥轮换，仍需下载最新 DMG 手动安装一次；之后版本均可通过应用内自动更新直接升级。]]></description>
+      <sparkle:fullReleaseNotesLink>https://github.com/ibreez3/orbit/releases/tag/v0.1.8</sparkle:fullReleaseNotesLink>
+      <pubDate>Tue, 08 Dec 2026 02:31:44 +0000</pubDate>
+      <enclosure url="https://github.com/ibreez3/orbit/releases/download/v0.1.8/Orbit-v0.1.8-AppleSilicon.dmg" sparkle:version="24" sparkle:shortVersionString="0.1.8" sparkle:minimumSystemVersion="13.0" sparkle:edSignature="GJyNl1uMZLz9AgMRFpFNwmSmVG5eHLCbyUxQJMItklDVaJgSg1LN+d3pD/YU2+gCh64jlCZ1CWk0n/Z7TP5uBA==" length="17165605" type="application/x-apple-diskimage"></enclosure>
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: zNHmNW9pRhoL6oziyNse715JkbJxk8Eg6kQc4UgtmsVUQAU519y6U0FnbpZanJdevfBGeaJpWAAFeqtj32dhBQ==
-length: 3104
+edSignature: priUn5E8OIeQt6BOsrzDDqQNQMX2SV8g5F26BsKaphncxJFoZpG0VxhtwAKiSgFCSgnQg0PHXebhQFRicGpTAg==
+length: 3478
 -->

@@ -1,0 +1,27 @@
+name = Material Ocean
+
+[palette]
+background = #0f111a
+foreground = #8f93a2
+ansi-0 = #090b10
+ansi-1 = #f07178
+ansi-2 = #c3e88d
+ansi-3 = #ffcb6b
+ansi-4 = #82aaff
+ansi-5 = #c792ea
+ansi-6 = #89ddff
+ansi-7 = #eeffff
+ansi-8 = #464b5d
+ansi-9 = #ff5370
+ansi-10 = #c3e88d
+ansi-11 = #ffcb6b
+ansi-12 = #82aaff
+ansi-13 = #c792ea
+ansi-14 = #89ddff
+ansi-15 = #ffffff
+
+[window]
+background = #090b10
+
+[cursor]
+color = #ffcc00

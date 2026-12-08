@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, Result};
 use serde::Serialize;
@@ -139,9 +139,120 @@ struct SharedSession {
     temporary: Option<TemporarySessionDescriptor>,
 }
 
-struct IdleSession {
+const IDLE_POOL_TTL: Duration = Duration::from_secs(300);
+const IDLE_POOL_MAX_PER_SERVER: usize = 2;
+const IDLE_POOL_MAX_TOTAL: usize = 16;
+
+#[derive(Clone)]
+pub struct ChannelHandle {
+    session_lock: Arc<Mutex<()>>,
+    channel: Arc<Mutex<ssh2::Channel>>,
+    bytes_read: Arc<AtomicU64>,
+    bytes_written: Arc<AtomicU64>,
+}
+
+impl ChannelHandle {
+    pub fn write(&self, data: &[u8]) -> Result<()> {
+        let _lock = self
+            .session_lock
+            .lock()
+            .map_err(|_| anyhow!("session lock failed"))?;
+        let mut c = self.channel.lock().map_err(|_| anyhow!("通道锁定失败"))?;
+        c.write_all(data)?;
+        self.bytes_written
+            .fetch_add(data.len() as u64, Ordering::Relaxed);
+        Ok(())
+    }
+
+    pub fn resize(&self, cols: u32, rows: u32) -> Result<()> {
+        let _lock = self
+            .session_lock
+            .lock()
+            .map_err(|_| anyhow!("session lock failed"))?;
+        let mut c = self.channel.lock().map_err(|_| anyhow!("通道锁定失败"))?;
+        c.request_pty_size(cols, rows, None, None)?;
+        Ok(())
+    }
+
+    pub fn traffic(&self) -> TrafficStats {
+        TrafficStats {
+            bytes_read: self.bytes_read.load(Ordering::Relaxed),
+            bytes_written: self.bytes_written.load(Ordering::Relaxed),
+        }
+    }
+}
+
+pub struct DisconnectWork {
+    reader_handle: Option<std::thread::JoinHandle<()>>,
+    close_guard: Option<transport::SessionGuard>,
+    evicted_idle: Vec<IdleSession>,
+}
+
+impl DisconnectWork {
+    pub fn finish(mut self) {
+        if let Some(h) = self.reader_handle.take() {
+            let _ = h.join();
+        }
+        if let Some(guard) = self.close_guard.take() {
+            guard.session.set_blocking(true);
+            let _ = guard.session.disconnect(None, "bye", None);
+        }
+        close_idle_sessions(self.evicted_idle);
+    }
+}
+
+pub(crate) struct IdleSession {
     guard: transport::SessionGuard,
-    session_lock: Arc<std::sync::Mutex<()>>,
+    session_lock: Arc<Mutex<()>>,
+    returned_at: Instant,
+}
+
+pub(crate) fn close_idle_sessions(sessions: Vec<IdleSession>) {
+    for idle in sessions {
+        idle.guard.session.set_blocking(true);
+        let _ = idle.guard.session.disconnect(None, "bye", None);
+    }
+}
+
+#[cfg(test)]
+fn select_evicted_idle_timestamps(
+    buckets: &mut HashMap<String, Vec<Instant>>,
+    now: Instant,
+    ttl: Duration,
+    max_per_server: usize,
+    max_total: usize,
+) -> usize {
+    let mut evicted = 0;
+    for timestamps in buckets.values_mut() {
+        let before = timestamps.len();
+        timestamps.retain(|ts| now.saturating_duration_since(*ts) < ttl);
+        evicted += before - timestamps.len();
+        if timestamps.len() > max_per_server {
+            let excess = timestamps.len() - max_per_server;
+            timestamps.drain(0..excess);
+            evicted += excess;
+        }
+    }
+    buckets.retain(|_, v| !v.is_empty());
+
+    let mut total: usize = buckets.values().map(Vec::len).sum();
+    while total > max_total {
+        let oldest_key = buckets
+            .iter()
+            .filter_map(|(k, v)| v.first().map(|ts| (k.clone(), *ts)))
+            .min_by_key(|(_, ts)| *ts)
+            .map(|(k, _)| k);
+        let Some(key) = oldest_key else { break };
+        if let Some(v) = buckets.get_mut(&key) {
+            v.remove(0);
+            evicted += 1;
+            total -= 1;
+            if v.is_empty() {
+                buckets.remove(&key);
+            }
+        }
+    }
+    evicted
 }
 
 fn notify_channel_closed(channel_id: &str, running: &AtomicBool, closed_cb: &ClosedCallback) {
@@ -264,17 +375,70 @@ impl SshManager {
         );
     }
 
-    pub fn take_idle_session(
-        &mut self,
-        server_id: &str,
-    ) -> Option<(transport::SessionGuard, Arc<std::sync::Mutex<()>>)> {
-        if let Some(sessions) = self.idle_pool.get_mut(server_id) {
-            if let Some(idle) = sessions.pop() {
-                info!(server_id, "复用空闲 SSH 连接");
-                return Some((idle.guard, idle.session_lock));
+    pub(crate) fn evict_idle_sessions(&mut self) -> Vec<IdleSession> {
+        let now = Instant::now();
+        let mut evicted = Vec::new();
+        for sessions in self.idle_pool.values_mut() {
+            let mut kept = Vec::with_capacity(sessions.len());
+            for idle in sessions.drain(..) {
+                let expired = now.saturating_duration_since(idle.returned_at) >= IDLE_POOL_TTL;
+                let alive = idle.guard.session.authenticated();
+                if expired || !alive {
+                    evicted.push(idle);
+                } else {
+                    kept.push(idle);
+                }
+            }
+            if kept.len() > IDLE_POOL_MAX_PER_SERVER {
+                let excess = kept.len() - IDLE_POOL_MAX_PER_SERVER;
+                evicted.extend(kept.drain(0..excess));
+            }
+            *sessions = kept;
+        }
+        self.idle_pool.retain(|_, v| !v.is_empty());
+
+        let mut total: usize = self.idle_pool.values().map(Vec::len).sum();
+        while total > IDLE_POOL_MAX_TOTAL {
+            let oldest_key = self
+                .idle_pool
+                .iter()
+                .filter_map(|(k, v)| v.first().map(|idle| (k.clone(), idle.returned_at)))
+                .min_by_key(|(_, ts)| *ts)
+                .map(|(k, _)| k);
+            let Some(key) = oldest_key else { break };
+            if let Some(v) = self.idle_pool.get_mut(&key) {
+                evicted.push(v.remove(0));
+                total -= 1;
+                if v.is_empty() {
+                    self.idle_pool.remove(&key);
+                }
             }
         }
-        None
+        evicted
+    }
+
+    pub(crate) fn take_idle_session(
+        &mut self,
+        server_id: &str,
+    ) -> (
+        Option<(transport::SessionGuard, Arc<std::sync::Mutex<()>>)>,
+        Vec<IdleSession>,
+    ) {
+        let evicted = self.evict_idle_sessions();
+        let taken = self.idle_pool.get_mut(server_id).and_then(|sessions| {
+            let idle = sessions.pop()?;
+            info!(server_id, "复用空闲 SSH 连接");
+            Some((idle.guard, idle.session_lock))
+        });
+        if self
+            .idle_pool
+            .get(server_id)
+            .map(Vec::is_empty)
+            .unwrap_or(false)
+        {
+            self.idle_pool.remove(server_id);
+        }
+        (taken, evicted)
     }
 
     pub fn new() -> Self {
@@ -333,67 +497,68 @@ impl SshManager {
         Ok(())
     }
 
-    pub fn spawn_channel(
-        &mut self,
+    pub fn spawn_channel_unlocked(
+        manager_lock: &Mutex<SshManager>,
         existing_session_id: &str,
         new_channel_id: &str,
         data_cb: DataCallback,
         closed_cb: ClosedCallback,
     ) -> Result<()> {
-        let session_key = self
-            .channel_to_session
-            .get(existing_session_id)
-            .cloned()
-            .ok_or_else(|| anyhow!("源会话不存在: {}", existing_session_id))?;
-
-        let session_lock_arc = {
-            let shared = self
+        let (session_key, session, session_lock_arc) = {
+            let mgr = manager_lock
+                .lock()
+                .map_err(|_| anyhow!("SSH 会话管理器锁定失败"))?;
+            let session_key = mgr
+                .channel_to_session
+                .get(existing_session_id)
+                .cloned()
+                .ok_or_else(|| anyhow!("源会话不存在: {}", existing_session_id))?;
+            let shared = mgr
                 .sessions
                 .get(&session_key)
                 .ok_or_else(|| anyhow!("共享会话丢失"))?;
-            shared.session_lock.clone()
+            (
+                session_key,
+                shared.guard.session.clone(),
+                shared.session_lock.clone(),
+            )
         };
 
-        let shared = self
-            .sessions
-            .get_mut(&session_key)
-            .ok_or_else(|| anyhow!("共享会话在创建 channel 前丢失"))?;
-
-        let _lock = session_lock_arc
-            .lock()
-            .map_err(|e| anyhow!("session lock failed: {}", e))?;
-
-        shared.guard.session.set_blocking(true);
-        let mut channel = shared
-            .guard
-            .session
-            .channel_session()
-            .map_err(|e| anyhow!("创建 channel 失败: {}", e))?;
-        channel
-            .setenv("LANG", "en_US.UTF-8")
-            .map_err(|e| anyhow!("设置 LANG 环境变量失败: {}", e))?;
-        channel
-            .setenv("LC_ALL", "en_US.UTF-8")
-            .map_err(|e| anyhow!("设置 LC_ALL 环境变量失败: {}", e))?;
-        channel
-            .request_pty("xterm-256color", None, None)
-            .map_err(|e| anyhow!("请求 PTY 失败: {}", e))?;
-        channel
-            .shell()
-            .map_err(|e| anyhow!("启动 shell 失败: {}", e))?;
-        shared.guard.session.set_blocking(false);
-        drop(_lock);
+        let channel = {
+            let _lock = session_lock_arc
+                .lock()
+                .map_err(|e| anyhow!("session lock failed: {}", e))?;
+            session.set_blocking(true);
+            let channel_result: Result<ssh2::Channel> = (|| {
+                let mut channel = session
+                    .channel_session()
+                    .map_err(|e| anyhow!("创建 channel 失败: {}", e))?;
+                let _ = channel.setenv("LANG", "en_US.UTF-8");
+                let _ = channel.setenv("LC_ALL", "en_US.UTF-8");
+                channel
+                    .request_pty("xterm-256color", None, None)
+                    .map_err(|e| anyhow!("请求 PTY 失败: {}", e))?;
+                channel
+                    .shell()
+                    .map_err(|e| anyhow!("启动 shell 失败: {}", e))?;
+                Ok(channel)
+            })();
+            session.set_blocking(false);
+            channel_result?
+        };
 
         info!(
             existing_session_id,
             new_channel_id, "复用 SSH 连接创建新 channel"
         );
 
-        let shared = self
+        let mut mgr = manager_lock
+            .lock()
+            .map_err(|_| anyhow!("SSH 会话管理器锁定失败"))?;
+        let shared = mgr
             .sessions
             .get_mut(&session_key)
             .ok_or_else(|| anyhow!("共享会话在添加 channel 前丢失"))?;
-        let session_key_for_index = session_key.clone();
         let active_channel = spawn_channel_reader(
             new_channel_id,
             channel,
@@ -404,77 +569,43 @@ impl SshManager {
         shared
             .channels
             .insert(new_channel_id.to_string(), active_channel);
-        self.channel_to_session
-            .insert(new_channel_id.to_string(), session_key_for_index);
+        mgr.channel_to_session
+            .insert(new_channel_id.to_string(), session_key);
         Ok(())
+    }
+
+    pub fn channel_handle(&self, session_id: &str) -> Result<ChannelHandle> {
+        let session_key = self
+            .channel_to_session
+            .get(session_id)
+            .ok_or_else(|| anyhow!("会话不存在"))?;
+        let shared = self
+            .sessions
+            .get(session_key)
+            .ok_or_else(|| anyhow!("会话不存在"))?;
+        let ch = shared
+            .channels
+            .get(session_id)
+            .ok_or_else(|| anyhow!("会话不存在"))?;
+
+        Ok(ChannelHandle {
+            session_lock: shared.session_lock.clone(),
+            channel: ch.channel.clone(),
+            bytes_read: ch.bytes_read.clone(),
+            bytes_written: ch.bytes_written.clone(),
+        })
     }
 
     pub fn write(&self, session_id: &str, data: &[u8]) -> Result<()> {
-        let session_key = self
-            .channel_to_session
-            .get(session_id)
-            .ok_or_else(|| anyhow!("会话不存在"))?;
-        let shared = self
-            .sessions
-            .get(session_key)
-            .ok_or_else(|| anyhow!("会话不存在"))?;
-        let ch = shared
-            .channels
-            .get(session_id)
-            .ok_or_else(|| anyhow!("会话不存在"))?;
-
-        let _lock = shared
-            .session_lock
-            .lock()
-            .map_err(|_| anyhow!("session lock failed"))?;
-        let mut c = ch.channel.lock().map_err(|_| anyhow!("通道锁定失败"))?;
-        c.write_all(data)?;
-        ch.bytes_written
-            .fetch_add(data.len() as u64, Ordering::Relaxed);
-        Ok(())
+        self.channel_handle(session_id)?.write(data)
     }
 
     pub fn resize(&self, session_id: &str, cols: u32, rows: u32) -> Result<()> {
-        let session_key = self
-            .channel_to_session
-            .get(session_id)
-            .ok_or_else(|| anyhow!("会话不存在"))?;
-        let shared = self
-            .sessions
-            .get(session_key)
-            .ok_or_else(|| anyhow!("会话不存在"))?;
-        let ch = shared
-            .channels
-            .get(session_id)
-            .ok_or_else(|| anyhow!("会话不存在"))?;
-
-        let _lock = shared
-            .session_lock
-            .lock()
-            .map_err(|_| anyhow!("session lock failed"))?;
-        let mut c = ch.channel.lock().map_err(|_| anyhow!("通道锁定失败"))?;
-        c.request_pty_size(cols, rows, None, None)?;
-        Ok(())
+        self.channel_handle(session_id)?.resize(cols, rows)
     }
 
     pub fn get_traffic(&self, session_id: &str) -> Result<TrafficStats> {
-        let session_key = self
-            .channel_to_session
-            .get(session_id)
-            .ok_or_else(|| anyhow!("会话不存在"))?;
-        let shared = self
-            .sessions
-            .get(session_key)
-            .ok_or_else(|| anyhow!("会话不存在"))?;
-        let ch = shared
-            .channels
-            .get(session_id)
-            .ok_or_else(|| anyhow!("会话不存在"))?;
-
-        Ok(TrafficStats {
-            bytes_read: ch.bytes_read.load(Ordering::Relaxed),
-            bytes_written: ch.bytes_written.load(Ordering::Relaxed),
-        })
+        Ok(self.channel_handle(session_id)?.traffic())
     }
 
     pub fn temporary_descriptor(&self, channel_id: &str) -> Result<TemporarySessionDescriptor> {
@@ -496,24 +627,29 @@ impl SshManager {
         Ok(promotable_descriptor(shared.pool_key.as_deref(), shared.temporary.as_ref())?.clone())
     }
 
-    pub fn disconnect(&mut self, channel_id: &str) -> Result<()> {
+    pub fn take_disconnect_work(&mut self, channel_id: &str) -> DisconnectWork {
         let Some(session_key) = self.channel_to_session.get(channel_id).cloned() else {
-            return Ok(());
+            return DisconnectWork {
+                reader_handle: None,
+                close_guard: None,
+                evicted_idle: Vec::new(),
+            };
         };
 
+        let mut reader_handle = None;
         let mut should_pool_session = false;
         if let Some(shared) = self.sessions.get_mut(&session_key) {
             if let Some(mut ch) = shared.channels.remove(channel_id) {
                 self.channel_to_session.remove(channel_id);
                 ch.running.store(false, Ordering::Relaxed);
-                if let Some(h) = ch.reader_handle.take() {
-                    let _ = h.join();
-                }
+                reader_handle = ch.reader_handle.take();
                 info!(channel_id, "SSH channel 已关闭");
                 should_pool_session = shared.channels.is_empty();
             }
         }
 
+        let mut close_guard = None;
+        let mut evicted_idle = Vec::new();
         if should_pool_session {
             if let Some(shared) = self.sessions.remove(&session_key) {
                 match disconnect_disposition(shared.pool_key.as_deref()) {
@@ -525,18 +661,28 @@ impl SshManager {
                             .push(IdleSession {
                                 guard: shared.guard,
                                 session_lock: shared.session_lock,
+                                returned_at: Instant::now(),
                             });
+                        evicted_idle = self.evict_idle_sessions();
                         info!(channel_id, "SSH 连接已归还连接池");
                     }
                     DisconnectDisposition::Close => {
-                        shared.guard.session.set_blocking(true);
-                        let _ = shared.guard.session.disconnect(None, "bye", None);
+                        close_guard = Some(shared.guard);
                         info!(channel_id, "非池化 SSH 连接已关闭");
                     }
                 }
                 drop(shared.temporary);
             }
         }
+        DisconnectWork {
+            reader_handle,
+            close_guard,
+            evicted_idle,
+        }
+    }
+
+    pub fn disconnect(&mut self, channel_id: &str) -> Result<()> {
+        self.take_disconnect_work(channel_id).finish();
         Ok(())
     }
 
@@ -738,5 +884,40 @@ mod tests {
         assert!(err.to_string().contains("sqlite schema"));
         assert!(err.to_string().contains("exit status 13"));
         assert!(err.to_string().contains("permission denied"));
+    }
+
+    #[test]
+    fn idle_pool_eviction_enforces_ttl_per_server_and_total_caps() {
+        let now = Instant::now();
+        let mut buckets: HashMap<String, Vec<Instant>> = HashMap::new();
+        buckets.insert(
+            "srv-a".into(),
+            vec![
+                now - Duration::from_secs(400),
+                now - Duration::from_secs(50),
+                now - Duration::from_secs(30),
+                now - Duration::from_secs(10),
+            ],
+        );
+        buckets.insert(
+            "srv-b".into(),
+            vec![now - Duration::from_secs(40), now - Duration::from_secs(20)],
+        );
+        buckets.insert("srv-c".into(), vec![now - Duration::from_secs(15)]);
+
+        let evicted = select_evicted_idle_timestamps(
+            &mut buckets,
+            now,
+            Duration::from_secs(300),
+            2,
+            3,
+        );
+
+        assert_eq!(evicted, 4);
+        let remaining: usize = buckets.values().map(Vec::len).sum();
+        assert_eq!(remaining, 3);
+        assert_eq!(buckets.get("srv-a").map(Vec::len), Some(1));
+        assert_eq!(buckets.get("srv-b").map(Vec::len), Some(1));
+        assert_eq!(buckets.get("srv-c").map(Vec::len), Some(1));
     }
 }

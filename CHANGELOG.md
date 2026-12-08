@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+## [v0.1.9] - 2026-12-08
+
+### Added
+- **Multi-Session Broadcast Input & Command Assist Bar (macOS & Windows)**: Added real-time keystroke mirroring across selected terminal panes/tabs, a dedicated broadcast command bar with persistent fuzzy history and preset command suggestions, and an `@` remote file picker backed by the SFTP directory cache.
+- **SFTP File Transfer Loop Upgrade (macOS & Windows)**: Added right/bottom dock placement toggle with resizable height, directory listing cache with silent background refresh, streaming `tar.gz` packed folder upload/download, recursive non-empty directory deletion, and live transfer speed telemetry in the transfer queue.
+- **Four-Tab Operations Monitor & Network Diagnostics (macOS & Windows)**: Upgraded the Monitor workspace to four aligned tabs (`概览` / `进程` / `端口监听` / `网络诊断`) featuring all disk mount points, disk read/write I/O throughput, TCP established/listening counts, one-click copyable system info, interactive process `SIGTERM`/`SIGKILL`, listening port filtering & termination (`ss`/`netstat`), and remote `Ping`/`Traceroute` diagnostics with parsed latency/loss summaries.
+- **Dynamic Snippet Parameters, Enhanced Code Editor & Proxy Support (macOS & Windows)**: Added `{{param:default}}` dynamic snippet parameter prompts with history and live preview, upgraded the remote text editor with line numbers, 10+ language syntax highlighting, collapsible structure outline, and 256KB read-only tail preview for >2MB files, and added full SOCKS5 & HTTP CONNECT proxy support (with encrypted credential storage).
+- **Expanded Theme Library & Wallpaper Support (macOS & Windows)**: Expanded built-in terminal themes from 8 to 24, added Ghostty and iTerm2 (`.itermcolors`) theme import, and added terminal background wallpaper with dimming and blur controls.
+
+### Fixed
+- **macOS Terminal UX & Right Tool Rail**: Aligned the Ghostty-inspired 38px unified top bar with the terminal area, eliminated tab-switching lag, added native resize cursors (`↔`/`↕`) on split dividers and sidebars, redesigned the four-tab Monitor tables to eliminate header misalignment and column collisions, and fixed `SessionToolDockView` missing `TabState` observation that left right-rail shortcuts disabled after connecting.
+
 ## [v0.1.8] - 2026-12-08
 
 ### Added

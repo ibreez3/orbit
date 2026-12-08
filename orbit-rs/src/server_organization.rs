@@ -104,6 +104,7 @@ mod tests {
             credential_group_id: None,
             jump_server_id: None,
             folder_id: None,
+            ..Default::default()
         })
         .unwrap();
         db

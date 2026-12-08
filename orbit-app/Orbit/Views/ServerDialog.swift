@@ -14,6 +14,7 @@ struct ServerDialog: View {
     )
     @State private var showPassword = false
     @State private var showKeyPass = false
+    @State private var showProxyPassword = false
     @State private var testing = false
     @State private var testResult: String?
     @State private var saving = false
@@ -231,6 +232,54 @@ struct ServerDialog: View {
                         }
                         .labelsHidden()
                     }
+                }
+            }
+            HStack(spacing: 10) {
+                formLabel("网络代理")
+                Picker(selection: proxyTypeBinding) {
+                    Text("无").tag("")
+                    Text("SOCKS5").tag("socks5")
+                    Text("HTTP").tag("http")
+                } label: {
+                    EmptyView()
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 210)
+            }
+            if !(form.proxy_type ?? "").isEmpty {
+                HStack(spacing: 10) {
+                    formLabel("代理地址", required: true)
+                    TextField("127.0.0.1", text: proxyHostBinding)
+                        .textFieldStyle(.roundedBorder)
+                        .accessibilityIdentifier("serverProxyHostField")
+                    Text("端口")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                    TextField("1080", value: proxyPortBinding, format: .number)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 84)
+                        .accessibilityIdentifier("serverProxyPortField")
+                }
+                HStack(spacing: 10) {
+                    formLabel("代理认证")
+                    TextField("用户名（可选）", text: proxyUsernameBinding)
+                        .textFieldStyle(.roundedBorder)
+                    Group {
+                        if showProxyPassword {
+                            TextField("密码（可选）", text: proxyPasswordBinding)
+                                .textFieldStyle(.roundedBorder)
+                        } else {
+                            SecureField("密码（可选）", text: proxyPasswordBinding)
+                                .textFieldStyle(.roundedBorder)
+                        }
+                    }
+                    Button(action: { showProxyPassword.toggle() }) {
+                        Image(systemName: showProxyPassword ? "eye.slash" : "eye")
+                            .foregroundStyle(.secondary)
+                            .frame(width: 18)
+                    }
+                    .buttonStyle(.borderless)
                 }
             }
         }
@@ -753,8 +802,51 @@ struct ServerDialog: View {
             key_passphrase: server.key_passphrase.isEmpty ? nil : server.key_passphrase,
             credential_group_id: server.credential_group_id.isEmpty ? nil : server.credential_group_id,
             jump_server_id: server.jump_server_id.isEmpty ? nil : server.jump_server_id,
+            proxy_type: server.proxy_type.isEmpty ? nil : server.proxy_type,
+            proxy_host: server.proxy_host.isEmpty ? nil : server.proxy_host,
+            proxy_port: server.proxy_port == 0 ? nil : server.proxy_port,
+            proxy_username: server.proxy_username.isEmpty ? nil : server.proxy_username,
+            proxy_password: server.proxy_password.isEmpty ? nil : server.proxy_password,
             folder_id: server.folder_id
         )
+    }
+
+    private var proxyTypeBinding: Binding<String> {
+        Binding(
+            get: { form.proxy_type ?? "" },
+            set: { newValue in
+                form.proxy_type = newValue
+                if newValue.isEmpty {
+                    form.proxy_host = ""
+                    form.proxy_port = 0
+                    form.proxy_username = ""
+                    form.proxy_password = ""
+                } else {
+                    if (form.proxy_host ?? "").isEmpty {
+                        form.proxy_host = "127.0.0.1"
+                    }
+                    if (form.proxy_port ?? 0) == 0 {
+                        form.proxy_port = newValue == "socks5" ? 1080 : 7890
+                    }
+                }
+            }
+        )
+    }
+
+    private var proxyHostBinding: Binding<String> {
+        Binding(get: { form.proxy_host ?? "" }, set: { form.proxy_host = $0 })
+    }
+
+    private var proxyPortBinding: Binding<UInt16> {
+        Binding(get: { form.proxy_port ?? 1080 }, set: { form.proxy_port = $0 })
+    }
+
+    private var proxyUsernameBinding: Binding<String> {
+        Binding(get: { form.proxy_username ?? "" }, set: { form.proxy_username = $0 })
+    }
+
+    private var proxyPasswordBinding: Binding<String> {
+        Binding(get: { form.proxy_password ?? "" }, set: { form.proxy_password = $0 })
     }
 }
 

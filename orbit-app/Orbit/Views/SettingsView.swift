@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 enum SettingsSection: String, CaseIterable, Identifiable {
     case workbench = "工作台"
@@ -149,11 +150,42 @@ struct SettingsView: View {
 private struct AppearancePane: View {
     let appState: AppState
     @EnvironmentObject var themeState: ThemeState
+    @State private var themeRevision = 0
+    @State private var importMessage: String?
+    @AppStorage("terminalBackgroundImagePath") private var backgroundImagePath: String = ""
+    @AppStorage("terminalBackgroundDimming") private var backgroundDimming: Double = 0.78
+    @AppStorage("terminalBackgroundBlurRadius") private var backgroundBlurRadius: Double = 6
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                SettingsHeader("外观", "选择终端主题配色")
+            VStack(alignment: .leading, spacing: 18) {
+                SettingsHeader("外观", "选择终端主题配色、导入 Ghostty / iTerm2 主题与背景图片")
+
+                HStack(spacing: 8) {
+                    Text("内置与自定义配色 (\(displayThemes.count))")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button(action: importExternalTheme) {
+                        Label("导入 Ghostty / iTerm2 主题", systemImage: "square.and.arrow.down")
+                            .font(.system(size: 11))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+
+                    Button(action: openThemesFolder) {
+                        Label("打开主题文件夹", systemImage: "folder")
+                            .font(.system(size: 11))
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                }
+
+                if let importMessage {
+                    Text(importMessage)
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color.accentColor)
+                }
 
                 LazyVGrid(columns: [
                     GridItem(.adaptive(minimum: 130, maximum: 160), spacing: 10)
@@ -166,15 +198,48 @@ private struct AppearancePane: View {
                         }
                     }
                 }
+                .id(themeRevision)
 
-                HStack {
-                    Spacer()
-                    Button(action: openThemesFolder) {
-                        Label("打开主题文件夹", systemImage: "folder")
-                            .font(.system(size: 11))
+                SettingsGroup("终端背景图片") {
+                    VStack(alignment: .leading, spacing: 10) {
+                        LabeledRow("背景图片") {
+                            if backgroundImagePath.isEmpty {
+                                Text("未设置")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(.tertiary)
+                            } else {
+                                Text((backgroundImagePath as NSString).lastPathComponent)
+                                    .font(.system(size: 12, design: .monospaced))
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                    .frame(maxWidth: 180, alignment: .leading)
+                            }
+                            Button("选择图片…") { selectBackgroundImage() }
+                                .controlSize(.small)
+                            if !backgroundImagePath.isEmpty {
+                                Button("清除") { backgroundImagePath = "" }
+                                    .controlSize(.small)
+                            }
+                        }
+
+                        if !backgroundImagePath.isEmpty {
+                            LabeledRow("遮罩浓度") {
+                                Slider(value: $backgroundDimming, in: 0.35...0.95, step: 0.02)
+                                    .frame(width: 180)
+                                Text("\(Int(backgroundDimming * 100))%")
+                                    .font(.system(.body, design: .monospaced))
+                                    .foregroundStyle(.secondary)
+                            }
+
+                            LabeledRow("背景模糊") {
+                                Slider(value: $backgroundBlurRadius, in: 0...24, step: 1)
+                                    .frame(width: 180)
+                                Text("\(Int(backgroundBlurRadius))px")
+                                    .font(.system(.body, design: .monospaced))
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
                     }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.secondary)
                 }
             }
             .padding(24)
@@ -182,6 +247,7 @@ private struct AppearancePane: View {
     }
 
     private var displayThemes: [OrbitTheme] {
+        _ = themeRevision
         let loaded = ThemeManager.shared.themes
         return loaded.isEmpty ? OrbitTheme.allBuiltIn : loaded
     }
@@ -190,6 +256,39 @@ private struct AppearancePane: View {
         let path = ThemeManager.shared.userThemesPath
         try? FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
         NSWorkspace.shared.open(URL(fileURLWithPath: path))
+    }
+
+    private func importExternalTheme() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = "导入主题"
+        panel.message = "支持 Ghostty 主题文件、iTerm2 (.itermcolors) 或 .orbit-theme"
+        if panel.runModal() == .OK, let url = panel.url {
+            do {
+                let imported = try ThemeManager.shared.importExternalTheme(from: url)
+                themeRevision &+= 1
+                if let appTheme = AppTheme(themeFileID: imported.id) {
+                    appState.setTheme(appTheme)
+                }
+                importMessage = "已导入并应用主题「\(imported.name)」"
+            } catch {
+                importMessage = "导入失败：\(error.localizedDescription)"
+            }
+        }
+    }
+
+    private func selectBackgroundImage() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.allowedContentTypes = [.image]
+        panel.prompt = "设为终端背景"
+        if panel.runModal() == .OK, let url = panel.url {
+            backgroundImagePath = url.path
+        }
     }
 }
 
@@ -417,6 +516,8 @@ private struct KeybindingsPane: View {
         case "navRightPane": return "右侧窗格"
         case "growPane": return "扩大窗格"
         case "shrinkPane": return "缩小窗格"
+        case "toggleBroadcastInput": return "实时同步输入"
+        case "toggleBroadcastBar": return "群发命令栏"
         default: return action
         }
     }

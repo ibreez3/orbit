@@ -477,6 +477,7 @@ protocol ServerWorkspaceBridge {
     func connectSSHAsync(serverId: String) async throws -> String
     func connectTemporarySSHAsync(input: TemporaryConnectionInput) async throws -> String
     func spawnChannelAsync(existingSessionId: String) async throws -> String
+    func writeSSH(sessionId: String, data: Data) throws
     func disconnectSSHAsync(sessionId: String) async throws
     func promoteTemporaryServerAsync(
         sessionId: String,

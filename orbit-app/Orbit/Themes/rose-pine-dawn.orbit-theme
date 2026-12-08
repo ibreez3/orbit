@@ -1,0 +1,27 @@
+name = Rose Pine Dawn
+
+[palette]
+background = #faf4ed
+foreground = #575279
+ansi-0 = #f2e9e1
+ansi-1 = #b4637a
+ansi-2 = #286983
+ansi-3 = #ea9d34
+ansi-4 = #56949f
+ansi-5 = #907aa9
+ansi-6 = #d7827e
+ansi-7 = #575279
+ansi-8 = #9893a5
+ansi-9 = #b4637a
+ansi-10 = #286983
+ansi-11 = #ea9d34
+ansi-12 = #56949f
+ansi-13 = #907aa9
+ansi-14 = #d7827e
+ansi-15 = #575279
+
+[window]
+background = #f2e9e1
+
+[cursor]
+color = #cecacd

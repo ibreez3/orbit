@@ -92,6 +92,11 @@ impl Database {
             "ALTER TABLE servers ADD COLUMN key_file_path TEXT NOT NULL DEFAULT ''",
             "ALTER TABLE servers ADD COLUMN credential_group_id TEXT NOT NULL DEFAULT ''",
             "ALTER TABLE servers ADD COLUMN jump_server_id TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE servers ADD COLUMN proxy_type TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE servers ADD COLUMN proxy_host TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE servers ADD COLUMN proxy_port INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE servers ADD COLUMN proxy_username TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE servers ADD COLUMN proxy_password TEXT NOT NULL DEFAULT ''",
         ];
         for sql in &migrations {
             let _ = conn.execute_batch(sql);
@@ -247,7 +252,7 @@ impl Database {
             if self.cipher.decrypt(&verification)? != "orbit-vault-v2" { bail!("凭据密钥校验失败"); }
         }
         for (table, fields) in [
-            ("servers", &["password", "private_key", "key_passphrase"][..]),
+            ("servers", &["password", "private_key", "key_passphrase", "proxy_password"][..]),
             ("credential_groups", &["password", "private_key", "key_passphrase"][..]),
             ("database_connections", &["password"][..]),
         ] {
@@ -286,19 +291,24 @@ impl Database {
             key_passphrase: self.cipher.decrypt(&row.get::<_, String>(11)?)?,
             credential_group_id: row.get(12)?,
             jump_server_id: row.get(13)?,
-            folder_id: row.get(14)?,
-            is_pinned: row.get(15)?,
-            pin_order: row.get(16)?,
-            last_connected_at: row.get(17)?,
-            last_attempted_at: row.get(18)?,
-            last_connection_result: row.get(19)?,
-            last_connection_error: row.get(20)?,
-            created_at: row.get(21)?,
-            updated_at: row.get(22)?,
+            proxy_type: row.get(14)?,
+            proxy_host: row.get(15)?,
+            proxy_port: row.get(16)?,
+            proxy_username: row.get(17)?,
+            proxy_password: self.cipher.decrypt(&row.get::<_, String>(18)?)?,
+            folder_id: row.get(19)?,
+            is_pinned: row.get(20)?,
+            pin_order: row.get(21)?,
+            last_connected_at: row.get(22)?,
+            last_attempted_at: row.get(23)?,
+            last_connection_result: row.get(24)?,
+            last_connection_error: row.get(25)?,
+            created_at: row.get(26)?,
+            updated_at: row.get(27)?,
         })
     }
 
-    const SERVER_COLUMNS: &'static str = "id, name, host, port, group_name, auth_type, username, password, private_key, key_source, key_file_path, key_passphrase, credential_group_id, jump_server_id, folder_id, is_pinned, pin_order, last_connected_at, last_attempted_at, last_connection_result, last_connection_error, created_at, updated_at";
+    const SERVER_COLUMNS: &'static str = "id, name, host, port, group_name, auth_type, username, password, private_key, key_source, key_file_path, key_passphrase, credential_group_id, jump_server_id, proxy_type, proxy_host, proxy_port, proxy_username, proxy_password, folder_id, is_pinned, pin_order, last_connected_at, last_attempted_at, last_connection_result, last_connection_error, created_at, updated_at";
 
     pub fn list_servers(&self) -> Result<Vec<Server>> {
         let conn = self.conn.lock().unwrap();
@@ -383,6 +393,7 @@ impl Database {
         let enc_password = self.cipher.encrypt(&input.password.clone().unwrap_or_default())?;
         let enc_private_key = self.cipher.encrypt(&input.private_key.clone().unwrap_or_default())?;
         let enc_key_passphrase = self.cipher.encrypt(&input.key_passphrase.clone().unwrap_or_default())?;
+        let enc_proxy_password = self.cipher.encrypt(&input.proxy_password.clone().unwrap_or_default())?;
         let server = Server {
             id: id.clone(),
             name: input.name.clone(),
@@ -398,6 +409,11 @@ impl Database {
             key_passphrase: input.key_passphrase.clone().unwrap_or_default(),
             credential_group_id: input.credential_group_id.clone().unwrap_or_default(),
             jump_server_id: input.jump_server_id.clone().unwrap_or_default(),
+            proxy_type: input.proxy_type.clone().unwrap_or_default(),
+            proxy_host: input.proxy_host.clone().unwrap_or_default(),
+            proxy_port: input.proxy_port.unwrap_or(0),
+            proxy_username: input.proxy_username.clone().unwrap_or_default(),
+            proxy_password: input.proxy_password.clone().unwrap_or_default(),
             folder_id: input.folder_id.clone(),
             is_pinned: false,
             pin_order: None,
@@ -411,7 +427,7 @@ impl Database {
         let conn = self.conn.lock().unwrap();
         conn.execute(
             &format!(
-                "INSERT INTO servers ({}) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO servers ({}) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 Self::SERVER_COLUMNS
             ),
             rusqlite::params![
@@ -429,6 +445,11 @@ impl Database {
                 enc_key_passphrase,
                 server.credential_group_id,
                 server.jump_server_id,
+                server.proxy_type,
+                server.proxy_host,
+                server.proxy_port,
+                server.proxy_username,
+                enc_proxy_password,
                 server.folder_id,
                 server.is_pinned,
                 server.pin_order,
@@ -499,9 +520,10 @@ impl Database {
             tag_by_id(&tx, tag_id)?;
         }
 
+        let enc_proxy_password = self.cipher.encrypt(&server.proxy_password)?;
         tx.execute(
             &format!(
-                "INSERT INTO servers ({}) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO servers ({}) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 Self::SERVER_COLUMNS
             ),
             rusqlite::params![
@@ -519,6 +541,11 @@ impl Database {
                 enc_key_passphrase,
                 server.credential_group_id,
                 server.jump_server_id,
+                server.proxy_type,
+                server.proxy_host,
+                server.proxy_port,
+                server.proxy_username,
+                enc_proxy_password,
                 server.folder_id,
                 server.is_pinned,
                 server.pin_order,
@@ -545,9 +572,10 @@ impl Database {
         let enc_password = input.password.as_deref().map(|value| self.cipher.encrypt(value)).transpose()?;
         let enc_private_key = input.private_key.as_deref().map(|value| self.cipher.encrypt(value)).transpose()?;
         let enc_key_passphrase = input.key_passphrase.as_deref().map(|value| self.cipher.encrypt(value)).transpose()?;
+        let enc_proxy_password = input.proxy_password.as_deref().map(|value| self.cipher.encrypt(value)).transpose()?;
         let conn = self.conn.lock().unwrap();
         conn.execute(
-            "UPDATE servers SET name=?1,host=?2,port=?3,group_name=COALESCE(?4, group_name),auth_type=?5,username=?6,password=COALESCE(?7, password),private_key=COALESCE(?8, private_key),key_source=?9,key_file_path=?10,key_passphrase=COALESCE(?11, key_passphrase),credential_group_id=?12,jump_server_id=?13,folder_id=COALESCE(?14, folder_id),updated_at=?15 WHERE id=?16",
+            "UPDATE servers SET name=?1,host=?2,port=?3,group_name=COALESCE(?4, group_name),auth_type=?5,username=?6,password=COALESCE(?7, password),private_key=COALESCE(?8, private_key),key_source=?9,key_file_path=?10,key_passphrase=COALESCE(?11, key_passphrase),credential_group_id=?12,jump_server_id=?13,proxy_type=COALESCE(?14, proxy_type),proxy_host=COALESCE(?15, proxy_host),proxy_port=COALESCE(?16, proxy_port),proxy_username=COALESCE(?17, proxy_username),proxy_password=COALESCE(?18, proxy_password),folder_id=COALESCE(?19, folder_id),updated_at=?20 WHERE id=?21",
             rusqlite::params![
                 input.name, input.host, input.port.unwrap_or(22),
                 input.group_name.as_deref(),
@@ -559,6 +587,11 @@ impl Database {
                 enc_key_passphrase,
                 input.credential_group_id.as_deref().unwrap_or(""),
                 input.jump_server_id.as_deref().unwrap_or(""),
+                input.proxy_type.as_deref(),
+                input.proxy_host.as_deref(),
+                input.proxy_port,
+                input.proxy_username.as_deref(),
+                enc_proxy_password,
                 input.folder_id.as_deref(),
                 now, id,
             ],
@@ -1252,6 +1285,7 @@ mod server_organization_tests {
                 credential_group_id: None,
                 jump_server_id: None,
                 folder_id: None,
+                ..Default::default()
             })
             .unwrap();
         (db, server.id)
@@ -1279,6 +1313,7 @@ mod server_organization_tests {
                 credential_group_id: None,
                 jump_server_id: None,
                 folder_id: None,
+                ..Default::default()
             },
         )
         .unwrap();
@@ -1456,6 +1491,7 @@ mod server_organization_tests {
                 credential_group_id: Some("".into()),
                 jump_server_id: Some("jump-1".into()),
                 folder_id: None,
+                ..Default::default()
             },
         )
         .unwrap();
@@ -1491,6 +1527,7 @@ mod server_organization_tests {
                 credential_group_id: Some("".into()),
                 jump_server_id: Some("jump-1".into()),
                 folder_id: None,
+                ..Default::default()
             },
         )
         .unwrap();
@@ -1613,6 +1650,7 @@ mod temporary_connection_tests {
                 credential_group_id: None,
                 jump_server_id: None,
                 folder_id: None,
+                ..Default::default()
             })
             .unwrap();
         input.jump_server_id = Some(jump.id);

@@ -558,3 +558,101 @@ test('automatic update preference is persisted', async ({ page }) => {
   await page.getByRole('button', { name: '保存设置' }).click();
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem('orbit-settings')!).autoUpdate)).toBe(false);
 });
+
+
+test('monitor four tabs display disk mounts, kill processes, filter listening ports, and parse ping diagnostics', async ({ page }) => {
+  await page.evaluate(() => {
+    const internals = (window as any).__TAURI_INTERNALS__, original = internals.invoke;
+    internals.invoke = async (command: string, args: any, options: unknown) => {
+      if (command === 'request' && args.action === 'monitor.stats') {
+        return {
+          cpu_usage: 24.5, mem_percent: 51.2, disk_percent: 42.0,
+          mem_used_mb: 4096, mem_total_mb: 8192, disk_used: '42G', disk_total: '100G',
+          uptime: '12 days', load_avg: '0.45 0.30 0.25',
+          net_rx_bytes: 100000, net_tx_bytes: 50000, net_interface: 'eth0',
+          disks: [{ filesystem: '/dev/vda1', mount_point: '/data', total: '500G', used: '120G', available: '380G', percent: 24 }],
+          os_name: 'Ubuntu 24.04', kernel: '6.8.0', cpu_model: 'AMD EPYC', cpu_cores: 8,
+          hostname: 'prod-node-1', ip_addresses: '10.0.0.10', tcp_established: 18, tcp_listen: 6,
+        };
+      }
+      if (command === 'request' && args.action === 'monitor.processes') {
+        return [{ pid: 9334, user: 'root', cpu: 19.4, mem: 5.7, rss: 102400, stat: 'Ssl', command: '/usr/bin/gaussdb' }];
+      }
+      if (command === 'request' && args.action === 'monitor.ports') {
+        return [
+          { proto: 'tcp', local_address: '0.0.0.0', port: '8080', pid: 9334, process_name: 'gaussdb', state: 'LISTEN' },
+          { proto: 'udp', local_address: '127.0.0.1', port: '5353', pid: 500, process_name: 'mdns', state: 'UNCONN' },
+        ];
+      }
+      if (command === 'request' && args.action === 'monitor.kill') {
+        (window as any).calls.push({ command, args });
+        return null;
+      }
+      if (command === 'request' && args.action === 'exec' && String(args.args?.command || '').includes('ping')) {
+        return 'PING 1.1.1.1\n4 packets transmitted, 4 received, 0% packet loss, time 3001ms\nrtt min/avg/max/mdev = 10.10/12.50/15.20/1.20 ms';
+      }
+      return original(command, args, options);
+    };
+  });
+  await page.getByRole('button', { name: '开发服务器 dev@10.0.0.10' }).click();
+  await page.getByRole('button', { name: '监控', exact: true }).click();
+  await expect(page.getByText('/data', { exact: true })).toBeVisible();
+  await expect(page.getByText('Ubuntu 24.04', { exact: true })).toBeVisible();
+
+  await page.getByRole('tab', { name: /进程/ }).click();
+  await expect(page.getByRole('cell', { name: '/usr/bin/gaussdb' })).toBeVisible();
+  page.once('dialog', dialog => dialog.accept());
+  await page.getByRole('button', { name: '终止', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => (window as any).calls.filter((c: any) => c.args?.action === 'monitor.kill').length)).toBe(1);
+
+  await page.getByRole('tab', { name: /端口监听/ }).click();
+  await expect(page.getByRole('cell', { name: '8080' })).toBeVisible();
+  await page.getByRole('button', { name: 'UDP', exact: true }).click();
+  await expect(page.getByRole('cell', { name: '8080' })).toHaveCount(0);
+  await expect(page.getByRole('cell', { name: '5353' })).toBeVisible();
+
+  await page.getByRole('tab', { name: '网络诊断', exact: true }).click();
+  await page.getByRole('button', { name: '开始检测', exact: true }).click();
+  await expect(page.getByText('12.50 ms')).toBeVisible();
+});
+
+test('SFTP supports bottom dock, packed folder transfer, dynamic snippets, proxy fields, and broadcast bar', async ({ page }) => {
+  await page.evaluate(() => {
+    const internals = (window as any).__TAURI_INTERNALS__, original = internals.invoke;
+    internals.invoke = async (command: string, args: any, options: unknown) => {
+      if (command === 'plugin:dialog|open' && args?.options?.directory) return 'C:\\fixtures\\release-bundle';
+      if (command === 'reserve_transfer') return 'dir-transfer-1';
+      if (command === 'transfer_dir_packed') { (window as any).packedUpload = args; return null; }
+      return original(command, args, options);
+    };
+  });
+
+  await page.getByLabel('新增', { exact: true }).click();
+  await page.locator('.new-menu').getByRole('button', { name: '添加服务器', exact: true }).click();
+  await page.getByLabel('代理类型').selectOption('socks5');
+  await expect(page.getByLabel('代理主机')).toBeVisible();
+  await page.getByRole('button', { name: '取消', exact: true }).click();
+
+  await page.getByRole('button', { name: '开发服务器 dev@10.0.0.10' }).click();
+  await page.getByRole('button', { name: '文件', exact: true }).click();
+  await page.getByRole('button', { name: '底部停靠', exact: true }).click();
+  await expect(page.locator('aside.files.bottom-dock')).toBeVisible();
+  await page.getByRole('button', { name: '上传文件夹', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => (window as any).packedUpload?.upload)).toBe(true);
+  await page.getByRole('button', { name: '关闭文件面板' }).click();
+
+  await page.getByRole('button', { name: '片段', exact: true }).click();
+  await page.getByLabel('片段名称').fill('查看服务日志');
+  await page.getByLabel('片段命令').fill('journalctl -u {{service:nginx}} -n {{lines:50}}');
+  await page.getByRole('button', { name: '保存片段' }).click();
+  await page.getByRole('button', { name: '填参插入', exact: true }).click();
+  await page.getByLabel('参数 service').fill('api-gateway');
+  await expect(page.locator('.snippet-preview code')).toHaveText('journalctl -u api-gateway -n 50');
+  await page.getByRole('button', { name: '插入终端', exact: true }).click();
+
+  await page.getByRole('button', { name: '群发命令', exact: true }).click();
+  await page.getByLabel('群发命令输入').fill('ls @proj');
+  await expect(page.locator('.assist-strip').getByRole('button', { name: /projects/ })).toBeVisible();
+  await page.locator('.assist-strip').getByRole('button', { name: /projects/ }).click();
+  await expect(page.getByLabel('群发命令输入')).toHaveValue('ls /home/dev/projects ');
+});

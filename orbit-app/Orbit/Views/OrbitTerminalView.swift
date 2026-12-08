@@ -11,19 +11,24 @@ struct TerminalSettingsSnapshot: Equatable {
     let cursorStyle: String
     let scrollbackLines: Int
     let backgroundBlur: Bool
+    var backgroundImagePath: String = ""
+    var backgroundDimming: Double = 0.78
 
     static func current() -> TerminalSettingsSnapshot {
         let defaults = UserDefaults.standard
         let configuredFontFamily = defaults.string(forKey: "fontFamily")?
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let fontSize = defaults.double(forKey: "fontSize")
+        let dimming = defaults.object(forKey: "terminalBackgroundDimming") as? Double ?? 0.78
         return TerminalSettingsSnapshot(
             fontFamily: configuredFontFamily?.isEmpty == false ? configuredFontFamily! : TerminalRenderSettings.defaultFontName,
             fontSize: CGFloat(fontSize > 0 ? fontSize : 14),
             fontLigatures: defaults.bool(forKey: "fontLigatures"),
             cursorStyle: defaults.string(forKey: "cursorStyle") ?? "bar",
             scrollbackLines: defaults.object(forKey: "scrollbackLines") as? Int ?? 10000,
-            backgroundBlur: defaults.bool(forKey: "backgroundBlur")
+            backgroundBlur: defaults.bool(forKey: "backgroundBlur"),
+            backgroundImagePath: defaults.string(forKey: "terminalBackgroundImagePath") ?? "",
+            backgroundDimming: min(max(dimming, 0.35), 0.96)
         )
     }
 }
@@ -124,9 +129,16 @@ enum TerminalRenderSettings {
 
     private static func applyNativeColors(to terminalView: OrbitTerminalView, key: TerminalRenderKey) {
         let tc = ThemeColors.colors(for: key.theme)
+        let hasWallpaper = !key.snapshot.backgroundImagePath.isEmpty
+        let effectiveAlpha: CGFloat
+        if hasWallpaper {
+            effectiveAlpha = CGFloat(key.snapshot.backgroundDimming)
+        } else {
+            effectiveAlpha = key.backgroundAlpha * (key.snapshot.backgroundBlur ? 0.82 : 1)
+        }
         let background = NSColor(
             red: tc.background.red, green: tc.background.green, blue: tc.background.blue,
-            alpha: key.backgroundAlpha * (key.snapshot.backgroundBlur ? 0.82 : 1)
+            alpha: effectiveAlpha
         )
         let foreground = NSColor(
             red: tc.foreground.red, green: tc.foreground.green, blue: tc.foreground.blue, alpha: 1
@@ -275,6 +287,8 @@ class OrbitTerminalView: SwiftTerm.TerminalView {
         "cursorStyle",
         "scrollbackLines",
         "backgroundBlur",
+        "terminalBackgroundImagePath",
+        "terminalBackgroundDimming",
         "theme",
         "terminalUseMetal"
     ]
@@ -499,6 +513,12 @@ class OrbitTerminalView: SwiftTerm.TerminalView {
         menu.addItem(withTitle: "搜索", action: #selector(searchTerminal(_:)), keyEquivalent: "")
         menu.addItem(NSMenuItem.separator())
         menu.addItem(withTitle: "插入命令片段...", action: #selector(openSnippetPicker(_:)), keyEquivalent: "")
+        if let state = appState {
+            let syncTitle = state.broadcastState.syncInputEnabled ? "关闭实时同步输入" : "开启实时同步输入"
+            menu.addItem(withTitle: syncTitle, action: #selector(toggleBroadcastSyncInput(_:)), keyEquivalent: "")
+            let barTitle = state.broadcastState.commandBarVisible ? "收起群发命令栏" : "打开群发命令栏"
+            menu.addItem(withTitle: barTitle, action: #selector(toggleBroadcastCommandBar(_:)), keyEquivalent: "")
+        }
         menu.addItem(withTitle: "打开 SFTP", action: #selector(openSftpDrawer(_:)), keyEquivalent: "")
         menu.addItem(withTitle: "重新连接", action: #selector(reconnectSession(_:)), keyEquivalent: "")
 
@@ -584,5 +604,13 @@ class OrbitTerminalView: SwiftTerm.TerminalView {
 
     @objc private func openSnippetPicker(_ sender: Any) {
         NotificationCenter.default.post(name: .openSnippetPicker, object: nil)
+    }
+
+    @objc private func toggleBroadcastSyncInput(_ sender: Any) {
+        NotificationCenter.default.post(name: .toggleBroadcastInput, object: nil)
+    }
+
+    @objc private func toggleBroadcastCommandBar(_ sender: Any) {
+        NotificationCenter.default.post(name: .toggleBroadcastBar, object: nil)
     }
 }

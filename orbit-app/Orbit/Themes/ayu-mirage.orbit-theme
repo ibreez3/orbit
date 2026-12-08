@@ -1,0 +1,27 @@
+name = Ayu Mirage
+
+[palette]
+background = #1f2430
+foreground = #cccac2
+ansi-0 = #171b24
+ansi-1 = #ed8274
+ansi-2 = #87d96c
+ansi-3 = #facc6e
+ansi-4 = #6dcbfa
+ansi-5 = #dabafa
+ansi-6 = #90e1c6
+ansi-7 = #c7c7c7
+ansi-8 = #686868
+ansi-9 = #f28779
+ansi-10 = #d5ff80
+ansi-11 = #ffd173
+ansi-12 = #73d0ff
+ansi-13 = #dfbfff
+ansi-14 = #95e6cb
+ansi-15 = #ffffff
+
+[window]
+background = #171b24
+
+[cursor]
+color = #ffcc66

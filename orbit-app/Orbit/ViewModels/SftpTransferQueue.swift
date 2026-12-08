@@ -26,6 +26,18 @@ protocol SftpTransferClient: AnyObject {
     func reserveSftpTransfer() throws -> String
     func cancelSftpTransfer(_ id: String)
     func runSftpTransfer(_ request: SftpTransferRequest, progress: @escaping (UInt64, UInt64) -> Void) throws
+    func runSftpPackedDirectoryUpload(serverId: String, localDir: String, remoteParentDir: String, progress: @escaping (UInt64, UInt64) -> Void) throws
+    func runSftpPackedDirectoryDownload(serverId: String, remoteDir: String, localParentDir: String, progress: @escaping (UInt64, UInt64) -> Void) throws
+}
+
+extension SftpTransferClient {
+    func runSftpPackedDirectoryUpload(serverId: String, localDir: String, remoteParentDir: String, progress: @escaping (UInt64, UInt64) -> Void) throws {
+        throw SftpTransferError.failed("当前传输客户端不支持打包上传目录")
+    }
+
+    func runSftpPackedDirectoryDownload(serverId: String, remoteDir: String, localParentDir: String, progress: @escaping (UInt64, UInt64) -> Void) throws {
+        throw SftpTransferError.failed("当前传输客户端不支持打包下载目录")
+    }
 }
 
 final class SftpTransferQueue: ObservableObject {
@@ -51,10 +63,14 @@ final class SftpTransferQueue: ObservableObject {
         let localPath: String
         let remotePath: String
         let upload: Bool
+        var isDirectory: Bool = false
         var overwrite = false
         var backendId: String?
         var transferred: UInt64 = 0
         var total: UInt64 = 0
+        var bytesPerSecond: Double = 0
+        var lastSampleTime: Date?
+        var lastSampleBytes: UInt64 = 0
         var status: Status = .queued
         var name: String { ((upload ? localPath : remotePath) as NSString).lastPathComponent }
         var destination: String { upload ? remotePath : localPath }
@@ -78,6 +94,16 @@ final class SftpTransferQueue: ObservableObject {
 
     func enqueue(local: String, remote: String, upload: Bool) {
         items.append(Item(localPath: local, remotePath: remote, upload: upload))
+        advance()
+    }
+
+    func enqueueDirectoryUpload(localDir: String, remoteParent: String) {
+        items.append(Item(localPath: localDir, remotePath: remoteParent, upload: true, isDirectory: true))
+        advance()
+    }
+
+    func enqueueDirectoryDownload(remoteDir: String, to directory: URL) {
+        items.append(Item(localPath: directory.path, remotePath: remoteDir, upload: false, isDirectory: true))
         advance()
     }
 
@@ -113,23 +139,67 @@ final class SftpTransferQueue: ObservableObject {
         }
         let id = items[index].id
         do {
-            let backendId = try client.reserveSftpTransfer()
+            let itemSnapshot = items[index]
+            let backendId = itemSnapshot.isDirectory ? UUID().uuidString : try client.reserveSftpTransfer()
             items[index].backendId = backendId
             items[index].status = .running
+            items[index].lastSampleTime = Date()
+            items[index].lastSampleBytes = 0
+            items[index].bytesPerSecond = 0
             activeId = id
             activityChanged?(true)
             let item = items[index]
-            let request = SftpTransferRequest(id: backendId, server_id: serverId, local_path: item.localPath,
-                                              remote_path: item.remotePath, upload: item.upload, overwrite: item.overwrite)
+            let progressHandler: (UInt64, UInt64) -> Void = { [self] done, total in
+                DispatchQueue.main.async { [self] in
+                    guard let index = items.firstIndex(where: { $0.id == id && $0.backendId == backendId }),
+                          activeId == id else { return }
+                    let now = Date()
+                    if let prevTime = items[index].lastSampleTime {
+                        let dt = now.timeIntervalSince(prevTime)
+                        if dt >= 0.25 {
+                            let delta = done >= items[index].lastSampleBytes ? done - items[index].lastSampleBytes : 0
+                            let instant = Double(delta) / dt
+                            let prev = items[index].bytesPerSecond
+                            items[index].bytesPerSecond = prev > 0 ? (prev * 0.65 + instant * 0.35) : instant
+                            items[index].lastSampleTime = now
+                            items[index].lastSampleBytes = done
+                        }
+                    } else {
+                        items[index].lastSampleTime = now
+                        items[index].lastSampleBytes = done
+                    }
+                    items[index].transferred = done
+                    items[index].total = total
+                }
+            }
             DispatchQueue.global(qos: .userInitiated).async { [self] in
                 let result = Result {
-                    try client.runSftpTransfer(request) { done, total in
-                        DispatchQueue.main.async { [self] in
-                            guard let index = items.firstIndex(where: { $0.id == id && $0.backendId == backendId }),
-                                  activeId == id else { return }
-                            items[index].transferred = done
-                            items[index].total = total
+                    if item.isDirectory {
+                        if item.upload {
+                            try client.runSftpPackedDirectoryUpload(
+                                serverId: serverId,
+                                localDir: item.localPath,
+                                remoteParentDir: item.remotePath,
+                                progress: progressHandler
+                            )
+                        } else {
+                            try client.runSftpPackedDirectoryDownload(
+                                serverId: serverId,
+                                remoteDir: item.remotePath,
+                                localParentDir: item.localPath,
+                                progress: progressHandler
+                            )
                         }
+                    } else {
+                        let request = SftpTransferRequest(
+                            id: backendId,
+                            server_id: serverId,
+                            local_path: item.localPath,
+                            remote_path: item.remotePath,
+                            upload: item.upload,
+                            overwrite: item.overwrite
+                        )
+                        try client.runSftpTransfer(request, progress: progressHandler)
                     }
                 }
                 DispatchQueue.main.async { [self] in
@@ -137,6 +207,7 @@ final class SftpTransferQueue: ObservableObject {
                     switch result {
                     case .success:
                         items[index].status = .completed
+                        items[index].bytesPerSecond = 0
                         revision += 1
                     case .failure(SftpTransferError.conflict): items[index].status = .conflict
                     case .failure(SftpTransferError.cancelled): items[index].status = .cancelled

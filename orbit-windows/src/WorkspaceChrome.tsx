@@ -18,6 +18,8 @@ export function Icon({ name }: { name: string }) {
     logs: <><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M7 8h1m3 0h6M7 12h1m3 0h6M7 16h1m3 0h6" /></>,
     more: <><circle cx="5" cy="12" r="1" /><circle cx="12" cy="12" r="1" /><circle cx="19" cy="12" r="1" /></>,
     plus: <path d="M12 3v18M3 12h18" />,
+    tunnels: <><circle cx="12" cy="12" r="9" /><path d="M8 10h8l-2-2m2 6H8l2 2" /></>,
+    batch: <><rect x="3" y="4" width="18" height="5" rx="1" /><rect x="3" y="11" width="18" height="5" rx="1" /><path d="M5 20h14" /></>,
   };
   return <svg className="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name] || paths.terminal}</svg>;
 }

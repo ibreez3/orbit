@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, Result};
+use base64::Engine as _;
 use ssh2::Session;
 use tracing::{debug, error, info, instrument, warn};
 
@@ -187,6 +188,7 @@ mod timeout_tests {
                 credential_group_id: None,
                 jump_server_id: None,
                 folder_id: None,
+                ..Default::default()
             })
             .unwrap();
         let server = db.get_server(&saved.id).unwrap();
@@ -241,6 +243,7 @@ mod timeout_tests {
                 credential_group_id: None,
                 jump_server_id: None,
                 folder_id: None,
+                ..Default::default()
             })
             .unwrap();
         let server = db.get_server(&saved.id).unwrap();
@@ -338,6 +341,7 @@ mod timeout_tests {
                 credential_group_id: None,
                 jump_server_id: None,
                 folder_id: None,
+                ..Default::default()
             })
             .unwrap();
         let bad_server = db.get_server(&bad.id).unwrap();
@@ -377,6 +381,7 @@ mod timeout_tests {
                 credential_group_id: None,
                 jump_server_id,
                 folder_id: None,
+                ..Default::default()
             }
         }
 
@@ -444,6 +449,184 @@ fn connect_tcp_with_timeout(host: &str, port: u16, timeout: Duration) -> Result<
     ))
 }
 
+fn connect_stream_for_server(server: &Server, timeout: Duration) -> Result<TcpStream> {
+    let proxy_type = server.proxy_type.trim().to_ascii_lowercase();
+    if proxy_type.is_empty() || proxy_type == "none" {
+        return connect_tcp_with_timeout(&server.host, server.port, timeout);
+    }
+    let proxy_host = server.proxy_host.trim();
+    if proxy_host.is_empty() || server.proxy_port == 0 {
+        return Err(anyhow!("代理配置不完整：请填写代理主机与端口"));
+    }
+    match proxy_type.as_str() {
+        "socks5" => connect_via_socks5(
+            proxy_host,
+            server.proxy_port,
+            server.proxy_username.trim(),
+            &server.proxy_password,
+            &server.host,
+            server.port,
+            timeout,
+        ),
+        "http" => connect_via_http_proxy(
+            proxy_host,
+            server.proxy_port,
+            server.proxy_username.trim(),
+            &server.proxy_password,
+            &server.host,
+            server.port,
+            timeout,
+        ),
+        other => Err(anyhow!("不支持的代理类型: {}", other)),
+    }
+}
+
+fn connect_via_socks5(
+    proxy_host: &str,
+    proxy_port: u16,
+    username: &str,
+    password: &str,
+    target_host: &str,
+    target_port: u16,
+    timeout: Duration,
+) -> Result<TcpStream> {
+    let mut stream = connect_tcp_with_timeout(proxy_host, proxy_port, timeout)
+        .map_err(|e| anyhow!("SOCKS5 代理连接失败 {}:{} - {}", proxy_host, proxy_port, e))?;
+    stream.set_read_timeout(Some(timeout))?;
+    stream.set_write_timeout(Some(timeout))?;
+
+    let use_auth = !username.is_empty();
+    let methods: &[u8] = if use_auth { &[0x05, 0x02, 0x00, 0x02] } else { &[0x05, 0x01, 0x00] };
+    stream.write_all(methods)?;
+
+    let mut resp = [0u8; 2];
+    stream.read_exact(&mut resp)?;
+    if resp[0] != 0x05 {
+        return Err(anyhow!("SOCKS5 代理返回非法协议版本: {}", resp[0]));
+    }
+    match resp[1] {
+        0x00 => {}
+        0x02 => {
+            if !use_auth {
+                return Err(anyhow!("SOCKS5 代理要求用户名密码认证"));
+            }
+            let user_bytes = username.as_bytes();
+            let pass_bytes = password.as_bytes();
+            if user_bytes.len() > 255 || pass_bytes.len() > 255 {
+                return Err(anyhow!("SOCKS5 代理用户名或密码过长"));
+            }
+            let mut auth_req = Vec::with_capacity(3 + user_bytes.len() + pass_bytes.len());
+            auth_req.push(0x01);
+            auth_req.push(user_bytes.len() as u8);
+            auth_req.extend_from_slice(user_bytes);
+            auth_req.push(pass_bytes.len() as u8);
+            auth_req.extend_from_slice(pass_bytes);
+            stream.write_all(&auth_req)?;
+            let mut auth_resp = [0u8; 2];
+            stream.read_exact(&mut auth_resp)?;
+            if auth_resp[1] != 0x00 {
+                return Err(anyhow!("SOCKS5 代理认证失败"));
+            }
+        }
+        0xFF => return Err(anyhow!("SOCKS5 代理拒绝支持的认证方式")),
+        code => return Err(anyhow!("SOCKS5 代理返回未知认证方式: {}", code)),
+    }
+
+    let host_bytes = target_host.as_bytes();
+    if host_bytes.len() > 255 {
+        return Err(anyhow!("目标主机名过长"));
+    }
+    let mut req = Vec::with_capacity(7 + host_bytes.len());
+    req.extend_from_slice(&[0x05, 0x01, 0x00, 0x03, host_bytes.len() as u8]);
+    req.extend_from_slice(host_bytes);
+    req.extend_from_slice(&target_port.to_be_bytes());
+    stream.write_all(&req)?;
+
+    let mut reply_head = [0u8; 4];
+    stream.read_exact(&mut reply_head)?;
+    if reply_head[0] != 0x05 {
+        return Err(anyhow!("SOCKS5 CONNECT 响应协议错误"));
+    }
+    if reply_head[1] != 0x00 {
+        return Err(anyhow!("SOCKS5 代理连接目标 {}:{} 失败 (代码 {})", target_host, target_port, reply_head[1]));
+    }
+    match reply_head[3] {
+        0x01 => {
+            let mut rest = [0u8; 6];
+            stream.read_exact(&mut rest)?;
+        }
+        0x03 => {
+            let mut len = [0u8; 1];
+            stream.read_exact(&mut len)?;
+            let mut rest = vec![0u8; len[0] as usize + 2];
+            stream.read_exact(&mut rest)?;
+        }
+        0x04 => {
+            let mut rest = [0u8; 18];
+            stream.read_exact(&mut rest)?;
+        }
+        atyp => return Err(anyhow!("SOCKS5 响应包含未知地址类型: {}", atyp)),
+    }
+
+    stream.set_read_timeout(None)?;
+    stream.set_write_timeout(None)?;
+    Ok(stream)
+}
+
+fn connect_via_http_proxy(
+    proxy_host: &str,
+    proxy_port: u16,
+    username: &str,
+    password: &str,
+    target_host: &str,
+    target_port: u16,
+    timeout: Duration,
+) -> Result<TcpStream> {
+    let mut stream = connect_tcp_with_timeout(proxy_host, proxy_port, timeout)
+        .map_err(|e| anyhow!("HTTP 代理连接失败 {}:{} - {}", proxy_host, proxy_port, e))?;
+    stream.set_read_timeout(Some(timeout))?;
+    stream.set_write_timeout(Some(timeout))?;
+
+    let mut request = format!(
+        "CONNECT {}:{} HTTP/1.1\r\nHost: {}:{}\r\nProxy-Connection: Keep-Alive\r\n",
+        target_host, target_port, target_host, target_port
+    );
+    if !username.is_empty() {
+        let encoded = base64::engine::general_purpose::STANDARD
+            .encode(format!("{}:{}", username, password));
+        request.push_str(&format!("Proxy-Authorization: Basic {}\r\n", encoded));
+    }
+    request.push_str("\r\n");
+    stream.write_all(request.as_bytes())?;
+
+    let mut response = Vec::with_capacity(256);
+    let mut byte = [0u8; 1];
+    while response.len() < 8192 {
+        stream.read_exact(&mut byte)?;
+        response.push(byte[0]);
+        if response.ends_with(b"\r\n\r\n") {
+            break;
+        }
+    }
+    if !response.ends_with(b"\r\n\r\n") {
+        return Err(anyhow!("HTTP 代理响应头过长或未完整结束"));
+    }
+    let header_text = String::from_utf8_lossy(&response);
+    let status_line = header_text.lines().next().unwrap_or("");
+    let status_code = status_line
+        .split_whitespace()
+        .nth(1)
+        .and_then(|s| s.parse::<u16>().ok())
+        .unwrap_or(0);
+    if status_code != 200 {
+        return Err(anyhow!("HTTP 代理 CONNECT 失败: {}", status_line.trim()));
+    }
+
+    stream.set_read_timeout(None)?;
+    stream.set_write_timeout(None)?;
+    Ok(stream)
+}
+
 fn resolve_group(db: &Database, server: &Server) -> Result<Option<CredentialGroup>> {
     if server.credential_group_id.is_empty() {
         return Ok(None);
@@ -468,14 +651,18 @@ fn authenticate_session(server: &Server, db: &Database, session: &mut Session) -
 #[instrument(skip(db), fields(host = %server.host, port = server.port))]
 fn create_direct_session(server: &Server, db: &Database) -> Result<SessionGuard> {
     let settings = connection_settings();
-    let tcp = connect_tcp_with_timeout(&server.host, server.port, settings.connect_timeout)
+    let tcp = connect_stream_for_server(server, settings.connect_timeout)
         .map_err(|e| {
             error!(error = %e, "TCP 连接失败");
-            anyhow!(
-                "连接失败 {}:{} - 请检查主机地址和端口是否正确，以及网络是否可达",
-                server.host,
-                server.port
-            )
+            if server.proxy_type.trim().is_empty() {
+                anyhow!(
+                    "连接失败 {}:{} - 请检查主机地址和端口是否正确，以及网络是否可达",
+                    server.host,
+                    server.port
+                )
+            } else {
+                e
+            }
         })?;
     tcp.set_nonblocking(false)?;
     let mut session = Session::new()?;
@@ -505,18 +692,18 @@ fn create_jump_session(server: &Server, db: &Database) -> Result<SessionGuard> {
     })?;
 
     info!(jump_host = %jump_server.host, jump_port = jump_server.port, "连接跳板机");
-    let jump_tcp = connect_tcp_with_timeout(
-        &jump_server.host,
-        jump_server.port,
-        settings.connect_timeout,
-    )
+    let jump_tcp = connect_stream_for_server(&jump_server, settings.connect_timeout)
     .map_err(|e| {
         error!(jump_host = %jump_server.host, error = %e, "跳板机 TCP 连接失败");
-        anyhow!(
-            "跳板机连接失败 {}:{} - 请检查跳板机地址和网络",
-            jump_server.host,
-            jump_server.port
-        )
+        if jump_server.proxy_type.trim().is_empty() {
+            anyhow!(
+                "跳板机连接失败 {}:{} - 请检查跳板机地址和网络",
+                jump_server.host,
+                jump_server.port
+            )
+        } else {
+            anyhow!("跳板机代理连接失败: {}", e)
+        }
     })?;
     jump_tcp.set_nonblocking(false)?;
     let mut jump_session = Session::new()?;
@@ -724,6 +911,9 @@ fn start_local_proxy(
     Ok((proxy_port, handle, running))
 }
 
+const SESSION_POOL_IDLE_TTL: Duration = Duration::from_secs(300);
+const SESSION_POOL_MAX_IDLE: usize = 16;
+
 struct PooledEntry {
     guard: Mutex<SessionGuard>,
     last_used: Mutex<Instant>,
@@ -752,11 +942,50 @@ impl SessionPool {
         }
     }
 
+    fn evict_idle_locked(
+        pool: &mut HashMap<String, Arc<PooledEntry>>,
+        now: Instant,
+    ) -> Vec<Arc<PooledEntry>> {
+        let mut idle_entries: Vec<(String, Instant)> = Vec::new();
+        let mut expired_keys: Vec<String> = Vec::new();
+        for (key, entry) in pool.iter() {
+            if entry.ref_count.load(Ordering::Relaxed) == 0 {
+                let last_used = entry.last_used.lock().map(|t| *t).unwrap_or(now);
+                if now.saturating_duration_since(last_used) >= SESSION_POOL_IDLE_TTL {
+                    expired_keys.push(key.clone());
+                } else {
+                    idle_entries.push((key.clone(), last_used));
+                }
+            }
+        }
+
+        let mut evicted = Vec::new();
+        for key in expired_keys {
+            if let Some(entry) = pool.remove(&key) {
+                evicted.push(entry);
+            }
+        }
+
+        if idle_entries.len() > SESSION_POOL_MAX_IDLE {
+            idle_entries.sort_by_key(|(_, ts)| *ts);
+            let excess = idle_entries.len() - SESSION_POOL_MAX_IDLE;
+            for (key, _) in idle_entries.into_iter().take(excess) {
+                if let Some(entry) = pool.remove(&key) {
+                    evicted.push(entry);
+                }
+            }
+        }
+        evicted
+    }
+
     pub fn acquire(&self, server: &Server, db: &Database) -> Result<()> {
-        let existing = {
-            let pool = self.inner.lock().map_err(|_| anyhow!("连接池锁定失败"))?;
-            pool.get(&server.id).cloned()
+        let (existing, evicted) = {
+            let mut pool = self.inner.lock().map_err(|_| anyhow!("连接池锁定失败"))?;
+            let evicted = Self::evict_idle_locked(&mut pool, Instant::now());
+            let existing = pool.get(&server.id).cloned();
+            (existing, evicted)
         };
+        drop(evicted);
 
         if let Some(entry) = existing {
             let g = entry.guard.lock().map_err(|_| anyhow!("会话锁定失败"))?;
@@ -770,15 +999,19 @@ impl SessionPool {
 
         let guard = create_session(server, db)?;
 
-        let mut pool = self.inner.lock().map_err(|_| anyhow!("连接池锁定失败"))?;
-        pool.insert(
-            server.id.clone(),
-            Arc::new(PooledEntry {
-                guard: Mutex::new(guard),
-                last_used: Mutex::new(Instant::now()),
-                ref_count: AtomicUsize::new(1),
-            }),
-        );
+        let evicted = {
+            let mut pool = self.inner.lock().map_err(|_| anyhow!("连接池锁定失败"))?;
+            pool.insert(
+                server.id.clone(),
+                Arc::new(PooledEntry {
+                    guard: Mutex::new(guard),
+                    last_used: Mutex::new(Instant::now()),
+                    ref_count: AtomicUsize::new(1),
+                }),
+            );
+            Self::evict_idle_locked(&mut pool, Instant::now())
+        };
+        drop(evicted);
         debug!(server_id = %server.id, "新建连接池会话");
         Ok(())
     }
@@ -809,14 +1042,18 @@ impl SessionPool {
     }
 
     pub fn release(&self, server_id: &str) {
-        let entry = {
-            let pool = self.inner.lock().map_err(|_| anyhow!("连接池锁定失败"));
-            pool.ok().and_then(|p| p.get(server_id).cloned())
+        let evicted = {
+            let Ok(mut pool) = self.inner.lock() else { return };
+            if let Some(entry) = pool.get(server_id).cloned() {
+                let prev = entry.ref_count.fetch_sub(1, Ordering::Relaxed);
+                if let Ok(mut last_used) = entry.last_used.lock() {
+                    *last_used = Instant::now();
+                }
+                debug!(server_id, ref_count = prev.saturating_sub(1), "释放连接池引用");
+            }
+            Self::evict_idle_locked(&mut pool, Instant::now())
         };
-        if let Some(entry) = entry {
-            let prev = entry.ref_count.fetch_sub(1, Ordering::Relaxed);
-            debug!(server_id, ref_count = prev - 1, "释放连接池引用");
-        }
+        drop(evicted);
     }
 
     pub fn remove(&self, server_id: &str) {
@@ -838,5 +1075,98 @@ impl SessionPool {
                 let _ = apply_keepalive(&mut guard.session, seconds);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod proxy_tests {
+    use super::{connect_via_http_proxy, connect_via_socks5};
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::time::Duration;
+
+    #[test]
+    fn socks5_proxy_handshake_with_username_password() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let mut greeting = [0u8; 4];
+            s.read_exact(&mut greeting).unwrap();
+            assert_eq!(greeting, [0x05, 0x02, 0x00, 0x02]);
+            s.write_all(&[0x05, 0x02]).unwrap();
+
+            let mut auth_head = [0u8; 2];
+            s.read_exact(&mut auth_head).unwrap();
+            assert_eq!(auth_head[0], 0x01);
+            let mut uname = vec![0u8; auth_head[1] as usize];
+            s.read_exact(&mut uname).unwrap();
+            assert_eq!(uname, b"alice");
+            let mut plen = [0u8; 1];
+            s.read_exact(&mut plen).unwrap();
+            let mut pass = vec![0u8; plen[0] as usize];
+            s.read_exact(&mut pass).unwrap();
+            assert_eq!(pass, b"secret");
+            s.write_all(&[0x01, 0x00]).unwrap();
+
+            let mut req_head = [0u8; 5];
+            s.read_exact(&mut req_head).unwrap();
+            assert_eq!(&req_head[..4], &[0x05, 0x01, 0x00, 0x03]);
+            let mut host = vec![0u8; req_head[4] as usize];
+            s.read_exact(&mut host).unwrap();
+            assert_eq!(host, b"example.internal");
+            let mut port_bytes = [0u8; 2];
+            s.read_exact(&mut port_bytes).unwrap();
+            assert_eq!(u16::from_be_bytes(port_bytes), 2222);
+
+            s.write_all(&[0x05, 0x00, 0x00, 0x01, 127, 0, 0, 1, 0x00, 0x16]).unwrap();
+            s.write_all(b"SSH-2.0-MOCK\r\n").unwrap();
+        });
+
+        let mut stream = connect_via_socks5(
+            "127.0.0.1",
+            port,
+            "alice",
+            "secret",
+            "example.internal",
+            2222,
+            Duration::from_secs(2),
+        )
+        .unwrap();
+        let mut banner = [0u8; 14];
+        stream.read_exact(&mut banner).unwrap();
+        assert_eq!(&banner, b"SSH-2.0-MOCK\r\n");
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn http_connect_proxy_handshake_preserves_ssh_banner() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 512];
+            let n = s.read(&mut buf).unwrap();
+            let text = String::from_utf8_lossy(&buf[..n]);
+            assert!(text.starts_with("CONNECT 10.0.0.5:22 HTTP/1.1\r\n"));
+            assert!(text.contains("Proxy-Authorization: Basic "));
+            s.write_all(b"HTTP/1.1 200 Connection Established\r\n\r\nSSH-2.0-HTTP\r\n")
+                .unwrap();
+        });
+
+        let mut stream = connect_via_http_proxy(
+            "127.0.0.1",
+            port,
+            "ops",
+            "pw",
+            "10.0.0.5",
+            22,
+            Duration::from_secs(2),
+        )
+        .unwrap();
+        let mut banner = [0u8; 14];
+        stream.read_exact(&mut banner).unwrap();
+        assert_eq!(&banner, b"SSH-2.0-HTTP\r\n");
+        server.join().unwrap();
     }
 }
