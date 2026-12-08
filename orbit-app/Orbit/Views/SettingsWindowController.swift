@@ -27,14 +27,14 @@ class SettingsWindowController: NSObject, NSWindowDelegate {
             .environmentObject(appState.snippetState)
             .environmentObject(appState.toolState)
             .environmentObject(appState.aiState)
-            .frame(minWidth: 600, minHeight: 400)
+            .frame(minWidth: 680, minHeight: 460)
 
         let hc = NSHostingController(rootView: rootView)
 
         let window = NSWindow(contentViewController: hc)
         window.title = "设置"
-        window.setContentSize(NSSize(width: 720, height: 520))
-        window.minSize = NSSize(width: 600, height: 400)
+        window.setContentSize(NSSize(width: 780, height: 560))
+        window.minSize = NSSize(width: 680, height: 460)
         window.center()
         window.isReleasedWhenClosed = false
         window.titlebarAppearsTransparent = false
