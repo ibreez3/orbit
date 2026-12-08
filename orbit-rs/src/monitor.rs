@@ -144,6 +144,16 @@ echo "DISK_PERCENT:$DISK_PERCENT"
 
 NET_IFACE=$(ip route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="dev"){print $(i+1); exit}}')
 if [ -z "$NET_IFACE" ]; then
+    NET_IFACE=$(ip route show default 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="dev"){print $(i+1); exit}}')
+fi
+if [ -z "$NET_IFACE" ]; then
+    NET_IFACE=$(awk '$1 != "Inter-|" && $1 != "face" {
+        iface=$1; gsub(":", "", iface);
+        if (iface == "lo" || iface ~ /^(docker|veth|br-|virbr|cni|flannel|kube|calico|tun|tap|tailscale|wg|podman)/) next;
+        print iface; exit
+    }' /proc/net/dev 2>/dev/null)
+fi
+if [ -z "$NET_IFACE" ]; then
     NET_IFACE=$(awk '$1 != "Inter-|" && $1 != "face" {
         iface=$1; gsub(":", "", iface);
         if (iface != "lo") { print iface; exit }
@@ -193,7 +203,14 @@ ps aux --sort=-%cpu 2>/dev/null | head -51 | tail -50 | awk -F' ' '{
 
 #[cfg(test)]
 mod tests {
-    use super::parse_processes;
+    use super::{get_monitor_script, parse_processes};
+
+    #[test]
+    fn monitor_script_prefers_default_route_and_skips_virtual_nics() {
+        let script = get_monitor_script();
+        assert!(script.contains("ip route show default"));
+        assert!(script.contains("docker|veth|br-|virbr"));
+    }
 
     #[test]
     fn parses_numeric_and_string_process_metrics() {

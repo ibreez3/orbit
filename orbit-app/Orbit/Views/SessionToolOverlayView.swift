@@ -1,25 +1,53 @@
+import Combine
 import SwiftUI
 
 struct SessionToolOverlayView: View {
+    enum DisplayMode {
+        case floating
+        case pinned
+    }
+
     let appState: AppState
+    var mode: DisplayMode = .floating
     @EnvironmentObject private var toolState: ToolState
     @EnvironmentObject private var inventoryState: InventoryState
 
     var body: some View {
-        if let state = toolState.activeTool, state.tool != .ai {
-            FloatingToolCard(
+        if let state = toolState.activeTool,
+           state.tool != .ai,
+           matchesMode(state.presentation) {
+            let isPinned = state.presentation == .pinned
+            let card = FloatingToolCard(
                 title: title(for: state.tool),
                 subtitle: subtitle(for: state.boundContext),
-                onPin: {},
-                onExpand: { expand(state.tool, context: state.boundContext) },
+                isPinned: isPinned,
+                onPin: { appState.toggleOverlayToolPin() },
+                onExpand: canExpand(state.tool) ? { expand(state.tool, context: state.boundContext) } : nil,
                 onClose: { appState.closeOverlayTool() }
             ) {
                 content(for: state)
             }
-            .padding(.top, 14)
-            .padding(.trailing, 14)
-            .transition(.scale(scale: 0.98).combined(with: .opacity))
+
+            if isPinned {
+                card
+            } else {
+                card
+                    .padding(.top, 14)
+                    .padding(.trailing, 14)
+                    .transition(.scale(scale: 0.98).combined(with: .opacity))
+            }
         }
+    }
+
+    private func matchesMode(_ presentation: ToolPresentation) -> Bool {
+        switch mode {
+        case .floating: return presentation != .pinned
+        case .pinned:   return presentation == .pinned
+        }
+    }
+
+    private func canExpand(_ tool: SessionTool) -> Bool {
+        tool == .sftp || tool == .monitor
     }
 
     @ViewBuilder
@@ -33,7 +61,8 @@ struct SessionToolOverlayView: View {
             SessionTunnelView(
                 appState: appState,
                 serverId: state.boundContext.serverId,
-                ownerSession: state.boundContext.tabId
+                ownerSession: state.boundContext.tabId,
+                showHeaderTitle: false
             )
         case .logs:
             LogsQuickOverlay(context: state.boundContext)
@@ -46,23 +75,17 @@ struct SessionToolOverlayView: View {
 
     private func title(for tool: SessionTool) -> String {
         switch tool {
-        case .ai:
-            return "AI"
-        case .sftp:
-            return "SFTP"
-        case .monitor:
-            return "Monitor"
-        case .tunnels:
-            return "Tunnels"
-        case .logs:
-            return "Logs"
-        case .snippets:
-            return "Snippets"
+        case .ai:       return "AI 助手"
+        case .sftp:     return "文件管理 (SFTP)"
+        case .monitor:  return "资源监控"
+        case .tunnels:  return "SSH 隧道"
+        case .logs:     return "审计日志"
+        case .snippets: return "命令片段"
         }
     }
 
     private func subtitle(for context: ActiveSessionContext) -> String {
-        context.serverName ?? "No active session"
+        context.serverName ?? "暂无活动会话"
     }
 
     private func expand(_ tool: SessionTool, context: ActiveSessionContext) {
@@ -99,56 +122,72 @@ private struct SftpQuickOverlay: View {
 }
 
 private struct MonitorQuickOverlay: View {
+    private struct NetworkSample {
+        let serverId: String
+        let interface: String?
+        let rxBytes: UInt64
+        let txBytes: UInt64
+        let timestamp: Date
+    }
+
     let appState: AppState
     @State private var stats: ServerStats?
     @State private var loading = false
     @State private var error: String?
     @State private var refreshTask: Task<Void, Never>?
+    @State private var lastNetworkSample: NetworkSample?
+    @State private var sampleCount = 0
     let context: ActiveSessionContext
 
+    private let autoRefreshTimer = Timer.publish(every: 3, on: .main, in: .common).autoconnect()
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
-                VStack(alignment: .leading, spacing: 2) {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
                     Text("实时快照")
-                        .font(.system(size: 12, weight: .semibold))
-                        .accessibilityIdentifier("monitorOverlayTitle")
-                    Text(context.serverName ?? "No active session")
-                        .font(.system(size: 10))
-                        .foregroundStyle(.tertiary)
-                        .lineLimit(1)
-                }
-
-                Spacer()
-
-                Button(action: refresh) {
-                    Image(systemName: "arrow.clockwise")
                         .font(.system(size: 11, weight: .medium))
-                        .rotationEffect(.degrees(loading ? 360 : 0))
-                        .animation(loading ? .linear(duration: 1).repeatForever(autoreverses: false) : .default, value: loading)
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("monitorOverlayTitle")
+
+                    Spacer()
+
+                    Button(action: refresh) {
+                        HStack(spacing: 4) {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.system(size: 10, weight: .medium))
+                                .rotationEffect(.degrees(loading ? 360 : 0))
+                                .animation(loading ? .linear(duration: 1).repeatForever(autoreverses: false) : .default, value: loading)
+                            Text("刷新")
+                                .font(.system(size: 10.5))
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .disabled(context.serverId == nil || loading)
+                    .help("刷新监控数据")
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
-                .disabled(context.serverId == nil || loading)
-                .help("刷新监控数据")
-            }
 
-            if context.serverId == nil {
-                emptyState("当前没有可监控的 SSH 会话")
-            } else if let error, hasNoUsableStats {
-                errorState(error)
-            } else if let stats {
-                statsContent(stats)
-            } else if let error {
-                errorState(error)
-            } else {
-                loadingState
+                if context.serverId == nil {
+                    emptyState("当前没有可监控的 SSH 会话")
+                } else if let error, hasNoUsableStats {
+                    errorState(error)
+                } else if let stats {
+                    statsContent(stats)
+                } else if let error {
+                    errorState(error)
+                } else {
+                    loadingState
+                }
             }
-
-            Spacer()
+            .padding(12)
         }
-        .padding(12)
         .onAppear(perform: start)
+        .onReceive(autoRefreshTimer) { _ in
+            if context.serverId != nil && !loading {
+                refresh()
+            }
+        }
         .onDisappear {
             refreshTask?.cancel()
             refreshTask = nil
@@ -156,6 +195,8 @@ private struct MonitorQuickOverlay: View {
     }
 
     private func start() {
+        lastNetworkSample = nil
+        sampleCount = 0
         refresh()
     }
 
@@ -167,10 +208,12 @@ private struct MonitorQuickOverlay: View {
 
         refreshTask = Task {
             do {
-                let result = try await appState.bridge.getServerStatsAsync(serverId: serverId)
+                let raw = try await appState.bridge.getServerStatsAsync(serverId: serverId)
                 guard !Task.isCancelled else { return }
+                let now = Date()
                 await MainActor.run {
-                    stats = result
+                    stats = statsWithNetworkRates(raw, serverId: serverId, at: now)
+                    sampleCount += 1
                     loading = false
                 }
             } catch {
@@ -183,26 +226,110 @@ private struct MonitorQuickOverlay: View {
         }
     }
 
+    private func statsWithNetworkRates(_ raw: ServerStats, serverId: String, at timestamp: Date) -> ServerStats {
+        var rxKbps = raw.net_rx_kbps
+        var txKbps = raw.net_tx_kbps
+
+        if let rxBytes = raw.net_rx_bytes, let txBytes = raw.net_tx_bytes {
+            if let previous = lastNetworkSample,
+               previous.serverId == serverId,
+               previous.interface == raw.net_interface {
+                let elapsed = max(timestamp.timeIntervalSince(previous.timestamp), 0.001)
+                if rxBytes >= previous.rxBytes {
+                    rxKbps = Double(rxBytes - previous.rxBytes) / 1024.0 / elapsed
+                }
+                if txBytes >= previous.txBytes {
+                    txKbps = Double(txBytes - previous.txBytes) / 1024.0 / elapsed
+                }
+            }
+            lastNetworkSample = NetworkSample(
+                serverId: serverId,
+                interface: raw.net_interface,
+                rxBytes: rxBytes,
+                txBytes: txBytes,
+                timestamp: timestamp
+            )
+        } else {
+            lastNetworkSample = nil
+        }
+
+        return ServerStats(
+            cpu_usage: raw.cpu_usage,
+            mem_total_mb: raw.mem_total_mb,
+            mem_used_mb: raw.mem_used_mb,
+            mem_percent: raw.mem_percent,
+            disk_total: raw.disk_total,
+            disk_used: raw.disk_used,
+            disk_percent: raw.disk_percent,
+            net_rx_kbps: rxKbps,
+            net_tx_kbps: txKbps,
+            net_rx_bytes: raw.net_rx_bytes,
+            net_tx_bytes: raw.net_tx_bytes,
+            net_interface: raw.net_interface,
+            uptime: raw.uptime,
+            load_avg: raw.load_avg
+        )
+    }
+
     @ViewBuilder
     private func statsContent(_ stats: ServerStats) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                compactMetric("CPU", value: percentage(stats.cpu_usage), icon: "cpu", tint: .cyan, progress: stats.cpu_usage)
-                compactMetric("内存", value: percentage(stats.mem_percent), icon: "memorychip", tint: .purple, progress: stats.mem_percent)
+                compactMetric(
+                    "CPU",
+                    value: percentage(stats.cpu_usage),
+                    detail: "当前利用率",
+                    icon: "cpu",
+                    tint: .cyan,
+                    progress: stats.cpu_usage
+                )
+                compactMetric(
+                    "内存",
+                    value: percentage(stats.mem_percent),
+                    detail: "\(formatMB(stats.mem_used_mb)) / \(formatMB(stats.mem_total_mb))",
+                    icon: "memorychip",
+                    tint: .purple,
+                    progress: stats.mem_percent
+                )
             }
 
             HStack(spacing: 8) {
-                compactMetric("磁盘", value: percentage(stats.disk_percent), icon: "harddrive", tint: .yellow, progress: stats.disk_percent)
-                compactInfo("负载", value: stats.load_avg.isEmpty ? "N/A" : stats.load_avg, icon: "waveform.path.ecg")
+                compactMetric(
+                    "磁盘",
+                    value: percentage(stats.disk_percent),
+                    detail: "\(stats.disk_used) / \(stats.disk_total)",
+                    icon: "harddrive",
+                    tint: .orange,
+                    progress: stats.disk_percent
+                )
+                compactInfo(
+                    "系统负载",
+                    value: stats.load_avg.isEmpty ? "N/A" : stats.load_avg,
+                    detail: "1m / 5m / 15m 平均负载",
+                    icon: "waveform.path.ecg"
+                )
             }
 
             networkCard(stats)
 
-            VStack(alignment: .leading, spacing: 6) {
-                infoLine("内存", "\(formatMB(stats.mem_used_mb)) / \(formatMB(stats.mem_total_mb))")
-                infoLine("磁盘", "\(stats.disk_used) / \(stats.disk_total)")
-                infoLine("运行时间", stats.uptime.isEmpty ? "N/A" : stats.uptime)
+            HStack(spacing: 8) {
+                Image(systemName: "clock")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                Text("运行时间")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 4)
+                Text(formatUptime(stats.uptime))
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
             }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(Color.primary.opacity(0.04))
+            .clipShape(RoundedRectangle(cornerRadius: 8))
 
             if let error {
                 HStack(alignment: .top, spacing: 6) {
@@ -221,14 +348,21 @@ private struct MonitorQuickOverlay: View {
         }
     }
 
-    private func compactMetric(_ title: String, value: String, icon: String, tint: Color, progress: Double) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
+    private func compactMetric(
+        _ title: String,
+        value: String,
+        detail: String,
+        icon: String,
+        tint: Color,
+        progress: Double
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 5) {
                 Image(systemName: icon)
                     .font(.system(size: 10))
                     .foregroundStyle(tint)
                 Text(title)
-                    .font(.system(size: 10))
+                    .font(.system(size: 10.5))
                     .foregroundStyle(.secondary)
             }
             Text(value)
@@ -237,31 +371,39 @@ private struct MonitorQuickOverlay: View {
             ProgressView(value: clamped(progress) / 100)
                 .tint(tint)
                 .scaleEffect(y: 1.2, anchor: .center)
+            Text(detail)
+                .font(.system(size: 10, design: .monospaced))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
         }
         .padding(10)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: 88, alignment: .leading)
         .background(Color.primary.opacity(0.04))
         .clipShape(RoundedRectangle(cornerRadius: 8))
     }
 
-    private func compactInfo(_ title: String, value: String, icon: String) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
+    private func compactInfo(_ title: String, value: String, detail: String, icon: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 5) {
                 Image(systemName: icon)
                     .font(.system(size: 10))
                     .foregroundStyle(.secondary)
                 Text(title)
-                    .font(.system(size: 10))
+                    .font(.system(size: 10.5))
                     .foregroundStyle(.secondary)
             }
             Text(value)
-                .font(.system(size: 14, weight: .semibold, design: .rounded))
+                .font(.system(size: 15, weight: .semibold, design: .rounded))
                 .lineLimit(1)
-                .minimumScaleFactor(0.7)
-            Spacer(minLength: 0)
+                .minimumScaleFactor(0.75)
+            Spacer(minLength: 4)
+            Text(detail)
+                .font(.system(size: 10))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
         }
         .padding(10)
-        .frame(maxWidth: .infinity, minHeight: 78, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: 88, alignment: .leading)
         .background(Color.primary.opacity(0.04))
         .clipShape(RoundedRectangle(cornerRadius: 8))
     }
@@ -275,23 +417,33 @@ private struct MonitorQuickOverlay: View {
 
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
-                    Text("网络")
-                        .font(.system(size: 10))
+                    Text("网络吞吐")
+                        .font(.system(size: 10.5))
                         .foregroundStyle(.secondary)
                     if let iface = stats.net_interface, !iface.isEmpty {
                         Text(iface)
-                            .font(.system(size: 9, design: .monospaced))
-                            .foregroundStyle(.tertiary)
+                            .font(.system(size: 9.5, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(Color.primary.opacity(0.06))
+                            .clipShape(RoundedRectangle(cornerRadius: 4))
                     }
                 }
 
-                HStack(spacing: 14) {
-                    Text("↓ \(formatRate(stats.net_rx_kbps))")
-                    Text("↑ \(formatRate(stats.net_tx_kbps))")
+                if stats.net_rx_kbps == nil && stats.net_tx_kbps == nil && sampleCount <= 1 {
+                    Text("正在采集网络速率…")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                } else {
+                    HStack(spacing: 16) {
+                        Text("↓ \(formatRate(stats.net_rx_kbps))")
+                        Text("↑ \(formatRate(stats.net_tx_kbps))")
+                    }
+                    .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
                 }
-                .font(.system(size: 13, weight: .semibold, design: .monospaced))
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
             }
 
             Spacer(minLength: 0)
@@ -302,19 +454,22 @@ private struct MonitorQuickOverlay: View {
         .clipShape(RoundedRectangle(cornerRadius: 8))
     }
 
-    private func infoLine(_ title: String, _ value: String) -> some View {
-        HStack(spacing: 8) {
-            Text(title)
-                .font(.system(size: 10))
-                .foregroundStyle(.secondary)
-                .frame(width: 46, alignment: .leading)
-            Text(value)
-                .font(.system(size: 10, design: .monospaced))
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-                .truncationMode(.middle)
-            Spacer(minLength: 0)
+    private func formatUptime(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "N/A" }
+        guard trimmed.lowercased().hasPrefix("up ") else { return trimmed }
+        var text = String(trimmed.dropFirst(3))
+        let replacements: [(String, String)] = [
+            (" weeks", "周"), (" week", "周"),
+            (" days", "天"), (" day", "天"),
+            (" hours", "小时"), (" hour", "小时"),
+            (" minutes", "分"), (" minute", "分"),
+            (",", "")
+        ]
+        for (en, zh) in replacements {
+            text = text.replacingOccurrences(of: en, with: zh)
         }
+        return text.trimmingCharacters(in: .whitespaces)
     }
 
     private var loadingState: some View {
@@ -391,25 +546,17 @@ private struct LogsQuickOverlay: View {
 
     var body: some View {
         let events = aiState.auditEventsByContext[context.identity] ?? []
-        let recentEvents = Array(events.suffix(8).reversed())
+        let recentEvents = Array(events.suffix(30).reversed())
 
         VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Text("审计日志")
-                        .font(.system(size: 12, weight: .semibold))
-                    Text("开启")
-                        .font(.system(size: 9, weight: .medium))
-                        .foregroundStyle(.green)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Color.green.opacity(0.12))
-                        .clipShape(Capsule())
-                }
-                Text(context.serverName ?? "No active session")
-                    .font(.system(size: 10))
-                    .foregroundStyle(.tertiary)
-                    .lineLimit(1)
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(Color.green)
+                    .frame(width: 6, height: 6)
+                Text("当前会话审计记录已开启")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                Spacer()
             }
 
             HStack(spacing: 8) {
@@ -424,21 +571,22 @@ private struct LogsQuickOverlay: View {
                         .font(.system(size: 20))
                         .foregroundStyle(.tertiary)
                     Text("当前会话还没有审计事件")
-                        .font(.system(size: 11))
+                        .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
                 }
-                .frame(maxWidth: .infinity, minHeight: 180)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("最近事件")
-                        .font(.system(size: 11, weight: .semibold))
-                    ForEach(recentEvents) { event in
-                        logEventRow(event)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("最近事件")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                        ForEach(recentEvents) { event in
+                            logEventRow(event)
+                        }
                     }
                 }
             }
-
-            Spacer()
         }
         .padding(12)
     }
@@ -544,50 +692,60 @@ private struct SnippetsQuickOverlay: View {
     let context: ActiveSessionContext
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Command snippets")
-                .font(.system(size: 12, weight: .semibold))
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("点击插入到当前终端")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button(action: { appState.openSnippetEditor() }) {
+                    Label("新建片段", systemImage: "plus")
+                        .font(.system(size: 11))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
 
             if snippetState.snippets.isEmpty {
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(spacing: 10) {
+                    Image(systemName: "text.insert")
+                        .font(.system(size: 20))
+                        .foregroundStyle(.tertiary)
                     Text("暂无命令片段")
-                        .font(.system(size: 11))
+                        .font(.system(size: 12))
                         .foregroundStyle(.secondary)
-
-                    Button("新建片段") {
-                        appState.openSnippetEditor()
-                    }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.top, 4)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                ForEach(snippetState.snippets.prefix(6)) { snippet in
-                    Button(action: { insert(snippet.command) }) {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(snippet.name)
-                                    .font(.system(size: 11, weight: .medium))
-                                Text(snippet.command)
-                                    .font(.system(size: 10, design: .monospaced))
-                                    .foregroundStyle(.tertiary)
-                                    .lineLimit(1)
+                ScrollView {
+                    VStack(spacing: 6) {
+                        ForEach(snippetState.snippets) { snippet in
+                            Button(action: { insert(snippet.command) }) {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(snippet.name)
+                                            .font(.system(size: 12, weight: .medium))
+                                        Text(snippet.command)
+                                            .font(.system(size: 10.5, design: .monospaced))
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                    }
+                                    Spacer()
+                                }
+                                .padding(8)
+                                .background(Color.primary.opacity(0.04))
+                                .clipShape(RoundedRectangle(cornerRadius: 6))
                             }
-                            Spacer()
+                            .buttonStyle(.plain)
+                            .contextMenu {
+                                Button("插入到终端") { insert(snippet.command) }
+                                Button("编辑") { appState.openSnippetEditor(snippet: snippet) }
+                                Button("删除", role: .destructive) { appState.deleteSnippet(snippet.id) }
+                            }
                         }
-                        .padding(8)
-                        .background(Color.primary.opacity(0.05))
-                        .clipShape(RoundedRectangle(cornerRadius: 6))
-                    }
-                    .buttonStyle(.plain)
-                    .contextMenu {
-                        Button("插入到终端") { insert(snippet.command) }
-                        Button("编辑") { appState.openSnippetEditor(snippet: snippet) }
-                        Button("删除", role: .destructive) { appState.deleteSnippet(snippet.id) }
                     }
                 }
             }
-
-            Spacer()
         }
         .padding(12)
     }

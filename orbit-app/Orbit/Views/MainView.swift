@@ -165,8 +165,8 @@ struct MainView: View {
     ) -> some View {
         HStack(spacing: 10) {
             if showTitle {
-                Text("SSH 工作台")
-                    .font(.system(size: 12, weight: .medium))
+                Text("Hostwren")
+                    .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .fixedSize()
@@ -250,12 +250,19 @@ struct MainView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .contentShape(Rectangle())
                         .onTapGesture {
-                            appState.closeOverlayTool()
+                            appState.closeOverlayTool(onlyFloating: true)
                         }
 
-                    SessionToolOverlayView(appState: appState)
+                    SessionToolOverlayView(appState: appState, mode: .floating)
                 }
                 StatusBarView(appState: appState)
+            }
+
+            if let activeTool = toolState.activeTool,
+               activeTool.tool != .ai,
+               activeTool.presentation == .pinned {
+                Divider()
+                SessionToolOverlayView(appState: appState, mode: .pinned)
             }
 
             if toolState.aiPanelOpen {
