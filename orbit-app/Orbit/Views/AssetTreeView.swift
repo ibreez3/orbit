@@ -55,7 +55,7 @@ struct AssetTreeView: View {
 
             // Tree content
             ScrollView {
-                VStack(spacing: 0) {
+                LazyVStack(spacing: 0) {
                     if uiState.assetTreeSearchQuery.isEmpty {
                         categoryServers
                         categoryDatabases
@@ -65,28 +65,8 @@ struct AssetTreeView: View {
                         searchResults
                     }
                 }
-                .padding(.bottom, 28)
+                .padding(.bottom, 12)
             }
-
-            Divider()
-
-            // Bottom toolbar
-            HStack {
-                Spacer()
-                Button {
-                    uiState.assetTreeCollapsed = true
-                    appState.saveAssetTreePresentation()
-                } label: {
-                    Image(systemName: "sidebar.left")
-                        .frame(width: 28, height: 28)
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
-                .help("折叠资产栏")
-                .accessibilityLabel("折叠资产栏")
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
         }
         .frame(minWidth: 180)
     }
@@ -477,6 +457,15 @@ struct ServerNodeRow: View {
         }
         .contextMenu {
             Button("SSH 终端") { appState.addTab(server: server, type: .terminal) }
+            if appState.activeTabId != nil,
+               appState.tabs.first(where: { $0.id == appState.activeTabId })?.type == .terminal {
+                Button("在右侧分屏打开") {
+                    appState.splitCurrentPane(direction: .horizontal, withServer: server)
+                }
+                Button("在下方分屏打开") {
+                    appState.splitCurrentPane(direction: .vertical, withServer: server)
+                }
+            }
             Button("SFTP") { appState.addTab(server: server, type: .sftp) }
             Button("监控") { appState.addTab(server: server, type: .monitor) }
             Divider()

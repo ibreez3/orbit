@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { message, request, Server } from './api';
 
 export type Forward = { id: string; server: string; local: number; host: string; port: number };
@@ -76,10 +76,200 @@ export function Forwards({ servers, forwards, setForwards, close }: { servers: S
   </section>;
 }
 
+const BUILTIN_VARS = new Set(['host', 'user', 'username', 'port', 'server_name', 'date', 'timestamp']);
+
+export type SnippetParam = { name: string; defaultValue: string };
+
+export function extractSnippetParams(command: string): SnippetParam[] {
+  const seen = new Set<string>();
+  const params: SnippetParam[] = [];
+  const regex = /\{\{\s*([a-zA-Z0-9_\u4e00-\u9fa5.-]+)(?::([^}]*))?\s*\}\}/g;
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(command)) !== null) {
+    const name = match[1].trim();
+    const defaultValue = (match[2] ?? '').trim();
+    if (!name || BUILTIN_VARS.has(name.toLowerCase()) || seen.has(name)) continue;
+    seen.add(name);
+    params.push({ name, defaultValue });
+  }
+  return params;
+}
+
+export function resolveSnippetCommand(command: string, server?: Server, values: Record<string, string> = {}): string {
+  const now = new Date();
+  const builtins: Record<string, string> = {
+    host: server?.host || '',
+    user: server?.username || '',
+    username: server?.username || '',
+    port: server ? String(server.port) : '',
+    server_name: server?.name || '',
+    date: now.toISOString().slice(0, 10),
+    timestamp: String(Math.floor(now.getTime() / 1000)),
+  };
+  return command.replace(/\{\{\s*([a-zA-Z0-9_\u4e00-\u9fa5.-]+)(?::([^}]*))?\s*\}\}/g, (_, rawName: string, rawDef?: string) => {
+    const name = rawName.trim();
+    const lower = name.toLowerCase();
+    if (BUILTIN_VARS.has(lower)) return builtins[lower] ?? '';
+    const v = values[name];
+    return v !== undefined && v !== '' ? v : (rawDef ?? '').trim();
+  });
+}
+
+function readParamHistory(): Record<string, string> {
+  try { return JSON.parse(localStorage.getItem('orbit-snippet-params') || '{}'); } catch { return {}; }
+}
+
+function saveParamHistory(values: Record<string, string>) {
+  const merged = { ...readParamHistory(), ...values };
+  localStorage.setItem('orbit-snippet-params', JSON.stringify(merged));
+}
+
 type Snippet = { id: string; name: string; command: string; group: string; description?: string; tags?: string[] };
-export function Snippets({ close, insert }: { close: () => void; insert: (text: string) => void }) {
+
+export function Snippets({ close, insert, server }: { close: () => void; insert: (text: string) => void; server?: Server }) {
   const [snippets, setSnippets] = useState<Snippet[]>(() => { try { return JSON.parse(localStorage.getItem('orbit-snippets') || '[]'); } catch { return []; } });
-  const [editing, setEditing] = useState<Snippet>({ id: '', name: '', command: '', group: '' }); const [query, setQuery] = useState(''); const [error, setError] = useState('');
-  function save(next: Snippet[]) { localStorage.setItem('orbit-snippets', JSON.stringify(next)); setSnippets(next); window.dispatchEvent(new Event('orbit-assets-changed')); }
-  return <section className="tool-panel"><div className="dialog-heading"><h2>命令片段</h2><button onClick={close}>关闭</button></div><input aria-label="搜索片段" value={query} onChange={event => setQuery(event.target.value)} placeholder="搜索名称、分组、命令、描述或标签" />{error && <p className="error">{error}</p>}{snippets.filter(snippet => `${snippet.name} ${snippet.group} ${snippet.command} ${snippet.description || ''} ${(snippet.tags || []).join(' ')}`.toLowerCase().includes(query.toLowerCase())).map(snippet => <div className="row" key={snippet.id}><span>{snippet.group} / {snippet.name}{snippet.description && <small>{snippet.description}</small>}{!!snippet.tags?.length && <small>{snippet.tags.join(' · ')}</small>}<pre>{snippet.command}</pre></span><button onClick={() => void navigator.clipboard.writeText(snippet.command).catch(error => setError(message(error)))}>复制</button><button onClick={() => insert(snippet.command)}>插入终端</button><button onClick={() => setEditing(snippet)}>编辑</button><button onClick={() => { if (window.confirm(`删除片段“${snippet.name}”？`)) save(snippets.filter(item => item.id !== snippet.id)); }}>删除</button></div>)}<form className="stack" onSubmit={event => { event.preventDefault(); save([...snippets.filter(item => item.id !== editing.id), { ...editing, tags: (editing.tags || []).map(tag => tag.trim()).filter(Boolean), id: editing.id || crypto.randomUUID() }]); setEditing({ id: '', name: '', command: '', group: '' }); }}><div className="fields"><label>片段名称<input required value={editing.name} onChange={event => setEditing({ ...editing, name: event.target.value })} /></label><label>分组<input value={editing.group} onChange={event => setEditing({ ...editing, group: event.target.value })} /></label></div><label>描述（可选）<input value={editing.description || ''} onChange={event => setEditing({ ...editing, description: event.target.value })} /></label><label>标签（逗号分隔）<input value={(editing.tags || []).join(',')} onChange={event => setEditing({ ...editing, tags: event.target.value.split(',') })} /></label><textarea className="sql-editor" required aria-label="片段命令" value={editing.command} onChange={event => setEditing({ ...editing, command: event.target.value })} /><div className="toolbar"><button className="primary">保存片段</button><button type="button" onClick={() => setEditing({ id: '', name: '', command: '', group: '' })}>新建片段</button></div></form></section>;
+  const [editing, setEditing] = useState<Snippet>({ id: '', name: '', command: '', group: '' });
+  const [query, setQuery] = useState('');
+  const [selectedTag, setSelectedTag] = useState('');
+  const [layoutMode, setLayoutMode] = useState<'list' | 'grid'>('list');
+  const [autoExecute, setAutoExecute] = useState(false);
+  const [pendingSnippet, setPendingSnippet] = useState<Snippet | null>(null);
+  const [paramValues, setParamValues] = useState<Record<string, string>>({});
+  const [error, setError] = useState('');
+
+  function save(next: Snippet[]) {
+    localStorage.setItem('orbit-snippets', JSON.stringify(next));
+    setSnippets(next);
+    window.dispatchEvent(new Event('orbit-assets-changed'));
+  }
+
+  const allTags = useMemo(() => {
+    const set = new Set<string>();
+    for (const s of snippets) for (const t of s.tags || []) if (t.trim()) set.add(t.trim());
+    return Array.from(set);
+  }, [snippets]);
+
+  const filtered = snippets.filter(snippet => {
+    if (selectedTag && !(snippet.tags || []).includes(selectedTag)) return false;
+    return `${snippet.name} ${snippet.group} ${snippet.command} ${snippet.description || ''} ${(snippet.tags || []).join(' ')}`.toLowerCase().includes(query.toLowerCase());
+  });
+
+  function triggerSnippet(snippet: Snippet) {
+    const params = extractSnippetParams(snippet.command);
+    if (params.length > 0) {
+      const history = readParamHistory();
+      const initial: Record<string, string> = {};
+      for (const p of params) initial[p.name] = history[p.name] || p.defaultValue || '';
+      setParamValues(initial);
+      setPendingSnippet(snippet);
+      return;
+    }
+    const resolved = resolveSnippetCommand(snippet.command, server);
+    insert(autoExecute ? `${resolved}\r` : resolved);
+  }
+
+  function submitPendingParams(event: React.FormEvent) {
+    event.preventDefault();
+    if (!pendingSnippet) return;
+    saveParamHistory(paramValues);
+    const resolved = resolveSnippetCommand(pendingSnippet.command, server, paramValues);
+    setPendingSnippet(null);
+    insert(autoExecute ? `${resolved}\r` : resolved);
+  }
+
+  const pendingParams = pendingSnippet ? extractSnippetParams(pendingSnippet.command) : [];
+
+  return <section className="tool-panel">
+    <div className="dialog-heading">
+      <h2>命令片段</h2>
+      <div className="toolbar">
+        <label className="check" style={{ fontSize: 11 }}><input type="checkbox" checked={autoExecute} onChange={e => setAutoExecute(e.target.checked)} />插入并执行</label>
+        <button type="button" onClick={() => setLayoutMode(m => m === 'list' ? 'grid' : 'list')}>{layoutMode === 'list' ? '紧凑网格' : '列表视图'}</button>
+        <button type="button" onClick={close}>关闭</button>
+      </div>
+    </div>
+
+    <input aria-label="搜索片段" value={query} onChange={event => setQuery(event.target.value)} placeholder="搜索名称、分组、命令、描述或标签" />
+
+    {!!allTags.length && (
+      <div className="toolbar">
+        <button type="button" className={`preset-chip ${!selectedTag ? 'active' : ''}`} onClick={() => setSelectedTag('')}>全部</button>
+        {allTags.map(tag => (
+          <button key={tag} type="button" className={`preset-chip ${selectedTag === tag ? 'active' : ''}`} onClick={() => setSelectedTag(t => t === tag ? '' : tag)}>{tag}</button>
+        ))}
+      </div>
+    )}
+
+    {error && <p className="error">{error}</p>}
+
+    {pendingSnippet && (
+      <form className="monitor-card snippet-param-card" onSubmit={submitPendingParams}>
+        <div className="monitor-card-head">
+          <h3>填写动态参数 · {pendingSnippet.name}</h3>
+          <button type="button" onClick={() => setPendingSnippet(null)}>取消</button>
+        </div>
+        {pendingParams.map(p => (
+          <label key={p.name}>
+            {p.name}{p.defaultValue ? ` (默认: ${p.defaultValue})` : ''}
+            <input
+              aria-label={`参数 ${p.name}`}
+              value={paramValues[p.name] ?? ''}
+              placeholder={p.defaultValue || `输入 ${p.name}`}
+              onChange={e => setParamValues(prev => ({ ...prev, [p.name]: e.target.value }))}
+            />
+          </label>
+        ))}
+        <div className="snippet-preview">
+          <small className="muted">实时预览</small>
+          <code>{resolveSnippetCommand(pendingSnippet.command, server, paramValues)}</code>
+        </div>
+        <div className="toolbar">
+          <button type="submit" className="primary">{autoExecute ? '执行命令' : '插入终端'}</button>
+        </div>
+      </form>
+    )}
+
+    <div className={layoutMode === 'grid' ? 'snippet-grid' : 'stack'}>
+      {filtered.map(snippet => {
+        const hasParams = extractSnippetParams(snippet.command).length > 0;
+        return <div className={layoutMode === 'grid' ? 'snippet-tile' : 'row'} key={snippet.id}>
+          <span>
+            <strong>{snippet.group ? `${snippet.group} / ` : ''}{snippet.name}</strong>
+            {hasParams && <span className="stat-badge" style={{ marginLeft: 6 }}>动态参数</span>}
+            {snippet.description && <small style={{ display: 'block' }}>{snippet.description}</small>}
+            {!!snippet.tags?.length && <small style={{ display: 'block' }}>{snippet.tags.join(' · ')}</small>}
+            <pre>{snippet.command}</pre>
+          </span>
+          <div className="toolbar">
+            <button type="button" onClick={() => void navigator.clipboard.writeText(snippet.command).catch(err => setError(message(err)))}>复制</button>
+            <button type="button" className="primary" onClick={() => triggerSnippet(snippet)}>{hasParams ? '填参插入' : '插入终端'}</button>
+            <button type="button" onClick={() => setEditing(snippet)}>编辑</button>
+            <button type="button" onClick={() => { if (window.confirm(`删除片段“${snippet.name}”？`)) save(snippets.filter(item => item.id !== snippet.id)); }}>删除</button>
+          </div>
+        </div>;
+      })}
+    </div>
+
+    <form className="stack" onSubmit={event => {
+      event.preventDefault();
+      save([...snippets.filter(item => item.id !== editing.id), { ...editing, tags: (editing.tags || []).map(tag => tag.trim()).filter(Boolean), id: editing.id || crypto.randomUUID() }]);
+      setEditing({ id: '', name: '', command: '', group: '' });
+    }}>
+      <div className="fields">
+        <label>片段名称<input required value={editing.name} onChange={event => setEditing({ ...editing, name: event.target.value })} /></label>
+        <label>分组<input value={editing.group} onChange={event => setEditing({ ...editing, group: event.target.value })} /></label>
+      </div>
+      <label>描述（可选）<input value={editing.description || ''} onChange={event => setEditing({ ...editing, description: event.target.value })} /></label>
+      <label>标签（逗号分隔）<input value={(editing.tags || []).join(',')} onChange={event => setEditing({ ...editing, tags: event.target.value.split(',') })} /></label>
+      <div className="toolbar">
+        <small className="muted">支持动态参数 {'{{参数名:默认值}}'} 与内置变量 {'{{host}} {{user}} {{port}}'}</small>
+        <button type="button" onClick={() => setEditing(prev => ({ ...prev, command: `${prev.command}${prev.command ? ' ' : ''}{{param:default}}` }))}>+ 动态参数</button>
+      </div>
+      <textarea className="sql-editor" required aria-label="片段命令" value={editing.command} onChange={event => setEditing({ ...editing, command: event.target.value })} />
+      <div className="toolbar">
+        <button className="primary">保存片段</button>
+        <button type="button" onClick={() => setEditing({ id: '', name: '', command: '', group: '' })}>新建片段</button>
+      </div>
+    </form>
+  </section>;
 }

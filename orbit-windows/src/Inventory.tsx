@@ -12,6 +12,7 @@ export function ServerDialog({ servers, server, credential, credentialsOnly = fa
   const [source, setSource] = useState(existing?.key_source || 'content');
   const [keyPath, setKeyPath] = useState(existing?.key_file_path || '');
   const [group, setGroup] = useState(server?.credential_group_id || '');
+  const [proxyType, setProxyType] = useState(server?.proxy_type || '');
   const [groups, setGroups] = useState<Credential[]>([]);
   useEffect(() => { if (!credentialsOnly) void request<Credential[]>('credentials.list').then(value => setGroups(value || [])).catch(error => setError(message(error))); }, []);
   async function submit(event: React.FormEvent<HTMLFormElement>) {
@@ -24,8 +25,18 @@ export function ServerDialog({ servers, server, credential, credentialsOnly = fa
       private_key: group ? '' : auth === 'key' && source === 'content' ? secret('private_key') : '',
       key_source: source, key_file_path: source === 'file' ? keyPath : '',
       key_passphrase: group ? '' : auth === 'key' ? secret('key_passphrase') : '',
-      ...(credentialsOnly ? {} : { host: value('host'), port: Number(value('port')), credential_group_id: group,
-        jump_server_id: value('jump_server_id'), group_name: value('group_name') }),
+      ...(credentialsOnly ? {} : {
+        host: value('host'),
+        port: Number(value('port')),
+        credential_group_id: group,
+        jump_server_id: value('jump_server_id'),
+        group_name: value('group_name'),
+        proxy_type: proxyType,
+        proxy_host: proxyType ? value('proxy_host') : '',
+        proxy_port: proxyType ? Number(value('proxy_port') || (proxyType === 'http' ? 8080 : 1080)) : 0,
+        proxy_username: proxyType ? value('proxy_username') : '',
+        proxy_password: proxyType ? secret('proxy_password') : '',
+      }),
     };
     try {
       if (temporary) { temporary(input); close(); return; }
@@ -48,7 +59,21 @@ export function ServerDialog({ servers, server, credential, credentialsOnly = fa
         {source === 'content' ? <label>私钥<textarea name="private_key" rows={4} required={!existing} spellCheck={false} placeholder={existing ? '留空保留原私钥' : ''} /></label> : <label>密钥文件<input required value={keyPath} onChange={event => setKeyPath(event.target.value)} /><button type="button" onClick={() => void open({ multiple: false }).then(path => { if (typeof path === 'string') setKeyPath(path); }).catch(error => setError(message(error)))}>选择文件</button></label>}
         <label>私钥口令<input name="key_passphrase" type="password" autoComplete="new-password" placeholder={existing ? '留空保留原口令' : '可选'} /></label>
       </>}</>}
-    {!credentialsOnly && <label>跳板机<select name="jump_server_id" defaultValue={server?.jump_server_id || ''}><option value="">直接连接</option>{servers.filter(item => item.id !== server?.id).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}
+    {!credentialsOnly && <>
+      <h3>跳板机与网络代理</h3>
+      <label>跳板机<select name="jump_server_id" defaultValue={server?.jump_server_id || ''}><option value="">直接连接</option>{servers.filter(item => item.id !== server?.id).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+      <label>代理类型<select aria-label="代理类型" value={proxyType} onChange={event => setProxyType(event.target.value)}><option value="">不使用代理</option><option value="socks5">SOCKS5 代理</option><option value="http">HTTP CONNECT 代理</option></select></label>
+      {proxyType && <>
+        <div className="fields">
+          <label>代理主机<input name="proxy_host" required defaultValue={server?.proxy_host || ''} placeholder="127.0.0.1" /></label>
+          <label className="port">代理端口<input name="proxy_port" type="number" min="1" max="65535" defaultValue={server?.proxy_port || (proxyType === 'http' ? 8080 : 1080)} required /></label>
+        </div>
+        <div className="fields">
+          <label>代理用户名<input name="proxy_username" autoComplete="off" defaultValue={server?.proxy_username || ''} placeholder="可选" /></label>
+          <label>代理密码<input name="proxy_password" type="password" autoComplete="new-password" placeholder={existing ? '留空保留原代理密码' : '可选'} /></label>
+        </div>
+      </>}
+    </>}
     {error && <p className="error" role="alert">{error}</p>}
     </div><div className="dialog-actions"><button type="button" disabled={busy} onClick={close}>取消</button><button className="primary" disabled={busy}>{busy ? '正在保存…' : temporary ? '临时连接' : credentialsOnly ? '保存凭据组' : '保存服务器'}</button></div>
   </form></div>;

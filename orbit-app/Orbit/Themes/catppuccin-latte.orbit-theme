@@ -1,0 +1,27 @@
+name = Catppuccin Latte
+
+[palette]
+background = #eff1f5
+foreground = #4c4f69
+ansi-0 = #5c5f77
+ansi-1 = #d20f39
+ansi-2 = #40a02b
+ansi-3 = #df8e1d
+ansi-4 = #1e66f5
+ansi-5 = #ea76cb
+ansi-6 = #179299
+ansi-7 = #acb0be
+ansi-8 = #6c6f85
+ansi-9 = #d20f39
+ansi-10 = #40a02b
+ansi-11 = #df8e1d
+ansi-12 = #1e66f5
+ansi-13 = #ea76cb
+ansi-14 = #179299
+ansi-15 = #bcc0cc
+
+[window]
+background = #e6e9ef
+
+[cursor]
+color = #dc8a78

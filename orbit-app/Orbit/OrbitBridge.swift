@@ -1284,6 +1284,72 @@ class OrbitBridge: SftpTransferClient {
         guard rc == 0 else { throw OrbitError.apiError(rc) }
     }
 
+    func runSftpPackedDirectoryUpload(serverId: String, localDir: String, remoteParentDir: String, progress: @escaping (UInt64, UInt64) -> Void) throws {
+        try ensureInitialized()
+        final class ProgressContext {
+            let callback: (UInt64, UInt64) -> Void
+            init(_ callback: @escaping (UInt64, UInt64) -> Void) { self.callback = callback }
+        }
+        let context = Unmanaged.passRetained(ProgressContext(progress))
+        defer { context.release() }
+        var error: UnsafeMutablePointer<CChar>?
+        let rc = serverId.withCString { sidPtr in
+            localDir.withCString { localPtr in
+                remoteParentDir.withCString { remotePtr in
+                    orbit_sftp_upload_dir_packed(app, sidPtr, localPtr, remotePtr, { _, done, total, userdata in
+                        guard let userdata else { return }
+                        Unmanaged<ProgressContext>.fromOpaque(userdata).takeUnretainedValue().callback(done, total)
+                    }, context.toOpaque(), &error)
+                }
+            }
+        }
+        let message = error.map { String(cString: $0) }
+        if let error { orbit_free_string(error) }
+        guard rc == 0 else { throw SftpTransferError.failed(message ?? "打包上传目录失败") }
+    }
+
+    func runSftpPackedDirectoryDownload(serverId: String, remoteDir: String, localParentDir: String, progress: @escaping (UInt64, UInt64) -> Void) throws {
+        try ensureInitialized()
+        final class ProgressContext {
+            let callback: (UInt64, UInt64) -> Void
+            init(_ callback: @escaping (UInt64, UInt64) -> Void) { self.callback = callback }
+        }
+        let context = Unmanaged.passRetained(ProgressContext(progress))
+        defer { context.release() }
+        var error: UnsafeMutablePointer<CChar>?
+        let rc = serverId.withCString { sidPtr in
+            remoteDir.withCString { remotePtr in
+                localParentDir.withCString { localPtr in
+                    orbit_sftp_download_dir_packed(app, sidPtr, remotePtr, localPtr, { _, done, total, userdata in
+                        guard let userdata else { return }
+                        Unmanaged<ProgressContext>.fromOpaque(userdata).takeUnretainedValue().callback(done, total)
+                    }, context.toOpaque(), &error)
+                }
+            }
+        }
+        let message = error.map { String(cString: $0) }
+        if let error { orbit_free_string(error) }
+        guard rc == 0 else { throw SftpTransferError.failed(message ?? "打包下载目录失败") }
+    }
+
+    func sftpReadTail(serverId: String, path: String, maxBytes: UInt64 = 256 * 1024) throws -> RemoteTextDocument {
+        try ensureInitialized()
+        var outJSON: UnsafeMutablePointer<CChar>?
+        var outError: UnsafeMutablePointer<CChar>?
+        let rc = serverId.withCString { sidPtr in
+            path.withCString { pathPtr in
+                orbit_sftp_read_tail(app, sidPtr, pathPtr, maxBytes, &outJSON, &outError)
+            }
+        }
+        let errMessage = outError.map { String(cString: $0) }
+        if let outError { orbit_free_string(outError) }
+        guard rc == 0, let outJSON else {
+            throw OrbitError.apiErrorWithMessage(rc, errMessage ?? lastErrorMessage())
+        }
+        defer { orbit_free_string(outJSON) }
+        return try JSONDecoder().decode(RemoteTextDocument.self, from: Data(String(cString: outJSON).utf8))
+    }
+
     func sftpMkdir(serverId: String, path: String) throws {
         try ensureInitialized()
         let rc = serverId.withCString { sidPtr in
@@ -1491,6 +1557,40 @@ class OrbitBridge: SftpTransferClient {
         }
         defer { orbit_free_string(json) }
         return try Self.decodeJSON([ServerProcess].self, from: json)
+    }
+
+    func getServerPortsAsync(serverId: String) async throws -> [ListeningPortInfo] {
+        try await runOffThread { try self.getServerPorts(serverId: serverId) }
+    }
+
+    func getServerPorts(serverId: String) throws -> [ListeningPortInfo] {
+        try ensureInitialized()
+        var outJson: UnsafeMutablePointer<CChar>?
+        let rc = serverId.withCString { sidPtr in
+            orbit_get_server_ports(app, sidPtr, &outJson)
+        }
+        guard rc == 0, let json = outJson else {
+            throw OrbitError.apiError(rc)
+        }
+        defer { orbit_free_string(json) }
+        return try Self.decodeJSON([ListeningPortInfo].self, from: json)
+    }
+
+    func killServerProcessAsync(serverId: String, pid: UInt32, force: Bool) async throws {
+        try await runOffThread { try self.killServerProcess(serverId: serverId, pid: pid, force: force) }
+    }
+
+    func killServerProcess(serverId: String, pid: UInt32, force: Bool) throws {
+        try ensureInitialized()
+        var outError: UnsafeMutablePointer<CChar>?
+        let rc = serverId.withCString { sidPtr in
+            orbit_kill_server_process(app, sidPtr, pid, force, &outError)
+        }
+        let errMessage = outError.map { String(cString: $0) }
+        if let outError { orbit_free_string(outError) }
+        guard rc == 0 else {
+            throw OrbitError.apiErrorWithMessage(rc, errMessage ?? "终止进程失败")
+        }
     }
 
     func exportConfig() throws -> String {

@@ -16,6 +16,16 @@ pub struct Server {
     pub key_passphrase: String,
     pub credential_group_id: String,
     pub jump_server_id: String,
+    #[serde(default)]
+    pub proxy_type: String,
+    #[serde(default)]
+    pub proxy_host: String,
+    #[serde(default)]
+    pub proxy_port: u16,
+    #[serde(default)]
+    pub proxy_username: String,
+    #[serde(default)]
+    pub proxy_password: String,
     pub folder_id: Option<String>,
     pub is_pinned: bool,
     pub pin_order: Option<i64>,
@@ -41,6 +51,10 @@ impl std::fmt::Debug for Server {
             .field("key_file_path", &self.key_file_path)
             .field("credential_group_id", &self.credential_group_id)
             .field("jump_server_id", &self.jump_server_id)
+            .field("proxy_type", &self.proxy_type)
+            .field("proxy_host", &self.proxy_host)
+            .field("proxy_port", &self.proxy_port)
+            .field("proxy_username", &self.proxy_username)
             .field("folder_id", &self.folder_id)
             .field("is_pinned", &self.is_pinned)
             .field("pin_order", &self.pin_order)
@@ -54,7 +68,7 @@ impl std::fmt::Debug for Server {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 pub struct ServerInput {
     pub name: String,
     pub host: String,
@@ -69,6 +83,16 @@ pub struct ServerInput {
     pub key_passphrase: Option<String>,
     pub credential_group_id: Option<String>,
     pub jump_server_id: Option<String>,
+    #[serde(default)]
+    pub proxy_type: Option<String>,
+    #[serde(default)]
+    pub proxy_host: Option<String>,
+    #[serde(default)]
+    pub proxy_port: Option<u16>,
+    #[serde(default)]
+    pub proxy_username: Option<String>,
+    #[serde(default)]
+    pub proxy_password: Option<String>,
     pub folder_id: Option<String>,
 }
 
@@ -164,6 +188,11 @@ impl TemporaryConnectionInput {
             key_passphrase: self.key_passphrase.clone().unwrap_or_default(),
             credential_group_id: self.credential_group_id().unwrap_or_default().into(),
             jump_server_id: self.jump_server_id().unwrap_or_default().into(),
+            proxy_type: String::new(),
+            proxy_host: String::new(),
+            proxy_port: 0,
+            proxy_username: String::new(),
+            proxy_password: String::new(),
             folder_id: None,
             is_pinned: false,
             pin_order: None,
@@ -229,6 +258,26 @@ pub struct CredentialGroupInput {
     pub key_passphrase: Option<String>,
 }
 
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
+pub struct DiskMountInfo {
+    pub filesystem: String,
+    pub mount_point: String,
+    pub total: String,
+    pub used: String,
+    pub available: String,
+    pub percent: f64,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
+pub struct ListeningPortInfo {
+    pub proto: String,
+    pub local_address: String,
+    pub port: String,
+    pub state: String,
+    pub pid: Option<u32>,
+    pub process_name: String,
+}
+
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct ServerStats {
     pub cpu_usage: f64,
@@ -245,6 +294,28 @@ pub struct ServerStats {
     pub net_interface: String,
     pub uptime: String,
     pub load_avg: String,
+    #[serde(default)]
+    pub disks: Vec<DiskMountInfo>,
+    #[serde(default)]
+    pub disk_read_bytes: Option<u64>,
+    #[serde(default)]
+    pub disk_write_bytes: Option<u64>,
+    #[serde(default)]
+    pub os_name: String,
+    #[serde(default)]
+    pub kernel: String,
+    #[serde(default)]
+    pub cpu_model: String,
+    #[serde(default)]
+    pub cpu_cores: u32,
+    #[serde(default)]
+    pub hostname: String,
+    #[serde(default)]
+    pub ip_addresses: String,
+    #[serde(default)]
+    pub tcp_established: u32,
+    #[serde(default)]
+    pub tcp_listen: u32,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]

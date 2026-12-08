@@ -610,9 +610,13 @@ struct AIChatView: View {
         return prompt
     }
 
+    private static let commandBlockRegex = try? NSRegularExpression(
+        pattern: "```command\\s*\\n([\\s\\S]*?)\\n```",
+        options: []
+    )
+
     private func extractCommand(from content: String) -> String? {
-        let pattern = "```command\\s*\\n([\\s\\S]*?)\\n```"
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: []),
+        guard let regex = Self.commandBlockRegex,
               let match = regex.firstMatch(in: content, range: NSRange(content.startIndex..., in: content)) else {
             return nil
         }
@@ -740,10 +744,18 @@ private struct MessageBubble: View {
         }
     }
 
+    private static let codeBlockRegex = try? NSRegularExpression(
+        pattern: "```[a-z]*\\s*\\n([\\s\\S]*?)\\n```",
+        options: []
+    )
+    private static let backtickCommandRegex = try? NSRegularExpression(
+        pattern: "`([^`]+)`",
+        options: []
+    )
+
     private var formattedContent: String {
         var content = message.content
-        let blockPattern = "```[a-z]*\\s*\\n([\\s\\S]*?)\\n```"
-        if let regex = try? NSRegularExpression(pattern: blockPattern, options: []) {
+        if let regex = Self.codeBlockRegex {
             content = regex.stringByReplacingMatches(in: content, range: NSRange(content.startIndex..., in: content), withTemplate: "$1")
         }
         return content
@@ -756,9 +768,7 @@ private struct MessageBubble: View {
     }
 
     private func extractSuggestedCommand(from content: String) -> String? {
-        // Extract text between backticks
-        let pattern = "`([^`]+)`"
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: []),
+        guard let regex = Self.backtickCommandRegex,
               let match = regex.firstMatch(in: content, range: NSRange(content.startIndex..., in: content)) else {
             return nil
         }

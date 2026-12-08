@@ -1,0 +1,27 @@
+name = Everforest Dark
+
+[palette]
+background = #2d353b
+foreground = #d3c6aa
+ansi-0 = #475258
+ansi-1 = #e67e80
+ansi-2 = #a7c080
+ansi-3 = #dbbc7f
+ansi-4 = #7fbbb3
+ansi-5 = #d699b6
+ansi-6 = #83c092
+ansi-7 = #d3c6aa
+ansi-8 = #475258
+ansi-9 = #e67e80
+ansi-10 = #a7c080
+ansi-11 = #dbbc7f
+ansi-12 = #7fbbb3
+ansi-13 = #d699b6
+ansi-14 = #83c092
+ansi-15 = #d3c6aa
+
+[window]
+background = #232a2e
+
+[cursor]
+color = #d3c6aa

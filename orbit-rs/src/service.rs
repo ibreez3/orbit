@@ -38,7 +38,7 @@ pub(crate) fn connect_server_session(
     closed_cb: ssh::ClosedCallback,
 ) -> anyhow::Result<String> {
     let session_id = uuid::Uuid::new_v4().to_string();
-    let reused = match pool_key.as_deref() {
+    let (reused, evicted) = match pool_key.as_deref() {
         Some(pool_key) => {
             let mut manager = app
                 .ssh
@@ -46,8 +46,9 @@ pub(crate) fn connect_server_session(
                 .map_err(|error| anyhow::anyhow!("SSH 会话管理器锁定失败: {}", error))?;
             manager.take_idle_session(pool_key)
         }
-        None => None,
+        None => (None, Vec::new()),
     };
+    ssh::close_idle_sessions(evicted);
 
     let reusable_channel = reused.and_then(|(guard, session_lock)| {
         match open_server_terminal_channel(&guard, &session_lock) {

@@ -248,6 +248,7 @@ final class KeyBindings: ObservableObject {
         "splitHorizontal", "splitVertical", "closePane",
         "navPrevPane", "navNextPane", "navLeftPane", "navRightPane",
         "growPane", "shrinkPane",
+        "toggleBroadcastInput", "toggleBroadcastBar",
     ]
 
     static let defaultBindings: [String: KeyBinding] = [
@@ -268,6 +269,8 @@ final class KeyBindings: ObservableObject {
         "navRightPane":   KeyBinding(key: "right", command: true, option: true),
         "growPane":       KeyBinding(key: "right", command: true, shift: true),
         "shrinkPane":     KeyBinding(key: "left", command: true, shift: true),
+        "toggleBroadcastInput": KeyBinding(key: "i", command: true, option: true),
+        "toggleBroadcastBar":   KeyBinding(key: "b", command: true, shift: true),
     ]
 
     // MARK: - Persistence

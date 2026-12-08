@@ -4,6 +4,11 @@ struct FloatingToolCard<Content: View>: View {
     let title: String
     let subtitle: String
     let isPinned: Bool
+    let pinnedWidth: CGFloat
+    let pinnedHeight: CGFloat?
+    let floatingSize: CGSize
+    let dockPlacement: SftpDockPlacement?
+    let onToggleDockPlacement: (() -> Void)?
     let onPin: () -> Void
     let onExpand: (() -> Void)?
     let onClose: () -> Void
@@ -13,6 +18,11 @@ struct FloatingToolCard<Content: View>: View {
         title: String,
         subtitle: String,
         isPinned: Bool = false,
+        pinnedWidth: CGFloat = 440,
+        pinnedHeight: CGFloat? = nil,
+        floatingSize: CGSize = CGSize(width: 420, height: 520),
+        dockPlacement: SftpDockPlacement? = nil,
+        onToggleDockPlacement: (() -> Void)? = nil,
         onPin: @escaping () -> Void,
         onExpand: (() -> Void)? = nil,
         onClose: @escaping () -> Void,
@@ -21,6 +31,11 @@ struct FloatingToolCard<Content: View>: View {
         self.title = title
         self.subtitle = subtitle
         self.isPinned = isPinned
+        self.pinnedWidth = pinnedWidth
+        self.pinnedHeight = pinnedHeight
+        self.floatingSize = floatingSize
+        self.dockPlacement = dockPlacement
+        self.onToggleDockPlacement = onToggleDockPlacement
         self.onPin = onPin
         self.onExpand = onExpand
         self.onClose = onClose
@@ -41,11 +56,20 @@ struct FloatingToolCard<Content: View>: View {
 
                 Spacer()
 
+                if isPinned, let placement = dockPlacement, let onToggleDockPlacement {
+                    iconButton(
+                        placement == .right ? "rectangle.bottomhalf.inset.filled" : "rectangle.righthalf.inset.filled",
+                        active: false,
+                        action: onToggleDockPlacement,
+                        help: placement == .right ? "切换到底部停靠" : "切换到右侧停靠"
+                    )
+                }
+
                 iconButton(
                     isPinned ? "pin.fill" : "pin",
                     active: isPinned,
                     action: onPin,
-                    help: isPinned ? "取消固定为浮层" : "固定到右侧栏"
+                    help: isPinned ? "切换为浮层窗口" : "固定到停靠栏"
                 )
                 if let onExpand {
                     iconButton(
@@ -66,13 +90,20 @@ struct FloatingToolCard<Content: View>: View {
         }
 
         if isPinned {
-            cardBody
-                .frame(width: 400)
-                .frame(maxHeight: .infinity)
-                .background(Color(NSColor.windowBackgroundColor))
+            if let pinnedHeight {
+                cardBody
+                    .frame(maxWidth: .infinity)
+                    .frame(height: pinnedHeight)
+                    .background(Color(NSColor.windowBackgroundColor))
+            } else {
+                cardBody
+                    .frame(width: pinnedWidth)
+                    .frame(maxHeight: .infinity)
+                    .background(Color(NSColor.windowBackgroundColor))
+            }
         } else {
             cardBody
-                .frame(width: 400, height: 520)
+                .frame(width: floatingSize.width, height: floatingSize.height)
                 .background(Color(NSColor.windowBackgroundColor))
                 .clipShape(RoundedRectangle(cornerRadius: 10))
                 .overlay(

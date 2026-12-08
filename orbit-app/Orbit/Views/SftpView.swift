@@ -1,23 +1,37 @@
 import SwiftUI
+import AppKit
 import UniformTypeIdentifiers
 
 struct SftpView: View {
+    enum SortField: String, CaseIterable {
+        case name = "名称"
+        case size = "大小"
+        case modified = "修改时间"
+    }
+
     let tab: TabItem
     let appState: AppState
+    let compact: Bool
+    let serverIdOverride: String?
+    let channelIdOverride: String?
+
     @State private var path: String = ""
     @State private var entries: [FileEntry] = []
     @State private var loading: Bool = false
     @State private var selectedEntry: FileEntry?
+    @State private var hoveredEntryPath: String?
     @State private var lastClickTime: Date = .distantPast
     @State private var lastClickPath: String = ""
     @State private var pathHistory: [String] = []
-    let compact: Bool
     @ObservedObject private var queue: SftpTransferQueue
     @ObservedObject private var drawerState: SftpDrawerState
     @FocusState private var isPathFieldFocused: Bool
+    @State private var isEditingPath = false
     @State private var search = ""
     @State private var showHidden = true
     @State private var pathInput = ""
+    @State private var sortField: SortField = .name
+    @State private var sortAscending = true
     @State private var overwriteItem: SftpTransferQueue.Item?
     @State private var showMkdirAlert = false
     @State private var mkdirName = ""
@@ -26,25 +40,90 @@ struct SftpView: View {
     @State private var errorTitle = ""
     @State private var errorMessage: String?
     @State private var dropHighlighted = false
+    @State private var copiedNotice: String?
 
-    init(tab: TabItem, appState: AppState, compact: Bool = false) {
+    init(
+        tab: TabItem,
+        appState: AppState,
+        compact: Bool = false,
+        serverIdOverride: String? = nil,
+        channelIdOverride: String? = nil
+    ) {
         self.tab = tab
         self.appState = appState
         self.compact = compact
+        self.serverIdOverride = serverIdOverride
+        self.channelIdOverride = channelIdOverride
         self.queue = appState.sftpQueue(for: tab)
         self.drawerState = appState.sftpDrawer
     }
 
+    private var effectiveServerId: String? {
+        serverIdOverride ?? tab.serverId
+    }
+
+    private var effectiveChannelId: String? {
+        channelIdOverride ?? tab.focusedChannelId ?? tab.sessionId
+    }
+
     private var filteredEntries: [FileEntry] {
-        entries.filter { (showHidden || !$0.name.hasPrefix(".")) && (search.isEmpty || $0.name.localizedCaseInsensitiveContains(search)) }
+        let matched = entries.filter {
+            (showHidden || !$0.name.hasPrefix("."))
+                && (search.isEmpty || $0.name.localizedCaseInsensitiveContains(search))
+        }
+        return matched.sorted { lhs, rhs in
+            if lhs.is_dir != rhs.is_dir {
+                return lhs.is_dir
+            }
+            let ordered: Bool
+            switch sortField {
+            case .name:
+                ordered = lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
+            case .size:
+                if lhs.size == rhs.size {
+                    ordered = lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
+                } else {
+                    ordered = lhs.size < rhs.size
+                }
+            case .modified:
+                if lhs.modified == rhs.modified {
+                    ordered = lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
+                } else {
+                    ordered = lhs.modified < rhs.modified
+                }
+            }
+            return sortAscending ? ordered : !ordered
+        }
+    }
+
+    private var breadcrumbSegments: [(label: String, fullPath: String)] {
+        guard !path.isEmpty else { return [] }
+        if path == "/" {
+            return [("/", "/")]
+        }
+        let parts = path.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+        var segments: [(String, String)] = [("/", "/")]
+        var running = ""
+        for part in parts {
+            running += "/\(part)"
+            segments.append((part, running))
+        }
+        return segments
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            toolbar
-            navigationBar
+            if !compact {
+                fullPageHeader
+                Divider()
+            }
+            pathAndActionBar
+            Divider()
+            filterAndSortBar
+            Divider()
             fileTable
             if !queue.items.isEmpty { progressSection }
+            Divider()
             statusBar
         }
         .background(Color(nsColor: .windowBackgroundColor))
@@ -68,7 +147,14 @@ struct SftpView: View {
                   newDir != path else { return }
             navigateTo(newDir)
         }
-        .onChange(of: queue.revision) { _ in if !path.isEmpty { loadDir(path) } }
+        .onChange(of: queue.revision) { _ in
+            if !path.isEmpty {
+                if let serverId = effectiveServerId {
+                    drawerState.invalidateCache(serverId: serverId, path: path)
+                }
+                loadDir(path, forceRefresh: true)
+            }
+        }
         .alert("替换已有文件？", isPresented: Binding(get: { overwriteItem != nil }, set: { if !$0 { overwriteItem = nil } })) {
             Button("取消", role: .cancel) { overwriteItem = nil }
             Button("替换", role: .destructive) {
@@ -102,130 +188,520 @@ struct SftpView: View {
         }
     }
 
-    private var toolbar: some View {
+    private var fullPageHeader: some View {
         HStack(spacing: 10) {
-            if !compact {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("文件").font(.system(size: 20, weight: .semibold))
-                    Text("\(tab.serverName) · SFTP").font(.system(size: 12)).foregroundStyle(.secondary)
-                }
-            } else {
-                Toggle("跟随终端目录", isOn: $drawerState.followTerminalDirectory)
-                    .toggleStyle(.checkbox)
+            Image(systemName: "externaldrive.connected.to.line.below")
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(Color.accentColor)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(tab.serverName)
+                    .font(.system(size: 14, weight: .semibold))
+                Text("SFTP 文件管理")
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
             }
             Spacer()
-            Menu {
-                Toggle("显示隐藏文件", isOn: $showHidden)
-                Button("新建文件夹") { showMkdirAlert = true }
-                Button("下载选中文件", action: handleDownload).disabled(selectedEntry == nil || selectedEntry?.is_dir == true)
-                Button("删除选中项", role: .destructive, action: handleDelete).disabled(selectedEntry == nil)
-            } label: { Image(systemName: "ellipsis.circle") }
-                .menuStyle(.borderlessButton).frame(width: 24)
-                .help("文件操作")
-            Button(action: handleUpload) { Label("上传文件", systemImage: "arrow.up.doc") }
-                .buttonStyle(.borderedProminent)
-                .controlSize(compact ? .small : .regular)
-                .disabled(path.isEmpty)
-                .accessibilityIdentifier("sftpUploadButton")
         }
-        .padding(.horizontal, compact ? 10 : 18)
-        .padding(.vertical, compact ? 8 : 14)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(Color(nsColor: .controlBackgroundColor).opacity(0.6))
     }
 
-    private var navigationBar: some View {
-        VStack(spacing: 8) {
-            HStack(spacing: 8) {
-                Button(action: goBack) { Image(systemName: "chevron.left") }.disabled(pathHistory.count < 2).help("返回")
-                Button { navigateTo((path as NSString).deletingLastPathComponent.isEmpty ? "/" : (path as NSString).deletingLastPathComponent) } label: { Image(systemName: "arrow.up") }.help("上级目录")
-                Button(action: loadHome) { Image(systemName: "house") }.help("主目录")
-                TextField("远程路径", text: $pathInput)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.system(size: 12, design: .monospaced))
-                    .focused($isPathFieldFocused)
-                    .onSubmit { if !pathInput.isEmpty { navigateTo(pathInput) } }
-                    .accessibilityIdentifier("sftpPathField")
-                Button { loadDir(path) } label: { Image(systemName: "arrow.clockwise") }.disabled(path.isEmpty || loading).help("刷新目录")
+    private var pathAndActionBar: some View {
+        VStack(spacing: 6) {
+            HStack(spacing: 4) {
+                navIconButton("chevron.left", help: "后退", disabled: pathHistory.count < 2, action: goBack)
+                navIconButton("arrow.up", help: "上级目录", disabled: path.isEmpty || path == "/") {
+                    let parent = (path as NSString).deletingLastPathComponent
+                    navigateTo(parent.isEmpty ? "/" : parent)
+                }
+                navIconButton("house", help: "主目录", disabled: false, action: loadHome)
+
+                pathControl
+                    .frame(maxWidth: .infinity)
+
+                navIconButton("arrow.clockwise", help: "刷新目录", disabled: path.isEmpty || loading) {
+                    loadDir(path)
+                }
             }
-            .buttonStyle(.plain)
-            HStack {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("筛选文件", text: $search).textFieldStyle(.plain)
-                if !search.isEmpty { Button { search = "" } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.plain) }
+
+            HStack(spacing: 6) {
+                if compact {
+                    Button {
+                        drawerState.followTerminalDirectory.toggle()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: drawerState.followTerminalDirectory ? "link" : "link")
+                                .font(.system(size: 10, weight: .medium))
+                            Text("跟随终端")
+                                .font(.system(size: 11))
+                        }
+                        .padding(.horizontal, 7)
+                        .frame(height: 22)
+                        .foregroundStyle(drawerState.followTerminalDirectory ? Color.accentColor : .secondary)
+                        .background(drawerState.followTerminalDirectory ? Color.accentColor.opacity(0.12) : Color.primary.opacity(0.05))
+                        .clipShape(RoundedRectangle(cornerRadius: 5))
+                    }
+                    .buttonStyle(.plain)
+                    .help("自动跟随当前终端的 cd 工作目录 (OSC 7)")
+                }
+
+                Button {
+                    showHidden.toggle()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: showHidden ? "eye" : "eye.slash")
+                            .font(.system(size: 10))
+                        Text(showHidden ? "含隐藏" : "已隐藏")
+                            .font(.system(size: 11))
+                    }
+                    .padding(.horizontal, 7)
+                    .frame(height: 22)
+                    .foregroundStyle(showHidden ? .primary : .secondary)
+                    .background(Color.primary.opacity(0.05))
+                    .clipShape(RoundedRectangle(cornerRadius: 5))
+                }
+                .buttonStyle(.plain)
+                .help("切换显示以点开头的隐藏文件")
+
+                Button {
+                    mkdirName = ""
+                    showMkdirAlert = true
+                } label: {
+                    Image(systemName: "folder.badge.plus")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 24, height: 22)
+                        .background(Color.primary.opacity(0.05))
+                        .clipShape(RoundedRectangle(cornerRadius: 5))
+                }
+                .buttonStyle(.plain)
+                .disabled(path.isEmpty)
+                .help("新建文件夹")
+
+                if effectiveChannelId != nil, !path.isEmpty {
+                    Button {
+                        sendCdToTerminal(path)
+                    } label: {
+                        Image(systemName: "terminal")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 24, height: 22)
+                            .background(Color.primary.opacity(0.05))
+                            .clipShape(RoundedRectangle(cornerRadius: 5))
+                    }
+                    .buttonStyle(.plain)
+                    .help("在终端中 cd 到当前目录")
+                }
+
+                Spacer(minLength: 4)
+
+                Button(action: handleUpload) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.up.doc")
+                            .font(.system(size: 10.5, weight: .medium))
+                        Text("上传")
+                            .font(.system(size: 11, weight: .medium))
+                    }
+                    .padding(.horizontal, 9)
+                    .frame(height: 22)
+                    .foregroundStyle(.white)
+                    .background(Color.accentColor)
+                    .clipShape(RoundedRectangle(cornerRadius: 5))
+                }
+                .buttonStyle(.plain)
+                .disabled(path.isEmpty)
+                .help("上传本地文件到当前目录（也支持直接拖入文件）")
+                .accessibilityIdentifier("sftpUploadButton")
             }
-            .font(.system(size: 12))
-            .padding(7)
-            .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
         }
-        .padding(.horizontal, compact ? 10 : 18)
-        .padding(.bottom, 12)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(Color(nsColor: .controlBackgroundColor).opacity(0.45))
+    }
+
+    @ViewBuilder
+    private var pathControl: some View {
+        if isEditingPath || path.isEmpty {
+            HStack(spacing: 4) {
+                TextField("输入远程路径，回车跳转", text: $pathInput)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 11.5, design: .monospaced))
+                    .focused($isPathFieldFocused)
+                    .onSubmit {
+                        let target = pathInput.trimmingCharacters(in: .whitespacesAndNewlines)
+                        isEditingPath = false
+                        if !target.isEmpty {
+                            navigateTo(target)
+                        }
+                    }
+                    .onExitCommand {
+                        pathInput = path
+                        isEditingPath = false
+                    }
+                    .accessibilityIdentifier("sftpPathField")
+
+                if !path.isEmpty {
+                    Button {
+                        pathInput = path
+                        isEditingPath = false
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.tertiary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 7)
+            .frame(height: 24)
+            .background(Color(nsColor: .textBackgroundColor))
+            .clipShape(RoundedRectangle(cornerRadius: 5))
+            .overlay(
+                RoundedRectangle(cornerRadius: 5)
+                    .stroke(Color.accentColor.opacity(0.55), lineWidth: 1)
+            )
+            .onChange(of: isPathFieldFocused) { focused in
+                if !focused && !path.isEmpty {
+                    isEditingPath = false
+                }
+            }
+        } else {
+            HStack(spacing: 2) {
+                ScrollViewReader { proxy in
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 2) {
+                            ForEach(Array(breadcrumbSegments.enumerated()), id: \.offset) { index, seg in
+                                if index > 0 {
+                                    Image(systemName: "chevron.right")
+                                        .font(.system(size: 8, weight: .semibold))
+                                        .foregroundStyle(.tertiary)
+                                }
+                                Button {
+                                    navigateTo(seg.fullPath)
+                                } label: {
+                                    Text(seg.label)
+                                        .font(.system(size: 11.5, weight: index == breadcrumbSegments.count - 1 ? .medium : .regular, design: .monospaced))
+                                        .foregroundStyle(index == breadcrumbSegments.count - 1 ? .primary : .secondary)
+                                        .padding(.horizontal, 4)
+                                        .padding(.vertical, 2)
+                                        .background(Color.primary.opacity(index == breadcrumbSegments.count - 1 ? 0.06 : 0))
+                                        .clipShape(RoundedRectangle(cornerRadius: 4))
+                                }
+                                .buttonStyle(.plain)
+                                .id(index)
+                            }
+                        }
+                    }
+                    .onChange(of: path) { _ in
+                        if let last = breadcrumbSegments.indices.last {
+                            proxy.scrollTo(last, anchor: .trailing)
+                        }
+                    }
+                }
+
+                Spacer(minLength: 4)
+
+                Button {
+                    pathInput = path
+                    isEditingPath = true
+                    DispatchQueue.main.async { isPathFieldFocused = true }
+                } label: {
+                    Image(systemName: "pencil")
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(.tertiary)
+                        .frame(width: 18, height: 18)
+                }
+                .buttonStyle(.plain)
+                .help("编辑路径")
+            }
+            .padding(.horizontal, 6)
+            .frame(height: 24)
+            .background(Color(nsColor: .textBackgroundColor))
+            .clipShape(RoundedRectangle(cornerRadius: 5))
+            .overlay(
+                RoundedRectangle(cornerRadius: 5)
+                    .stroke(Color.primary.opacity(0.09), lineWidth: 1)
+            )
+            .contentShape(Rectangle())
+            .onTapGesture(count: 2) {
+                pathInput = path
+                isEditingPath = true
+                DispatchQueue.main.async { isPathFieldFocused = true }
+            }
+        }
+    }
+
+    private func navIconButton(_ symbol: String, help: String, disabled: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(disabled ? Color.secondary.opacity(0.35) : .secondary)
+                .frame(width: 24, height: 24)
+                .background(Color.primary.opacity(0.04))
+                .clipShape(RoundedRectangle(cornerRadius: 5))
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .help(help)
+    }
+
+    private var filterAndSortBar: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 10.5))
+                .foregroundStyle(.tertiary)
+            TextField("筛选当前目录...", text: $search)
+                .textFieldStyle(.plain)
+                .font(.system(size: 11.5))
+            if !search.isEmpty {
+                Button { search = "" } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.tertiary)
+                }
+                .buttonStyle(.plain)
+            }
+
+            Divider()
+                .frame(height: 12)
+
+            Menu {
+                ForEach(SortField.allCases, id: \.self) { field in
+                    Button {
+                        if sortField == field {
+                            sortAscending.toggle()
+                        } else {
+                            sortField = field
+                            sortAscending = field == .name
+                        }
+                    } label: {
+                        HStack {
+                            Text(field.rawValue)
+                            if sortField == field {
+                                Image(systemName: sortAscending ? "chevron.up" : "chevron.down")
+                            }
+                        }
+                    }
+                }
+            } label: {
+                HStack(spacing: 3) {
+                    Text(sortField.rawValue)
+                        .font(.system(size: 10.5))
+                    Image(systemName: sortAscending ? "arrow.up" : "arrow.down")
+                        .font(.system(size: 8.5, weight: .semibold))
+                }
+                .foregroundStyle(.secondary)
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .help("排序方式")
+        }
+        .padding(.horizontal, 10)
+        .frame(height: 28)
+        .background(Color(nsColor: .textBackgroundColor).opacity(0.55))
     }
 
     private var fileTable: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Text("名称").frame(maxWidth: .infinity, alignment: .leading)
-                Text("大小").frame(width: compact ? 65 : 80, alignment: .trailing)
-                if !compact {
-                    Text("修改时间").frame(width: 140, alignment: .trailing)
-                    Text("权限").frame(width: 64, alignment: .trailing)
-                }
-            }
-            .font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
-            .padding(.horizontal, compact ? 10 : 18).padding(.vertical, 8)
-            .background(Color(nsColor: .controlBackgroundColor))
-            Divider()
-            ZStack {
-                ScrollView {
-                    LazyVStack(spacing: 0) {
-                        ForEach(filteredEntries) { entry in row(for: entry) }
+        GeometryReader { geo in
+            let showModified = !compact || geo.size.width >= 430
+            let showPermissions = !compact || geo.size.width >= 540
+
+            VStack(spacing: 0) {
+                HStack(spacing: 8) {
+                    sortableHeader("名称", field: .name, alignment: .leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    sortableHeader("大小", field: .size, alignment: .trailing)
+                        .frame(width: 68, alignment: .trailing)
+                    if showModified {
+                        sortableHeader("修改时间", field: .modified, alignment: .trailing)
+                            .frame(width: 118, alignment: .trailing)
+                    }
+                    if showPermissions {
+                        Text("权限")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 72, alignment: .trailing)
                     }
                 }
-                if loading {
-                    ProgressView().padding(12).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
-                } else if filteredEntries.isEmpty {
-                    VStack(spacing: 10) {
-                        Image(systemName: search.isEmpty ? "folder" : "magnifyingglass").font(.system(size: 28)).foregroundStyle(.tertiary)
-                        Text(search.isEmpty ? "此文件夹为空" : "没有匹配的文件").font(.system(size: 13, weight: .medium))
-                        Text(search.isEmpty ? "拖入文件，或点击上传文件" : "试试其他名称").font(.system(size: 11)).foregroundStyle(.secondary)
+                .padding(.horizontal, 10)
+                .frame(height: 24)
+                .background(Color(nsColor: .controlBackgroundColor).opacity(0.8))
+
+                Divider()
+
+                ZStack {
+                    ScrollView {
+                        LazyVStack(spacing: 0) {
+                            ForEach(Array(filteredEntries.enumerated()), id: \.element.id) { index, entry in
+                                row(
+                                    for: entry,
+                                    isEven: index % 2 == 1,
+                                    showModified: showModified,
+                                    showPermissions: showPermissions
+                                )
+                            }
+                        }
                     }
-                    .allowsHitTesting(false)
+
+                    if loading {
+                        ProgressView()
+                            .controlSize(.small)
+                            .padding(12)
+                            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+                    } else if filteredEntries.isEmpty {
+                        VStack(spacing: 8) {
+                            Image(systemName: search.isEmpty ? "folder" : "magnifyingglass")
+                                .font(.system(size: 24))
+                                .foregroundStyle(.tertiary)
+                            Text(search.isEmpty ? "此文件夹为空" : "没有匹配的文件")
+                                .font(.system(size: 12.5, weight: .medium))
+                            Text(search.isEmpty ? "拖拽本地文件到此处即可上传" : "尝试其他关键词或切换隐藏文件")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                        }
+                        .allowsHitTesting(false)
+                    }
+
+                    if dropHighlighted {
+                        VStack(spacing: 8) {
+                            Image(systemName: "arrow.up.doc.fill")
+                                .font(.system(size: 26))
+                                .foregroundStyle(Color.accentColor)
+                            Text("松开上传到 \(path)")
+                                .font(.system(size: 12, weight: .medium))
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 14)
+                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10)
+                                .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 1.5, dash: [5, 3]))
+                        )
+                        .allowsHitTesting(false)
+                    }
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(dropHighlighted ? Color.accentColor.opacity(0.06) : Color.clear)
+                .onDrop(of: [.fileURL], isTargeted: $dropHighlighted, perform: handleDrop)
             }
-            .background(dropHighlighted ? Color.accentColor.opacity(0.08) : Color.clear)
-            .overlay(RoundedRectangle(cornerRadius: 4).stroke(dropHighlighted ? Color.accentColor : .clear, lineWidth: 2))
-            .onDrop(of: [.fileURL], isTargeted: $dropHighlighted, perform: handleDrop)
         }
     }
 
-    private func row(for entry: FileEntry) -> some View {
+    private func sortableHeader(_ title: String, field: SortField, alignment: Alignment) -> some View {
+        Button {
+            if sortField == field {
+                sortAscending.toggle()
+            } else {
+                sortField = field
+                sortAscending = field == .name
+            }
+        } label: {
+            HStack(spacing: 3) {
+                if alignment == .trailing, sortField == field {
+                    Image(systemName: sortAscending ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 8, weight: .semibold))
+                }
+                Text(title)
+                    .font(.system(size: 10.5, weight: sortField == field ? .semibold : .medium))
+                if alignment == .leading, sortField == field {
+                    Image(systemName: sortAscending ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 8, weight: .semibold))
+                }
+            }
+            .foregroundStyle(sortField == field ? .primary : .secondary)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func row(
+        for entry: FileEntry,
+        isEven: Bool,
+        showModified: Bool,
+        showPermissions: Bool
+    ) -> some View {
         let isSelected = selectedEntry?.path == entry.path
+        let isHovered = hoveredEntryPath == entry.path
+        let isDotfile = entry.name.hasPrefix(".")
+
         return HStack(spacing: 8) {
             Image(systemName: entryIcon(entry))
-                .foregroundStyle(entry.is_dir ? Color.accentColor : Color.secondary)
-                .font(.system(size: 13))
-                .frame(width: 20)
+                .foregroundStyle(entryIconColor(entry))
+                .font(.system(size: 12.5))
+                .frame(width: 18)
 
             Text(entry.name)
                 .lineLimit(1)
+                .truncationMode(.middle)
+                .foregroundStyle(isDotfile ? .secondary : .primary)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-            Text(entry.is_dir ? "-" : formatSize(entry.size))
-                .foregroundStyle(.secondary)
-                .frame(width: compact ? 65 : 80, alignment: .trailing)
+            if isHovered {
+                HStack(spacing: 3) {
+                    if entry.is_dir {
+                        if effectiveChannelId != nil {
+                            rowActionButton("terminal", help: "在终端中 cd 到此目录") {
+                                sendCdToTerminal(entry.path)
+                            }
+                        }
+                        rowActionButton("arrow.down.doc", help: "打包下载文件夹 (tar.gz)") {
+                            selectedEntry = entry
+                            downloadDirectory(entry)
+                        }
+                    } else {
+                        if isTextFile(entry) {
+                            rowActionButton("pencil", help: "编辑文件") {
+                                openInEditor(entry)
+                            }
+                        }
+                        rowActionButton("arrow.down.circle", help: "下载文件") {
+                            selectedEntry = entry
+                            downloadFile(entry)
+                        }
+                    }
+                    rowActionButton("doc.on.doc", help: "复制完整路径") {
+                        copyPath(entry.path)
+                    }
+                    rowActionButton("trash", help: "删除", tint: .red) {
+                        selectedEntry = entry
+                        handleDelete()
+                    }
+                }
+            } else {
+                Text(entry.is_dir ? "—" : formatSize(entry.size))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 68, alignment: .trailing)
 
-            if !compact {
-                Text(entry.modified).foregroundStyle(.secondary).frame(width: 140, alignment: .trailing)
-                Text(entry.permissions).font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary).frame(width: 64, alignment: .trailing)
+                if showModified {
+                    Text(shortModified(entry.modified))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .frame(width: 118, alignment: .trailing)
+                }
+
+                if showPermissions {
+                    Text(entry.permissions)
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundStyle(.tertiary)
+                        .frame(width: 72, alignment: .trailing)
+                }
             }
         }
         .font(.system(size: 12))
         .monospacedDigit()
-        .padding(.horizontal, compact ? 10 : 18)
-        .padding(.vertical, compact ? 7 : 9)
+        .padding(.horizontal, 10)
+        .frame(height: 27)
         .contentShape(Rectangle())
-        .background(isSelected ? Color.accentColor.opacity(0.12) : Color.clear)
+        .background(
+            isSelected
+                ? Color.accentColor.opacity(0.15)
+                : (isHovered ? Color.primary.opacity(0.05) : (isEven ? Color.primary.opacity(0.015) : Color.clear))
+        )
+        .onHover { hovering in
+            hoveredEntryPath = hovering ? entry.path : (hoveredEntryPath == entry.path ? nil : hoveredEntryPath)
+        }
         .onTapGesture { selectOrNavigate(entry: entry) }
         .contextMenu { contextMenuItems(for: entry) }
         .accessibilityElement(children: .combine)
@@ -233,11 +709,44 @@ struct SftpView: View {
         .accessibilityAddTraits(entry.is_dir ? [] : .isButton)
     }
 
+    private func rowActionButton(_ symbol: String, help: String, tint: Color = .secondary, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 11))
+                .foregroundStyle(tint)
+                .frame(width: 22, height: 20)
+                .background(Color.primary.opacity(0.06))
+                .clipShape(RoundedRectangle(cornerRadius: 4))
+        }
+        .buttonStyle(.plain)
+        .help(help)
+    }
+
+    private func shortModified(_ raw: String) -> String {
+        if raw.count >= 16, raw.contains("T") {
+            return String(raw.prefix(16)).replacingOccurrences(of: "T", with: " ")
+        }
+        return raw
+    }
+
     private func entryIcon(_ entry: FileEntry) -> String {
         if entry.is_dir { return "folder.fill" }
         let ext = (entry.name as NSString).pathExtension.lowercased()
-        let textExts: Set<String> = ["txt", "md", "json", "xml", "yaml", "yml", "toml", "ini", "cfg", "conf", "log", "csv", "html", "htm", "css", "js", "ts", "py", "rb", "go", "rs", "java", "c", "cpp", "h", "hpp", "sh", "bash", "zsh", "fish", "sql", "env", "gitignore", "dockerignore", "makefile", "cmake", "gradle", "properties", "plist", "lock", "sum"]
-        return textExts.contains(ext) || entry.name.lowercased() == "makefile" || entry.name.lowercased() == "dockerfile" ? "doc.text" : "doc"
+        let archiveExts: Set<String> = ["zip", "tar", "gz", "tgz", "bz2", "xz", "7z", "rar", "jar", "war"]
+        if archiveExts.contains(ext) { return "doc.zipper" }
+        let scriptExts: Set<String> = ["sh", "bash", "zsh", "fish", "command"]
+        if scriptExts.contains(ext) { return "terminal" }
+        return isTextFile(entry) ? "doc.text" : "doc"
+    }
+
+    private func entryIconColor(_ entry: FileEntry) -> Color {
+        if entry.is_dir { return Color.accentColor }
+        let ext = (entry.name as NSString).pathExtension.lowercased()
+        let archiveExts: Set<String> = ["zip", "tar", "gz", "tgz", "bz2", "xz", "7z", "rar", "jar", "war"]
+        if archiveExts.contains(ext) { return .orange }
+        let scriptExts: Set<String> = ["sh", "bash", "zsh", "fish", "command"]
+        if scriptExts.contains(ext) { return .green }
+        return .secondary
     }
 
     private func isTextFile(_ entry: FileEntry) -> Bool {
@@ -269,33 +778,66 @@ struct SftpView: View {
 
     @ViewBuilder
     private func contextMenuItems(for entry: FileEntry) -> some View {
-        if !entry.is_dir {
+        if entry.is_dir {
+            Button("打开文件夹") { navigateTo(entry.path) }
+            if effectiveChannelId != nil {
+                Button("在终端中 cd 到此目录") { sendCdToTerminal(entry.path) }
+            }
+            Button("打包下载文件夹 (tar.gz)") {
+                selectedEntry = entry
+                downloadDirectory(entry)
+            }
+            Divider()
+        } else {
+            if isTextFile(entry) {
+                Button("编辑") { openInEditor(entry) }
+            }
             Button("下载") {
-                print("[SftpView] contextMenu 下载: \(entry.path)")
                 selectedEntry = entry
                 downloadFile(entry)
             }
-            Button("重命名") {
-                print("[SftpView] contextMenu 重命名: \(entry.path)")
-                selectedEntry = entry
-                renameName = entry.name
-                showRenameAlert = true
-            }
-            Divider()
-            if isTextFile(entry) {
-                Button("编辑") {
-                    guard let serverId = tab.serverId else { return }
-                    print("[SftpView] contextMenu 编辑: \(entry.path) isTextFile=true")
-                    selectedEntry = entry
-                    appState.textEditorWC.open(serverId: serverId, filePath: entry.path, fileName: entry.name)
-                }
-            }
             Divider()
         }
-        Button("删除") {
-            print("[SftpView] contextMenu 删除: \(entry.path)")
+        Button("复制完整路径") { copyPath(entry.path) }
+        Button("重命名") {
+            selectedEntry = entry
+            renameName = entry.name
+            showRenameAlert = true
+        }
+        Divider()
+        Button("删除", role: .destructive) {
             selectedEntry = entry
             handleDelete()
+        }
+    }
+
+    private func openInEditor(_ entry: FileEntry) {
+        guard let serverId = effectiveServerId else { return }
+        selectedEntry = entry
+        appState.textEditorWC.open(serverId: serverId, filePath: entry.path, fileName: entry.name)
+    }
+
+    private func copyPath(_ value: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(value, forType: .string)
+        copiedNotice = "已复制路径"
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+            if copiedNotice == "已复制路径" {
+                copiedNotice = nil
+            }
+        }
+    }
+
+    private func sendCdToTerminal(_ dirPath: String) {
+        guard let channelId = effectiveChannelId else { return }
+        let escaped = dirPath.replacingOccurrences(of: "'", with: "'\\''")
+        let command = "cd '\(escaped)'\r"
+        if tab.isLocalChannel(channelId) {
+            if let tv = OrbitBridge.shared.terminalView(for: channelId) as? OrbitTerminalView {
+                tv.localShell?.write(Data(command.utf8))
+            }
+        } else {
+            try? appState.workspaceBridge.writeSSH(sessionId: channelId, data: Data(command.utf8))
         }
     }
 
@@ -305,8 +847,14 @@ struct SftpView: View {
         lastClickTime = now
         lastClickPath = entry.path
 
-        if isDoubleClick && entry.is_dir {
-            navigateTo(entry.path)
+        if isDoubleClick {
+            if entry.is_dir {
+                navigateTo(entry.path)
+            } else if isTextFile(entry) {
+                openInEditor(entry)
+            } else {
+                downloadFile(entry)
+            }
             return
         }
 
@@ -321,37 +869,77 @@ struct SftpView: View {
         VStack(spacing: 0) {
             Divider()
             HStack {
-                Label("传输队列", systemImage: "arrow.up.arrow.down").font(.system(size: 12, weight: .semibold))
-                Text("\(queue.items.count)").font(.system(size: 11)).foregroundStyle(.secondary)
+                Label("传输队列", systemImage: "arrow.up.arrow.down")
+                    .font(.system(size: 11.5, weight: .semibold))
+                Text("\(queue.items.count)")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
                 Spacer()
-                Button("清除已结束", action: queue.clearFinished).buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(.secondary)
+                Button("清除已结束", action: queue.clearFinished)
+                    .buttonStyle(.plain)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
             }
-            .padding(.horizontal, compact ? 10 : 18).padding(.vertical, 10)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
             ScrollView {
                 LazyVStack(spacing: 0) {
                     ForEach(queue.items) { item in transferRow(item) }
                 }
             }
-            .frame(height: compact ? min(90, CGFloat(queue.items.count) * 64) : min(190, CGFloat(queue.items.count) * 80))
+            .frame(height: compact ? min(110, CGFloat(queue.items.count) * 58) : min(190, CGFloat(queue.items.count) * 76))
         }
         .background(Color(nsColor: .controlBackgroundColor).opacity(0.65))
     }
 
     private func transferRow(_ item: SftpTransferQueue.Item) -> some View {
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: item.upload ? "arrow.up.circle" : "arrow.down.circle")
-                .font(.system(size: 17)).foregroundStyle(Color.accentColor).padding(.top, 2)
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Text(item.name).font(.system(size: 12, weight: .medium)).lineLimit(1)
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: item.upload ? "arrow.up.circle.fill" : "arrow.down.circle.fill")
+                .font(.system(size: 15))
+                .foregroundStyle(Color.accentColor)
+                .padding(.top, 2)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 4) {
+                    Text(item.name).font(.system(size: 11.5, weight: .medium)).lineLimit(1)
+                    if item.isDirectory {
+                        Text("tar.gz")
+                            .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 1)
+                            .background(Color.accentColor.opacity(0.14))
+                            .foregroundStyle(Color.accentColor)
+                            .clipShape(RoundedRectangle(cornerRadius: 3))
+                    }
                     Spacer()
-                    Text(item.status.label).font(.system(size: 10)).foregroundStyle(item.status == .completed ? Color.green : Color.secondary).lineLimit(1).help(item.status.label)
+                    Text(item.status.label)
+                        .font(.system(size: 10))
+                        .foregroundStyle(item.status == .completed ? Color.green : Color.secondary)
+                        .lineLimit(1)
                 }
-                Text(item.destination).font(.system(size: 10, design: .monospaced)).foregroundStyle(.tertiary).lineLimit(1).truncationMode(.middle)
+                Text(item.destination)
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
                 if item.status == .running || item.status == .cancelling {
-                    ProgressView(value: min(Double(item.transferred), Double(max(item.total, 1))), total: Double(max(item.total, 1)))
-                        .progressViewStyle(.linear)
-                    Text("\(formatSize(item.transferred)) / \(formatSize(item.total))").font(.system(size: 10)).monospacedDigit().foregroundStyle(.secondary)
+                    if item.total > 0 {
+                        ProgressView(value: min(Double(item.transferred), Double(max(item.total, 1))), total: Double(max(item.total, 1)))
+                            .progressViewStyle(.linear)
+                    } else {
+                        ProgressView()
+                            .progressViewStyle(.linear)
+                    }
+                    HStack(spacing: 6) {
+                        Text(item.total > 0 ? "\(formatSize(item.transferred)) / \(formatSize(item.total))" : "\(formatSize(item.transferred))")
+                            .font(.system(size: 10))
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                        if item.bytesPerSecond > 0 {
+                            Text("\(formatSize(UInt64(item.bytesPerSecond)))/s")
+                                .font(.system(size: 10, design: .monospaced))
+                                .foregroundStyle(Color.accentColor)
+                        }
+                    }
                 }
             }
             Group {
@@ -369,14 +957,16 @@ struct SftpView: View {
                     Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
                 }
             }
-            .buttonStyle(.borderless).font(.system(size: 11))
+            .buttonStyle(.borderless)
+            .font(.system(size: 11))
         }
-        .padding(.horizontal, compact ? 10 : 18).padding(.vertical, 9)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
     }
 
     private func handleDrop(providers: [NSItemProvider]) -> Bool {
         for provider in providers {
-            provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { (item, error) in
+            provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { (item, _) in
                 guard let data = item as? Data,
                       let url = URL(dataRepresentation: data, relativeTo: nil) else { return }
                 DispatchQueue.main.async {
@@ -390,9 +980,13 @@ struct SftpView: View {
     private func queueUpload(url: URL) {
         guard !path.isEmpty else { return }
         var directory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &directory), !directory.boolValue else {
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &directory) else {
             errorTitle = "无法上传"
-            errorMessage = "请选择普通文件；暂不支持文件夹传输。"
+            errorMessage = "所选本地路径不存在。"
+            return
+        }
+        if directory.boolValue {
+            queue.enqueueDirectoryUpload(localDir: url.path, remoteParent: path)
             return
         }
         let remote = path == "/" ? "/\(url.lastPathComponent)" : "\(path)/\(url.lastPathComponent)"
@@ -400,22 +994,38 @@ struct SftpView: View {
     }
 
     private var statusBar: some View {
-        HStack {
-            Text("\(filteredEntries.count) 项")
-            if let sel = selectedEntry {
-                Text("已选: \(sel.name)")
+        let dirCount = filteredEntries.filter(\.is_dir).count
+        return HStack(spacing: 8) {
+            Text("\(filteredEntries.count) 项\(dirCount > 0 ? "（\(dirCount) 文件夹）" : "")")
+                .lineLimit(1)
+            if let notice = copiedNotice {
+                Text(notice)
+                    .foregroundStyle(Color.accentColor)
+            } else if let sel = selectedEntry {
+                Divider().frame(height: 10)
+                Text(sel.name)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                if !sel.permissions.isEmpty {
+                    Text(sel.permissions)
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(.tertiary)
+                }
             }
             Spacer()
+            Text("拖入上传 · 双击打开")
+                .foregroundStyle(.tertiary)
+                .lineLimit(1)
         }
-        .font(.system(size: 11))
+        .font(.system(size: 10.5))
         .foregroundStyle(.secondary)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 4)
+        .padding(.horizontal, 10)
+        .frame(height: 24)
         .background(Color(nsColor: .controlBackgroundColor))
     }
 
     private func loadHome() {
-        guard let serverId = tab.serverId else { return }
+        guard let serverId = effectiveServerId else { return }
         blockingAsync {
             do {
                 let home = try self.appState.bridge.getServerHome(serverId: serverId)
@@ -432,18 +1042,25 @@ struct SftpView: View {
         }
     }
 
-    private func loadDir(_ dirPath: String) {
-        guard let serverId = tab.serverId else { return }
-        print("[SftpView] loadDir: \(dirPath)")
+    private func loadDir(_ dirPath: String, forceRefresh: Bool = false) {
+        guard let serverId = effectiveServerId else { return }
         path = dirPath
         pathInput = dirPath
-        loading = true
         selectedEntry = nil
+        let cached = forceRefresh ? nil : drawerState.cachedEntries(serverId: serverId, path: dirPath)
+        if let cached {
+            entries = cached
+            loading = false
+        } else {
+            loading = true
+        }
+        let hadCache = cached != nil
         let bridge = appState.bridge
         blockingAsync {
             do {
                 let result = try bridge.sftpListFull(serverId: serverId, path: dirPath)
                 DispatchQueue.main.async {
+                    self.drawerState.cacheEntries(result, serverId: serverId, path: dirPath)
                     guard self.path == dirPath else { return }
                     self.entries = result
                     self.loading = false
@@ -451,8 +1068,10 @@ struct SftpView: View {
             } catch {
                 DispatchQueue.main.async {
                     guard self.path == dirPath else { return }
-                    self.errorTitle = "加载目录失败"
-                    self.errorMessage = error.localizedDescription
+                    if !hadCache {
+                        self.errorTitle = "加载目录失败"
+                        self.errorMessage = error.localizedDescription
+                    }
                     self.loading = false
                 }
             }
@@ -460,7 +1079,9 @@ struct SftpView: View {
     }
 
     private func navigateTo(_ newPath: String) {
-        pathHistory.append(newPath)
+        if pathHistory.last != newPath {
+            pathHistory.append(newPath)
+        }
         loadDir(newPath)
     }
 
@@ -488,10 +1109,26 @@ struct SftpView: View {
         }
     }
 
+    private func downloadDirectory(_ entry: FileEntry) {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.prompt = "打包下载到此目录"
+        panel.message = "选择解压保存文件夹「\(entry.name)」的本地目录"
+        panel.begin { response in
+            guard response == .OK, let directory = panel.url else { return }
+            queue.enqueueDirectoryDownload(remoteDir: entry.path, to: directory)
+        }
+    }
+
     private func handleUpload() {
         let panel = NSOpenPanel()
-        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = true
         panel.allowsMultipleSelection = true
+        panel.prompt = "上传"
+        panel.message = "选择文件或文件夹（文件夹将自动 tar.gz 打包传输）"
         guard let window = NSApp.keyWindow else { return }
         panel.beginSheetModal(for: window) { response in
             guard response == .OK else { return }
@@ -510,7 +1147,7 @@ struct SftpView: View {
         guard let window = NSApp.keyWindow else { return }
         alert.beginSheetModal(for: window) { resp in
             guard resp == .alertFirstButtonReturn else { return }
-            guard let serverId = self.tab.serverId else { return }
+            guard let serverId = self.effectiveServerId else { return }
             let entryPath = entry.path
             let isDir = entry.is_dir
             let bridge = self.appState.bridge
@@ -519,7 +1156,8 @@ struct SftpView: View {
                 do {
                     try bridge.sftpRemove(serverId: serverId, path: entryPath, isDir: isDir)
                     DispatchQueue.main.async {
-                        self.loadDir(currentPath)
+                        self.drawerState.invalidateCache(serverId: serverId, path: currentPath)
+                        self.loadDir(currentPath, forceRefresh: true)
                     }
                 } catch {
                     DispatchQueue.main.async {
@@ -533,7 +1171,7 @@ struct SftpView: View {
 
     private func handleRename() {
         guard let entry = selectedEntry, !renameName.isEmpty, renameName != entry.name else { return }
-        guard let serverId = tab.serverId else { return }
+        guard let serverId = effectiveServerId else { return }
         let oldPath = entry.path
         let newPath = path == "/" ? "/\(renameName)" : "\(path)/\(renameName)"
         let bridge = appState.bridge
@@ -542,7 +1180,8 @@ struct SftpView: View {
             do {
                 try bridge.sftpRename(serverId: serverId, oldPath: oldPath, newPath: newPath)
                 DispatchQueue.main.async {
-                    self.loadDir(currentPath)
+                    self.drawerState.invalidateCache(serverId: serverId, path: currentPath)
+                    self.loadDir(currentPath, forceRefresh: true)
                 }
             } catch {
                 DispatchQueue.main.async {
@@ -555,7 +1194,7 @@ struct SftpView: View {
 
     private func handleMkdir() {
         guard !mkdirName.isEmpty else { return }
-        guard let serverId = tab.serverId else { return }
+        guard let serverId = effectiveServerId else { return }
         let dirPath = path == "/" ? "/\(mkdirName)" : "\(path)/\(mkdirName)"
         let bridge = appState.bridge
         let currentPath = path
@@ -563,7 +1202,8 @@ struct SftpView: View {
             do {
                 try bridge.sftpMkdir(serverId: serverId, path: dirPath)
                 DispatchQueue.main.async {
-                    self.loadDir(currentPath)
+                    self.drawerState.invalidateCache(serverId: serverId, path: currentPath)
+                    self.loadDir(currentPath, forceRefresh: true)
                 }
             } catch {
                 DispatchQueue.main.async {

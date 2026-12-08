@@ -27,6 +27,10 @@ pub struct ServerSummary {
     pub last_connected_at: Option<String>,
     pub last_connection_result: Option<String>,
     pub last_connection_error: Option<String>,
+    pub proxy_type: String,
+    pub proxy_host: String,
+    pub proxy_port: u16,
+    pub proxy_username: String,
 }
 
 pub struct DesktopCore {
@@ -87,6 +91,8 @@ impl DesktopCore {
             is_pinned: server.is_pinned, pin_order: server.pin_order,
             last_connected_at: server.last_connected_at, last_connection_result: server.last_connection_result,
             last_connection_error: server.last_connection_error,
+            proxy_type: server.proxy_type, proxy_host: server.proxy_host,
+            proxy_port: server.proxy_port, proxy_username: server.proxy_username,
         }).collect())
     }
 
@@ -128,15 +134,19 @@ impl DesktopCore {
     }
 
     pub fn write(&self, id: &str, data: &[u8]) -> Result<()> {
-        self.app.ssh.lock().map_err(|_| anyhow::anyhow!("会话锁定失败"))?.write(id, data)
+        let handle = self.app.ssh.lock().map_err(|_| anyhow::anyhow!("会话锁定失败"))?.channel_handle(id)?;
+        handle.write(data)
     }
 
     pub fn resize(&self, id: &str, cols: u32, rows: u32) -> Result<()> {
-        self.app.ssh.lock().map_err(|_| anyhow::anyhow!("会话锁定失败"))?.resize(id, cols, rows)
+        let handle = self.app.ssh.lock().map_err(|_| anyhow::anyhow!("会话锁定失败"))?.channel_handle(id)?;
+        handle.resize(cols, rows)
     }
 
     pub fn disconnect(&self, id: &str) -> Result<()> {
-        self.app.ssh.lock().map_err(|_| anyhow::anyhow!("会话锁定失败"))?.disconnect(id)
+        let work = self.app.ssh.lock().map_err(|_| anyhow::anyhow!("会话锁定失败"))?.take_disconnect_work(id);
+        work.finish();
+        Ok(())
     }
 
     pub fn files(&self, server_id: &str, path: &str) -> Result<Vec<FileEntry>> {
@@ -162,6 +172,26 @@ impl DesktopCore {
         let control = self.app.transfers.start(&request.id)?;
         let result = crate::sftp_transfer::transfer(&self.app.db, &server, request, &control, Some(&progress));
         self.app.transfers.finish(&request.id);
+        result
+    }
+
+    pub fn transfer_dir_packed(
+        &self,
+        id: &str,
+        server_id: &str,
+        local_path: &str,
+        remote_path: &str,
+        upload: bool,
+        progress: crate::sftp::ProgressCallback,
+    ) -> Result<()> {
+        let server = self.app.db.get_server(server_id)?;
+        let _control = self.app.transfers.start(id)?;
+        let result = if upload {
+            SftpManager::upload_directory_packed(&self.app.db, &server, local_path, remote_path, Some(&progress))
+        } else {
+            SftpManager::download_directory_packed(&self.app.db, &server, remote_path, local_path, Some(&progress))
+        };
+        self.app.transfers.finish(id);
         result
     }
 
@@ -231,7 +261,7 @@ impl DesktopCore {
                 return Ok(redact(serde_json::to_value(group)?));
             }
             "credentials.delete" => self.app.db.delete_credential_group(id()?)?,
-            "sftp.mkdir" | "sftp.remove" | "sftp.rename" | "sftp.read" | "sftp.write" | "sftp.read_document" | "sftp.save_document" => {
+            "sftp.mkdir" | "sftp.remove" | "sftp.rename" | "sftp.read" | "sftp.write" | "sftp.read_document" | "sftp.save_document" | "sftp.read_tail" => {
                 let server = self.app.db.get_server(text("server_id")?)?;
                 let path = text("path")?;
                 match action {
@@ -240,6 +270,10 @@ impl DesktopCore {
                     "sftp.rename" => SftpManager::rename(&self.app.pool, &server, &self.app.db, path, text("new_path")?)?,
                     "sftp.read" => return Ok(json!(SftpManager::read_text_file(&self.app.pool, &server, &self.app.db, path, 2 * 1024 * 1024)?)),
                     "sftp.write" => SftpManager::write_text_file(&self.app.pool, &server, &self.app.db, path, text("content")?)?,
+                    "sftp.read_tail" => {
+                        let max_bytes = args["max_bytes"].as_u64().unwrap_or(256 * 1024);
+                        return Ok(json!(SftpManager::read_text_tail(&self.app.pool, &server, &self.app.db, path, max_bytes)?));
+                    }
                     "sftp.read_document" => {
                         let max_size = args["max_size"].as_u64().unwrap_or(crate::sftp::DEFAULT_MAX_TEXT_FILE_BYTES);
                         return Ok(serde_json::to_value(SftpManager::read_text_document(&self.app.pool, &server, &self.app.db, path, max_size)?)?);
@@ -256,13 +290,21 @@ impl DesktopCore {
                     _ => unreachable!(),
                 }
             }
-            "monitor.stats" | "monitor.processes" | "exec" => {
+            "monitor.stats" | "monitor.processes" | "monitor.ports" | "monitor.kill" | "exec" => {
                 let server = self.app.db.get_server(text("server_id")?)?;
                 let pool = &self.app.pool;
                 let db = &self.app.db;
                 return match action {
                     "monitor.stats" => Ok(serde_json::to_value(crate::monitor::collect_stats(&ssh::SshManager::exec_command(pool, &server, db, crate::monitor::get_monitor_script())?)?)?),
                     "monitor.processes" => Ok(serde_json::to_value(crate::monitor::parse_processes(&ssh::SshManager::exec_command(pool, &server, db, crate::monitor::get_process_script())?))?),
+                    "monitor.ports" => Ok(serde_json::to_value(crate::monitor::parse_listening_ports(&ssh::SshManager::exec_command(pool, &server, db, crate::monitor::get_ports_script())?))?),
+                    "monitor.kill" => {
+                        let pid = args["pid"].as_u64().ok_or_else(|| anyhow::anyhow!("缺少 pid"))? as u32;
+                        let force = args["force"].as_bool().unwrap_or(false);
+                        let cmd = crate::monitor::build_kill_process_command(pid, force)?;
+                        ssh::SshManager::exec_command_checked(pool, &server, db, &cmd, "终止进程")?;
+                        Ok(Value::Null)
+                    }
                     "exec" => Ok(json!(ssh::SshManager::exec_command_checked(pool, &server, db, text("command")?, "执行命令")?)),
                     _ => unreachable!(),
                 };
@@ -406,7 +448,7 @@ impl DesktopCore {
 
 fn redact(mut value: Value) -> Value {
     if let Some(object) = value.as_object_mut() {
-        for key in ["password", "private_key", "key_passphrase"] { object.remove(key); }
+        for key in ["password", "private_key", "key_passphrase", "proxy_password"] { object.remove(key); }
     }
     value
 }

@@ -133,6 +133,12 @@ ORBIT_API int32_t orbit_sftp_download(struct OrbitApp *app, const char *server_i
 
 ORBIT_API int32_t orbit_sftp_upload(struct OrbitApp *app, const char *server_id, const char *local_path, const char *remote_path, OrbitProgressCallback progress_cb, void *userdata);
 
+ORBIT_API int32_t orbit_sftp_upload_dir_packed(struct OrbitApp *app, const char *server_id, const char *local_dir, const char *remote_parent_dir, OrbitProgressCallback progress_cb, void *userdata, char **out_error);
+
+ORBIT_API int32_t orbit_sftp_download_dir_packed(struct OrbitApp *app, const char *server_id, const char *remote_dir, const char *local_parent_dir, OrbitProgressCallback progress_cb, void *userdata, char **out_error);
+
+ORBIT_API int32_t orbit_sftp_read_tail(struct OrbitApp *app, const char *server_id, const char *remote_path, uint64_t max_bytes, char **out_json, char **out_error);
+
 ORBIT_API int32_t orbit_sftp_mkdir(struct OrbitApp *app, const char *server_id, const char *path);
 
 ORBIT_API int32_t orbit_sftp_remove(struct OrbitApp *app, const char *server_id, const char *path, bool is_dir);
@@ -154,6 +160,10 @@ ORBIT_API int32_t orbit_get_server_stats(struct OrbitApp *app, const char *serve
 ORBIT_API int32_t orbit_get_server_home(struct OrbitApp *app, const char *server_id, char **out_home);
 
 ORBIT_API int32_t orbit_get_server_processes(struct OrbitApp *app, const char *server_id, char **out_json);
+
+ORBIT_API int32_t orbit_get_server_ports(struct OrbitApp *app, const char *server_id, char **out_json);
+
+ORBIT_API int32_t orbit_kill_server_process(struct OrbitApp *app, const char *server_id, uint32_t pid, bool force, char **out_error);
 
 ORBIT_API void orbit_shutdown_pool(struct OrbitApp *app);
 
