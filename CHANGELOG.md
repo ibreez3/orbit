@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [v0.1.8] - 2026-12-08
+
+### Added
+- **Two-Level Grouped Settings Navigation (macOS & Windows)**: Reorganized settings into 5 structured groups (工作台, 连接与网络, AI 与 Agent, 扩展工具, 数据与系统), embedded app version and Sparkle update controls directly in macOS Settings (`关于`), and surfaced unified `-L / -R / -D` SSH tunnel management under `端口转发`.
+- **Pin-to-Dock Tool Drawer**: Wired the floating tool card Pin action to toggle between a floating overlay and a full-height docked side panel next to the terminal, with click-to-toggle on the right tool dock.
+- **Home & Asset Sidebar Synchronization**: Added live switching between `最近连接`, `全部服务器`, and active tag views on the Home canvas, inline connection status badges, a direct `+` Add Server button in the sidebar header, and clearer primary/secondary Home action hierarchy.
+
+### Fixed
+- **Settings Card Layout & Alignment**: Fixed `SettingsGroup` splitting multi-child sections into separate gray cards, aligned AI Assistant switches and input widths, standardized pane headers, and fixed copy/contrast issues across Settings.
+- **Right Dock, Floating Overlays & Monitor Accuracy**: Replaced the dark-gray right rail in Light Mode with a semantic surface, unified Chinese overlay titles/tooltips, removed duplicate inner headers and dead Expand buttons, tightened Tab Bar pills, skipped virtual container NICs (`docker*`, `veth*`, `br-*`, etc.) in Linux monitor fallback, and added live byte-delta network throughput + localized uptime in the Monitor overlay.
+
 ## [v0.1.7] - 2026-12-07
 
 ### Added
