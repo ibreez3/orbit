@@ -379,14 +379,17 @@ pub fn merge_snapshot(db: &Database, remote: &SyncSnapshot) -> Result<SyncMergeR
             let enc_pw = db.cipher.encrypt(&srv.password)?;
             let enc_pk = db.cipher.encrypt(&srv.private_key)?;
             let enc_pp = db.cipher.encrypt(&srv.key_passphrase)?;
+            let enc_proxy_pw = db.cipher.encrypt(&srv.proxy_password)?;
             tx.execute(
-                "INSERT INTO servers (id, name, host, port, group_name, auth_type, username, password, private_key, key_source, key_file_path, key_passphrase, credential_group_id, jump_server_id, folder_id, is_pinned, pin_order, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)
-                 ON CONFLICT(id) DO UPDATE SET name=excluded.name, host=excluded.host, port=excluded.port, group_name=excluded.group_name, auth_type=excluded.auth_type, username=excluded.username, password=excluded.password, private_key=excluded.private_key, key_source=excluded.key_source, key_file_path=excluded.key_file_path, key_passphrase=excluded.key_passphrase, credential_group_id=excluded.credential_group_id, jump_server_id=excluded.jump_server_id, folder_id=excluded.folder_id, is_pinned=excluded.is_pinned, pin_order=excluded.pin_order, updated_at=excluded.updated_at",
+                "INSERT INTO servers (id, name, host, port, group_name, auth_type, username, password, private_key, key_source, key_file_path, key_passphrase, credential_group_id, jump_server_id, proxy_type, proxy_host, proxy_port, proxy_username, proxy_password, folder_id, is_pinned, pin_order, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)
+                 ON CONFLICT(id) DO UPDATE SET name=excluded.name, host=excluded.host, port=excluded.port, group_name=excluded.group_name, auth_type=excluded.auth_type, username=excluded.username, password=excluded.password, private_key=excluded.private_key, key_source=excluded.key_source, key_file_path=excluded.key_file_path, key_passphrase=excluded.key_passphrase, credential_group_id=excluded.credential_group_id, jump_server_id=excluded.jump_server_id, proxy_type=excluded.proxy_type, proxy_host=excluded.proxy_host, proxy_port=excluded.proxy_port, proxy_username=excluded.proxy_username, proxy_password=excluded.proxy_password, folder_id=excluded.folder_id, is_pinned=excluded.is_pinned, pin_order=excluded.pin_order, updated_at=excluded.updated_at",
                 rusqlite::params![
                     srv.id, srv.name, srv.host, srv.port, srv.group_name, srv.auth_type,
                     srv.username, enc_pw, enc_pk, srv.key_source, srv.key_file_path, enc_pp,
-                    srv.credential_group_id, srv.jump_server_id, srv.folder_id,
+                    srv.credential_group_id, srv.jump_server_id,
+                    srv.proxy_type, srv.proxy_host, srv.proxy_port, srv.proxy_username, enc_proxy_pw,
+                    srv.folder_id,
                     if srv.is_pinned { 1 } else { 0 }, srv.pin_order,
                     srv.created_at, srv.updated_at
                 ],

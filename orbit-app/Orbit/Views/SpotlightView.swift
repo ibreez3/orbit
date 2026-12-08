@@ -14,6 +14,7 @@ enum SpotlightItem: Identifiable {
 }
 
 struct SpotlightView: View {
+    @EnvironmentObject var tabState: TabState
     @EnvironmentObject var uiState: UIState
     let appState: AppState
     @ObservedObject private var keyBindings = KeyBindings.shared
@@ -70,6 +71,16 @@ struct SpotlightView: View {
                 action: {
                     appState.closeSpotlight()
                     appState.toggleBroadcastSyncInput()
+                }
+            ))
+        }
+        if appState.canUsePersistedServerTools {
+            list.append((
+                title: "批量执行命令（多服务器）",
+                icon: "rectangle.stack",
+                action: {
+                    appState.closeSpotlight()
+                    NotificationCenter.default.post(name: .openBatchExecution, object: nil)
                 }
             ))
         }

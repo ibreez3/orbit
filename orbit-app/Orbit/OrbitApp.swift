@@ -213,6 +213,10 @@ struct OrbitCommands: Commands {
                 keyEquivalent(for: "toggleBroadcastBar"),
                 modifiers: eventModifiers(for: "toggleBroadcastBar")
             )
+
+            Button("批量执行命令") {
+                NotificationCenter.default.post(name: .openBatchExecution, object: nil)
+            }
         }
     }
 

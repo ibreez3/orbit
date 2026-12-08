@@ -287,14 +287,17 @@ class AppState: ObservableObject {
             )
         }
 
-        if case .local = tab.connectionTarget {
+        let effectiveTarget = focusedSessionId.map { tab.connectionTarget(for: $0) } ?? tab.connectionTarget
+        let effectiveServerName = focusedSessionId.map { tab.displayTitle(for: $0) } ?? tab.serverName
+
+        if case .local = effectiveTarget {
             return ActiveSessionContext(
                 kind: .localShell,
                 tabId: tab.id,
                 paneId: focusedSessionId,
                 sessionId: focusedSessionId,
-                serverId: tab.serverId,
-                serverName: tab.serverName,
+                serverId: nil,
+                serverName: effectiveServerName,
                 host: nil,
                 username: NSUserName(),
                 port: nil,
@@ -304,25 +307,31 @@ class AppState: ObservableObject {
             )
         }
 
-        if case .temporary(let tabId) = tab.connectionTarget {
-            let draft = temporaryDraft(for: tabId)
+        if case .temporary(let tempTabId) = effectiveTarget {
+            let draft = temporaryDraft(for: tempTabId)
             return ActiveSessionContext(
                 kind: .terminal,
                 tabId: tab.id,
                 paneId: focusedSessionId,
                 sessionId: focusedSessionId,
                 serverId: nil,
-                serverName: tab.serverName,
+                serverName: effectiveServerName,
                 host: draft?.host,
                 username: draft?.username,
                 port: draft?.port,
                 connectionStatus: focusedSessionId == nil ? .connecting : .connected,
-                workingDirectory: nil,
+                workingDirectory: sftpDrawer.terminalDirectories[tab.id],
                 capabilities: [.ai, .logs, .snippets]
             )
         }
 
-        let server = servers.first(where: { $0.id == tab.serverId })
+        let effectiveServerId: String?
+        if case .saved(let sid) = effectiveTarget {
+            effectiveServerId = sid
+        } else {
+            effectiveServerId = tab.serverId
+        }
+        let server = servers.first(where: { $0.id == effectiveServerId })
         let status: ConnectionStatus
         if focusedSessionId != nil {
             status = .connected
@@ -337,13 +346,13 @@ class AppState: ObservableObject {
             tabId: tab.id,
             paneId: focusedSessionId,
             sessionId: focusedSessionId,
-            serverId: tab.serverId,
-            serverName: tab.serverName,
+            serverId: effectiveServerId,
+            serverName: effectiveServerName,
             host: server?.host,
             username: server?.username,
             port: server?.port,
             connectionStatus: status,
-            workingDirectory: nil,
+            workingDirectory: sftpDrawer.terminalDirectories[tab.id],
             capabilities: tab.type == .terminal ? [.ai, .sftp, .monitor, .logs, .snippets] : [.logs]
         )
     }
@@ -1449,6 +1458,9 @@ class AppState: ObservableObject {
     private func activateTab(_ tabId: String) {
         closeSessionScopedTools()
         activeTabId = tabId
+        DispatchQueue.main.async { [weak self] in
+            self?.restoreActiveTerminalFocus()
+        }
     }
 
     func confirmPendingContextSwitch() {
@@ -1480,9 +1492,11 @@ class AppState: ObservableObject {
                 result: .canceled,
                 summary: "会话上下文切换，已取消待确认的 AI 命令"
             )
+            aiPendingConfirmation = nil
         }
-        aiPendingConfirmation = nil
-        activeTool = nil
+        if activeTool != nil {
+            activeTool = nil
+        }
         if aiPanelOpen {
             aiPanelOpen = false
         }
@@ -1543,7 +1557,10 @@ class AppState: ObservableObject {
             return
         }
 
-        let resolvedPresentation = presentation ?? (activeTool?.tool != .ai ? activeTool?.presentation : nil) ?? .floating
+        let defaultPresentation: ToolPresentation = (tool == .sftp) ? .pinned : .floating
+        let resolvedPresentation = presentation
+            ?? (activeTool?.tool != .ai ? activeTool?.presentation : nil)
+            ?? defaultPresentation
         activeTool = BoundToolState(tool: tool, presentation: resolvedPresentation, boundContext: context)
     }
 
@@ -1651,8 +1668,15 @@ class AppState: ObservableObject {
             result: result,
             summary: summary
         )
-        auditEventsByContext[context.identity, default: []].append(event)
+        var events = auditEventsByContext[context.identity, default: []]
+        events.append(event)
+        if events.count > Self.maxAuditEventsPerContext {
+            events.removeFirst(events.count - Self.maxAuditEventsPerContext)
+        }
+        auditEventsByContext[context.identity] = events
     }
+
+    static let maxAuditEventsPerContext = 200
 
     func auditEvents(for context: ActiveSessionContext) -> [AuditEvent] {
         auditEventsByContext[context.identity] ?? []
@@ -1673,22 +1697,83 @@ class AppState: ObservableObject {
             return
         }
 
-        if case .local = tab.connectionTarget {
+        let sourceTarget = tab.connectionTarget(for: existingChannelId)
+        let sourceTitle = tab.displayTitle(for: existingChannelId)
+        splitPane(
+            tabId: tab.id,
+            sourceChannelId: existingChannelId,
+            direction: direction,
+            withTarget: sourceTarget,
+            title: sourceTitle
+        )
+    }
+
+    func splitCurrentPane(direction: SplitDirection, withServer server: Server) {
+        splitPane(
+            direction: direction,
+            withTarget: .saved(serverId: server.id),
+            title: server.name
+        )
+    }
+
+    func splitCurrentPaneWithLocalShell(direction: SplitDirection) {
+        splitPane(
+            direction: direction,
+            withTarget: .local,
+            title: "本地终端"
+        )
+    }
+
+    func splitPane(
+        tabId explicitTabId: String? = nil,
+        sourceChannelId explicitSourceChannelId: String? = nil,
+        direction: SplitDirection,
+        withTarget target: ServerConnectionTarget,
+        title: String
+    ) {
+        guard let targetTabId = explicitTabId ?? activeTabId,
+              let tabIdx = tabs.firstIndex(where: { $0.id == targetTabId }),
+              tabs[tabIdx].type == .terminal else { return }
+
+        let tab = tabs[tabIdx]
+        let existingChannelId: String
+        if let explicit = explicitSourceChannelId {
+            existingChannelId = explicit
+        } else if let focused = tab.focusedChannelId {
+            existingChannelId = focused
+        } else if let sid = tab.sessionId {
+            existingChannelId = sid
+        } else {
+            return
+        }
+
+        let sourceTarget = tab.connectionTarget(for: existingChannelId)
+        let sourceTitle = tab.displayTitle(for: existingChannelId)
+
+        if case .local = target {
             attachLocalSplit(
                 tabId: tab.id,
                 existingChannelId: existingChannelId,
-                direction: direction
+                direction: direction,
+                sourceTarget: sourceTarget,
+                sourceTitle: sourceTitle,
+                newTitle: title
             )
             return
         }
 
+        let canReuseSession = sourceTarget == target
         let tabId = tab.id
         Task {
             let newChannelId: String
             do {
-                newChannelId = try await workspaceBridge.spawnChannelAsync(
-                    existingSessionId: existingChannelId
-                )
+                if canReuseSession {
+                    newChannelId = try await workspaceBridge.spawnChannelAsync(
+                        existingSessionId: existingChannelId
+                    )
+                } else {
+                    newChannelId = try await connectSSH(for: target)
+                }
             } catch {
                 await MainActor.run {
                     alertTitle = "分屏失败"
@@ -1702,6 +1787,15 @@ class AppState: ObservableObject {
                       tabOwnsChannel(tabs[idx], channelId: existingChannelId) else {
                     return false
                 }
+                if tabs[idx].paneTargets[existingChannelId] == nil {
+                    tabs[idx].paneTargets[existingChannelId] = sourceTarget
+                }
+                if tabs[idx].paneTitles[existingChannelId] == nil {
+                    tabs[idx].paneTitles[existingChannelId] = sourceTitle
+                }
+                tabs[idx].paneTargets[newChannelId] = target
+                tabs[idx].paneTitles[newChannelId] = title
+
                 let newSplitId = UUID().uuidString
                 let newLeaf = PaneNode.leaf(channelId: newChannelId)
 
@@ -1722,7 +1816,6 @@ class AppState: ObservableObject {
                 return
             }
 
-            // Focus the new terminal after SwiftUI creates it
             let cid = newChannelId
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
                 if let tv = OrbitBridge.shared.terminalView(for: cid) as? OrbitTerminalView {
@@ -1732,17 +1825,27 @@ class AppState: ObservableObject {
         }
     }
 
-    /// Local terminals are backed by per-pane `LocalShell` processes rather
-    /// than SSH channels, so splitting one never goes through the Rust bridge.
     private func attachLocalSplit(
         tabId: String,
         existingChannelId: String,
-        direction: SplitDirection
+        direction: SplitDirection,
+        sourceTarget: ServerConnectionTarget,
+        sourceTitle: String,
+        newTitle: String
     ) {
         guard let idx = tabs.firstIndex(where: { $0.id == tabId }),
               tabOwnsChannel(tabs[idx], channelId: existingChannelId) else { return }
 
         let newChannelId = "local-\(UUID().uuidString)"
+        if tabs[idx].paneTargets[existingChannelId] == nil {
+            tabs[idx].paneTargets[existingChannelId] = sourceTarget
+        }
+        if tabs[idx].paneTitles[existingChannelId] == nil {
+            tabs[idx].paneTitles[existingChannelId] = sourceTitle
+        }
+        tabs[idx].paneTargets[newChannelId] = .local
+        tabs[idx].paneTitles[newChannelId] = newTitle
+
         let newSplitId = UUID().uuidString
         let newLeaf = PaneNode.leaf(channelId: newChannelId)
 
@@ -1763,6 +1866,29 @@ class AppState: ObservableObject {
         }
     }
 
+    private func promoteRemainingPaneIfNeeded(tabIdx: Int, remainingChannelId: String) {
+        let remainingTarget = tabs[tabIdx].connectionTarget(for: remainingChannelId)
+        let remainingTitle = tabs[tabIdx].displayTitle(for: remainingChannelId)
+        if remainingTarget != tabs[tabIdx].connectionTarget {
+            tabs[tabIdx].connectionTarget = remainingTarget
+            switch remainingTarget {
+            case .saved(let sid):
+                tabs[tabIdx].serverId = sid
+                tabs[tabIdx].serverName = remainingTitle
+                tabs[tabIdx].title = "SSH: \(remainingTitle)"
+            case .local:
+                tabs[tabIdx].serverId = nil
+                tabs[tabIdx].serverName = remainingTitle
+                tabs[tabIdx].title = remainingTitle
+            case .temporary:
+                tabs[tabIdx].serverId = nil
+                tabs[tabIdx].serverName = remainingTitle
+            }
+        }
+        tabs[tabIdx].paneTargets.removeAll()
+        tabs[tabIdx].paneTitles.removeAll()
+    }
+
     private func tabOwnsChannel(_ tab: TabItem, channelId: String) -> Bool {
         if let tree = tab.paneTree {
             return tree.contains(channelId)
@@ -1772,52 +1898,61 @@ class AppState: ObservableObject {
 
     func closeCurrentPane() {
         guard let active = activeTabId,
-              let tabIdx = tabs.firstIndex(where: { $0.id == active }) else { return }
-
-        let tab = tabs[tabIdx]
-        guard let tree = tab.paneTree,
-              let focused = tab.focusedChannelId ?? tab.sessionId else {
+              let tab = tabs.first(where: { $0.id == active }) else { return }
+        guard let channelId = tab.focusedChannelId ?? tab.sessionId else {
             removeTab(active)
             return
         }
+        closePane(tabId: active, channelId: channelId)
+    }
 
-        let isLocal: Bool
-        if case .local = tab.connectionTarget {
-            isLocal = true
-        } else {
-            isLocal = false
+    func closePane(tabId: String, channelId: String) {
+        guard let tabIdx = tabs.firstIndex(where: { $0.id == tabId }) else { return }
+        let tab = tabs[tabIdx]
+        guard let tree = tab.paneTree else {
+            removeTab(tabId)
+            return
         }
+        guard tree.contains(channelId) else { return }
+
+        let isLocal = tab.isLocalChannel(channelId)
         if isLocal {
-            stopLocalShell(channelId: focused)
+            stopLocalShell(channelId: channelId)
         }
-        bridge.removeSSHHandlers(sessionId: focused)
-        bridge.removeTerminalView(sessionId: focused)
+        bridge.removeSSHHandlers(sessionId: channelId)
+        bridge.removeTerminalView(sessionId: channelId)
         if !isLocal {
-            Task { try? await bridge.disconnectSSHAsync(sessionId: focused) }
+            Task { try? await workspaceBridge.disconnectSSHAsync(sessionId: channelId) }
         }
+        tabs[tabIdx].paneTargets.removeValue(forKey: channelId)
+        tabs[tabIdx].paneTitles.removeValue(forKey: channelId)
 
-        if let newTree = tree.removing(channelId: focused) {
+        if let newTree = tree.removing(channelId: channelId) {
             if case .leaf(let remaining) = newTree {
                 tabs[tabIdx].paneTree = nil
-                if tabs[tabIdx].focusedChannelId != nil {
+                if tabId == activeTabId, tabs[tabIdx].focusedChannelId != nil {
                     closeSessionScopedTools()
                 }
                 tabs[tabIdx].focusedChannelId = nil
-                if tabs[tabIdx].sessionId == focused {
+                if tabs[tabIdx].sessionId == channelId {
                     tabs[tabIdx].sessionId = remaining
                 }
+                promoteRemainingPaneIfNeeded(tabIdx: tabIdx, remainingChannelId: remaining)
             } else {
                 tabs[tabIdx].paneTree = newTree
-                if tabs[tabIdx].focusedChannelId != newTree.channelIds.first {
+                let nextFocused = tab.focusedChannelId == channelId
+                    ? newTree.channelIds.first
+                    : tab.focusedChannelId
+                if tabId == activeTabId, tabs[tabIdx].focusedChannelId != nextFocused {
                     closeSessionScopedTools()
                 }
-                tabs[tabIdx].focusedChannelId = newTree.channelIds.first
-                if tabs[tabIdx].sessionId == focused {
+                tabs[tabIdx].focusedChannelId = nextFocused
+                if tabs[tabIdx].sessionId == channelId {
                     tabs[tabIdx].sessionId = newTree.channelIds.first
                 }
             }
         } else {
-            removeTab(active)
+            removeTab(tabId)
         }
         reconcileBroadcastState()
     }
@@ -1871,22 +2006,19 @@ class AppState: ObservableObject {
         } else {
             channelIds = []
         }
-        let isLocal: Bool
-        if case .local = tab.connectionTarget {
-            isLocal = true
-        } else {
-            isLocal = false
-        }
+        var sshChannelIds: [String] = []
         for channelId in channelIds {
-            if isLocal {
+            if tab.isLocalChannel(channelId) {
                 stopLocalShell(channelId: channelId)
+            } else {
+                sshChannelIds.append(channelId)
             }
             bridge.removeSSHHandlers(sessionId: channelId)
             bridge.removeTerminalView(sessionId: channelId)
         }
-        guard !isLocal else { return }
+        guard !sshChannelIds.isEmpty else { return }
         Task.detached {
-            for channelId in channelIds {
+            for channelId in sshChannelIds {
                 try? self.bridge.disconnectSSH(sessionId: channelId)
             }
         }
@@ -1903,6 +2035,25 @@ class AppState: ObservableObject {
         OrbitBridge.shared.stopTunnelsForSession(id)
         sftpDrawer.clearTerminalDirectory(for: id)
         performRemoveTab(id)
+    }
+
+    func closeOtherTabs(keeping tabId: String) {
+        let idsToClose = tabs.filter { $0.id != tabId }.map(\.id)
+        for id in idsToClose {
+            removeTab(id)
+        }
+        if tabs.contains(where: { $0.id == tabId }) {
+            activateTab(tabId)
+        }
+    }
+
+    func closeTabsToRight(of tabId: String) {
+        guard let index = tabs.firstIndex(where: { $0.id == tabId }),
+              index + 1 < tabs.count else { return }
+        let idsToClose = tabs[(index + 1)...].map(\.id)
+        for id in idsToClose {
+            removeTab(id)
+        }
     }
 
     var pendingCloseTab: TabItem? {
@@ -1952,12 +2103,26 @@ class AppState: ObservableObject {
         }
         databasePanelSnapshots.removeValue(forKey: id)
         clearTemporaryDraft(tabId: id)
+        pruneAuditEvents(forTabId: id)
         tabs.removeAll { $0.id == id }
         if activeTabId == id {
             closeSessionScopedTools()
             activeTabId = tabs.isEmpty ? nil : tabs[min(removedIndex, tabs.count - 1)].id
         }
         reconcileBroadcastState()
+    }
+
+    private func pruneAuditEvents(forTabId tabId: String) {
+        for key in Array(auditEventsByContext.keys) {
+            guard let events = auditEventsByContext[key],
+                  events.contains(where: { $0.tabId == tabId }) else { continue }
+            let remaining = events.filter { $0.tabId != tabId }
+            if remaining.isEmpty {
+                auditEventsByContext.removeValue(forKey: key)
+            } else {
+                auditEventsByContext[key] = remaining
+            }
+        }
     }
 
     func updateTabSessionId(_ tabId: String, sessionId: String) {
@@ -2012,7 +2177,7 @@ class AppState: ObservableObject {
     func connectSSH(for connectionTarget: ServerConnectionTarget) async throws -> String {
         switch connectionTarget {
         case .saved(let serverId):
-            return try await bridge.connectSSHAsync(serverId: serverId)
+            return try await workspaceBridge.connectSSHAsync(serverId: serverId)
         case .temporary(let tabId):
             guard let draft = temporaryDraft(for: tabId) else {
                 throw WorkspaceError.missingTemporaryDraft
@@ -2140,7 +2305,8 @@ class AppState: ObservableObject {
         Task { try? await bridge.disconnectSSHAsync(sessionId: channelId) }
 
         if let tree = tab.paneTree {
-            // Split pane: remove this leaf from the tree
+            tabs[tabIdx].paneTargets.removeValue(forKey: channelId)
+            tabs[tabIdx].paneTitles.removeValue(forKey: channelId)
             if let newTree = tree.removing(channelId: channelId) {
                 if case .leaf(let remaining) = newTree {
                     tabs[tabIdx].paneTree = nil
@@ -2151,6 +2317,7 @@ class AppState: ObservableObject {
                     if tabs[tabIdx].sessionId == channelId {
                         tabs[tabIdx].sessionId = remaining
                     }
+                    promoteRemainingPaneIfNeeded(tabIdx: tabIdx, remainingChannelId: remaining)
                 } else {
                     tabs[tabIdx].paneTree = newTree
                     let nextFocusedChannelId = tab.focusedChannelId == channelId
@@ -2165,7 +2332,6 @@ class AppState: ObservableObject {
                     }
                 }
             } else {
-                // All panes closed
                 removeTab(tab.id)
             }
         } else {
@@ -2424,15 +2590,17 @@ class AppState: ObservableObject {
             if let tree = tab.paneTree {
                 let ids = tree.channelIds
                 for (index, channelId) in ids.enumerated() {
+                    let paneIsLocal = tab.isLocalChannel(channelId)
+                    let paneTitle = tab.displayTitle(for: channelId)
                     result.append(
                         BroadcastTarget(
                             channelId: channelId,
                             tabId: tab.id,
-                            serverName: tab.serverName,
+                            serverName: paneTitle,
                             tabTitle: tab.title,
                             paneIndex: index + 1,
                             paneCount: ids.count,
-                            isLocal: isLocal,
+                            isLocal: paneIsLocal,
                             isActiveTab: isActive,
                             isFocusedPane: isActive && focusedId == channelId
                         )

@@ -235,8 +235,141 @@ class ThemeManager {
         }
     }
 
-    /// Returns the full path to the user themes directory for display/creation
     var userThemesPath: String { themesDir.path }
+
+    @discardableResult
+    func importExternalTheme(from url: URL) throws -> OrbitTheme {
+        try FileManager.default.createDirectory(at: themesDir, withIntermediateDirectories: true)
+        let ext = url.pathExtension.lowercased()
+        let rawName = url.deletingPathExtension().lastPathComponent
+        let sanitizedId = rawName
+            .lowercased()
+            .replacingOccurrences(of: " ", with: "-")
+            .filter { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }
+        let themeId = sanitizedId.isEmpty ? "imported-\(Int(Date().timeIntervalSince1970))" : sanitizedId
+        let destination = themesDir.appendingPathComponent("\(themeId).\(OrbitTheme.fileExtension)")
+
+        if ext == OrbitTheme.fileExtension {
+            let content = try String(contentsOf: url, encoding: .utf8)
+            try content.write(to: destination, atomically: true, encoding: .utf8)
+        } else if ext == "itermcolors" {
+            let orbitText = try Self.convertITermColors(from: url, name: rawName)
+            try orbitText.write(to: destination, atomically: true, encoding: .utf8)
+        } else {
+            let content = try String(contentsOf: url, encoding: .utf8)
+            let orbitText = try Self.convertGhosttyTheme(content: content, name: rawName)
+            try orbitText.write(to: destination, atomically: true, encoding: .utf8)
+        }
+
+        loadThemes()
+        if let loaded = theme(withId: themeId) {
+            return loaded
+        }
+        guard let parsed = OrbitTheme(from: destination) else {
+            throw NSError(domain: "OrbitThemeImport", code: 1, userInfo: [NSLocalizedDescriptionKey: "无法解析导入的主题文件"])
+        }
+        return parsed
+    }
+
+    static func convertGhosttyTheme(content: String, name: String) throws -> String {
+        var background = "#1e1e2e"
+        var foreground = "#cdd6f4"
+        var cursor = "#f5e0dc"
+        var ansi: [Int: String] = [:]
+
+        for rawLine in content.components(separatedBy: .newlines) {
+            let line = rawLine.trimmingCharacters(in: .whitespaces)
+            if line.isEmpty || line.hasPrefix("#") { continue }
+            guard let eq = line.firstIndex(of: "=") else { continue }
+            let key = String(line[..<eq]).trimmingCharacters(in: .whitespaces).lowercased()
+            let val = String(line[line.index(after: eq)...]).trimmingCharacters(in: .whitespaces)
+            if key == "background" {
+                background = normalizeHex(val)
+            } else if key == "foreground" {
+                foreground = normalizeHex(val)
+            } else if key == "cursor-color" || key == "cursor" {
+                cursor = normalizeHex(val)
+            } else if key == "palette" {
+                if let subEq = val.firstIndex(of: "="),
+                   let idx = Int(String(val[..<subEq]).trimmingCharacters(in: .whitespaces)),
+                   (0...15).contains(idx) {
+                    let hex = String(val[val.index(after: subEq)...]).trimmingCharacters(in: .whitespaces)
+                    ansi[idx] = normalizeHex(hex)
+                }
+            }
+        }
+
+        if ansi.isEmpty && background == "#1e1e2e" && foreground == "#cdd6f4" {
+            throw NSError(domain: "OrbitThemeImport", code: 2, userInfo: [NSLocalizedDescriptionKey: "未识别到 Ghostty 配色字段"])
+        }
+
+        return renderOrbitTheme(name: name, background: background, foreground: foreground, cursor: cursor, ansi: ansi)
+    }
+
+    static func convertITermColors(from url: URL, name: String) throws -> String {
+        let data = try Data(contentsOf: url)
+        let plist = try PropertyListSerialization.propertyList(from: data, options: [], format: nil)
+        guard let dict = plist as? [String: Any] else {
+            throw NSError(domain: "OrbitThemeImport", code: 3, userInfo: [NSLocalizedDescriptionKey: "无效的 iTerm2 主题 plist 格式"])
+        }
+        func colorHex(_ key: String) -> String? {
+            guard let entry = dict[key] as? [String: Any],
+                  let r = entry["Red Component"] as? Double,
+                  let g = entry["Green Component"] as? Double,
+                  let b = entry["Blue Component"] as? Double else { return nil }
+            let ri = max(0, min(255, Int((r * 255.0).rounded())))
+            let gi = max(0, min(255, Int((g * 255.0).rounded())))
+            let bi = max(0, min(255, Int((b * 255.0).rounded())))
+            return String(format: "#%02x%02x%02x", ri, gi, bi)
+        }
+        let background = colorHex("Background Color") ?? "#1e1e2e"
+        let foreground = colorHex("Foreground Color") ?? "#cdd6f4"
+        let cursor = colorHex("Cursor Color") ?? foreground
+        var ansi: [Int: String] = [:]
+        for i in 0..<16 {
+            if let hex = colorHex("Ansi \(i) Color") {
+                ansi[i] = hex
+            }
+        }
+        return renderOrbitTheme(name: name, background: background, foreground: foreground, cursor: cursor, ansi: ansi)
+    }
+
+    private static func normalizeHex(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.hasPrefix("#") ? trimmed : "#\(trimmed)"
+    }
+
+    private static func renderOrbitTheme(
+        name: String,
+        background: String,
+        foreground: String,
+        cursor: String,
+        ansi: [Int: String]
+    ) -> String {
+        let defaults = [
+            "#45475a", "#f38ba8", "#a6e3a1", "#f9e2af",
+            "#89b4fa", "#f5c2e7", "#94e2d5", "#bac2de",
+            "#585b70", "#f38ba8", "#a6e3a1", "#f9e2af",
+            "#89b4fa", "#f5c2e7", "#94e2d5", "#a6adc8"
+        ]
+        var lines = [
+            "name = \(name)",
+            "",
+            "[palette]",
+            "background = \(background)",
+            "foreground = \(foreground)"
+        ]
+        for i in 0..<16 {
+            lines.append("ansi-\(i) = \(ansi[i] ?? defaults[i])")
+        }
+        lines.append("")
+        lines.append("[window]")
+        lines.append("background = \(background)")
+        lines.append("")
+        lines.append("[cursor]")
+        lines.append("color = \(cursor)")
+        return lines.joined(separator: "\n") + "\n"
+    }
 }
 
 // MARK: - Built-in theme generators

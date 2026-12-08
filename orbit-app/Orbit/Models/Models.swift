@@ -16,6 +16,11 @@ struct Server: Codable, Identifiable {
     let key_passphrase: String
     let credential_group_id: String
     let jump_server_id: String
+    let proxy_type: String
+    let proxy_host: String
+    let proxy_port: UInt16
+    let proxy_username: String
+    let proxy_password: String
     let folder_id: String?
     let is_pinned: Bool
     let pin_order: Int64?
@@ -28,6 +33,99 @@ struct Server: Codable, Identifiable {
 
     var displayName: String { name }
     var isJumpConfigured: Bool { !jump_server_id.isEmpty }
+    var isProxyConfigured: Bool { !proxy_type.isEmpty && !proxy_host.isEmpty && proxy_port > 0 }
+
+    init(
+        id: String,
+        name: String,
+        host: String,
+        port: UInt16,
+        group_name: String,
+        auth_type: String,
+        username: String,
+        password: String,
+        private_key: String,
+        key_source: String,
+        key_file_path: String,
+        key_passphrase: String,
+        credential_group_id: String,
+        jump_server_id: String,
+        proxy_type: String = "",
+        proxy_host: String = "",
+        proxy_port: UInt16 = 0,
+        proxy_username: String = "",
+        proxy_password: String = "",
+        folder_id: String?,
+        is_pinned: Bool,
+        pin_order: Int64?,
+        last_connected_at: String?,
+        last_attempted_at: String?,
+        last_connection_result: String?,
+        last_connection_error: String?,
+        created_at: String,
+        updated_at: String
+    ) {
+        self.id = id
+        self.name = name
+        self.host = host
+        self.port = port
+        self.group_name = group_name
+        self.auth_type = auth_type
+        self.username = username
+        self.password = password
+        self.private_key = private_key
+        self.key_source = key_source
+        self.key_file_path = key_file_path
+        self.key_passphrase = key_passphrase
+        self.credential_group_id = credential_group_id
+        self.jump_server_id = jump_server_id
+        self.proxy_type = proxy_type
+        self.proxy_host = proxy_host
+        self.proxy_port = proxy_port
+        self.proxy_username = proxy_username
+        self.proxy_password = proxy_password
+        self.folder_id = folder_id
+        self.is_pinned = is_pinned
+        self.pin_order = pin_order
+        self.last_connected_at = last_connected_at
+        self.last_attempted_at = last_attempted_at
+        self.last_connection_result = last_connection_result
+        self.last_connection_error = last_connection_error
+        self.created_at = created_at
+        self.updated_at = updated_at
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        host = try c.decode(String.self, forKey: .host)
+        port = try c.decode(UInt16.self, forKey: .port)
+        group_name = try c.decodeIfPresent(String.self, forKey: .group_name) ?? ""
+        auth_type = try c.decodeIfPresent(String.self, forKey: .auth_type) ?? "password"
+        username = try c.decode(String.self, forKey: .username)
+        password = try c.decodeIfPresent(String.self, forKey: .password) ?? ""
+        private_key = try c.decodeIfPresent(String.self, forKey: .private_key) ?? ""
+        key_source = try c.decodeIfPresent(String.self, forKey: .key_source) ?? "content"
+        key_file_path = try c.decodeIfPresent(String.self, forKey: .key_file_path) ?? ""
+        key_passphrase = try c.decodeIfPresent(String.self, forKey: .key_passphrase) ?? ""
+        credential_group_id = try c.decodeIfPresent(String.self, forKey: .credential_group_id) ?? ""
+        jump_server_id = try c.decodeIfPresent(String.self, forKey: .jump_server_id) ?? ""
+        proxy_type = try c.decodeIfPresent(String.self, forKey: .proxy_type) ?? ""
+        proxy_host = try c.decodeIfPresent(String.self, forKey: .proxy_host) ?? ""
+        proxy_port = try c.decodeIfPresent(UInt16.self, forKey: .proxy_port) ?? 0
+        proxy_username = try c.decodeIfPresent(String.self, forKey: .proxy_username) ?? ""
+        proxy_password = try c.decodeIfPresent(String.self, forKey: .proxy_password) ?? ""
+        folder_id = try c.decodeIfPresent(String.self, forKey: .folder_id)
+        is_pinned = try c.decodeIfPresent(Bool.self, forKey: .is_pinned) ?? false
+        pin_order = try c.decodeIfPresent(Int64.self, forKey: .pin_order)
+        last_connected_at = try c.decodeIfPresent(String.self, forKey: .last_connected_at)
+        last_attempted_at = try c.decodeIfPresent(String.self, forKey: .last_attempted_at)
+        last_connection_result = try c.decodeIfPresent(String.self, forKey: .last_connection_result)
+        last_connection_error = try c.decodeIfPresent(String.self, forKey: .last_connection_error)
+        created_at = try c.decodeIfPresent(String.self, forKey: .created_at) ?? ""
+        updated_at = try c.decodeIfPresent(String.self, forKey: .updated_at) ?? ""
+    }
 }
 
 struct ServerInput: Codable {
@@ -44,6 +142,11 @@ struct ServerInput: Codable {
     var key_passphrase: String?
     var credential_group_id: String?
     var jump_server_id: String?
+    var proxy_type: String? = nil
+    var proxy_host: String? = nil
+    var proxy_port: UInt16? = nil
+    var proxy_username: String? = nil
+    var proxy_password: String? = nil
     var folder_id: String? = nil
 }
 
@@ -72,6 +175,28 @@ struct CredentialGroupInput: Codable {
     var key_passphrase: String?
 }
 
+struct DiskMountInfo: Codable, Identifiable, Equatable {
+    let filesystem: String
+    let mount_point: String
+    let total: String
+    let used: String
+    let available: String
+    let percent: Double
+
+    var id: String { "\(filesystem):\(mount_point)" }
+}
+
+struct ListeningPortInfo: Codable, Identifiable, Equatable {
+    let proto: String
+    let local_address: String
+    let port: String
+    let state: String
+    let pid: UInt32?
+    let process_name: String
+
+    var id: String { "\(proto)-\(local_address)-\(port)-\(pid ?? 0)-\(process_name)" }
+}
+
 struct ServerStats: Codable {
     let cpu_usage: Double
     let mem_total_mb: UInt64
@@ -87,6 +212,100 @@ struct ServerStats: Codable {
     let net_interface: String?
     let uptime: String
     let load_avg: String
+    let disks: [DiskMountInfo]
+    let disk_read_bytes: UInt64?
+    let disk_write_bytes: UInt64?
+    let os_name: String
+    let kernel: String
+    let cpu_model: String
+    let cpu_cores: UInt32
+    let hostname: String
+    let ip_addresses: String
+    let tcp_established: UInt32
+    let tcp_listen: UInt32
+
+    init(
+        cpu_usage: Double,
+        mem_total_mb: UInt64,
+        mem_used_mb: UInt64,
+        mem_percent: Double,
+        disk_total: String,
+        disk_used: String,
+        disk_percent: Double,
+        net_rx_kbps: Double?,
+        net_tx_kbps: Double?,
+        net_rx_bytes: UInt64?,
+        net_tx_bytes: UInt64?,
+        net_interface: String?,
+        uptime: String,
+        load_avg: String,
+        disks: [DiskMountInfo] = [],
+        disk_read_bytes: UInt64? = nil,
+        disk_write_bytes: UInt64? = nil,
+        os_name: String = "",
+        kernel: String = "",
+        cpu_model: String = "",
+        cpu_cores: UInt32 = 0,
+        hostname: String = "",
+        ip_addresses: String = "",
+        tcp_established: UInt32 = 0,
+        tcp_listen: UInt32 = 0
+    ) {
+        self.cpu_usage = cpu_usage
+        self.mem_total_mb = mem_total_mb
+        self.mem_used_mb = mem_used_mb
+        self.mem_percent = mem_percent
+        self.disk_total = disk_total
+        self.disk_used = disk_used
+        self.disk_percent = disk_percent
+        self.net_rx_kbps = net_rx_kbps
+        self.net_tx_kbps = net_tx_kbps
+        self.net_rx_bytes = net_rx_bytes
+        self.net_tx_bytes = net_tx_bytes
+        self.net_interface = net_interface
+        self.uptime = uptime
+        self.load_avg = load_avg
+        self.disks = disks
+        self.disk_read_bytes = disk_read_bytes
+        self.disk_write_bytes = disk_write_bytes
+        self.os_name = os_name
+        self.kernel = kernel
+        self.cpu_model = cpu_model
+        self.cpu_cores = cpu_cores
+        self.hostname = hostname
+        self.ip_addresses = ip_addresses
+        self.tcp_established = tcp_established
+        self.tcp_listen = tcp_listen
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        cpu_usage = try c.decode(Double.self, forKey: .cpu_usage)
+        mem_total_mb = try c.decode(UInt64.self, forKey: .mem_total_mb)
+        mem_used_mb = try c.decode(UInt64.self, forKey: .mem_used_mb)
+        mem_percent = try c.decode(Double.self, forKey: .mem_percent)
+        disk_total = try c.decode(String.self, forKey: .disk_total)
+        disk_used = try c.decode(String.self, forKey: .disk_used)
+        disk_percent = try c.decode(Double.self, forKey: .disk_percent)
+        net_rx_kbps = try c.decodeIfPresent(Double.self, forKey: .net_rx_kbps)
+        net_tx_kbps = try c.decodeIfPresent(Double.self, forKey: .net_tx_kbps)
+        net_rx_bytes = try c.decodeIfPresent(UInt64.self, forKey: .net_rx_bytes)
+        net_tx_bytes = try c.decodeIfPresent(UInt64.self, forKey: .net_tx_bytes)
+        net_interface = try c.decodeIfPresent(String.self, forKey: .net_interface)
+        uptime = try c.decodeIfPresent(String.self, forKey: .uptime) ?? ""
+        load_avg = try c.decodeIfPresent(String.self, forKey: .load_avg) ?? ""
+        disks = try c.decodeIfPresent([DiskMountInfo].self, forKey: .disks) ?? []
+        disk_read_bytes = try c.decodeIfPresent(UInt64.self, forKey: .disk_read_bytes)
+        disk_write_bytes = try c.decodeIfPresent(UInt64.self, forKey: .disk_write_bytes)
+        os_name = try c.decodeIfPresent(String.self, forKey: .os_name) ?? ""
+        kernel = try c.decodeIfPresent(String.self, forKey: .kernel) ?? ""
+        cpu_model = try c.decodeIfPresent(String.self, forKey: .cpu_model) ?? ""
+        cpu_cores = try c.decodeIfPresent(UInt32.self, forKey: .cpu_cores) ?? 0
+        hostname = try c.decodeIfPresent(String.self, forKey: .hostname) ?? ""
+        ip_addresses = try c.decodeIfPresent(String.self, forKey: .ip_addresses) ?? ""
+        tcp_established = try c.decodeIfPresent(UInt32.self, forKey: .tcp_established) ?? 0
+        tcp_listen = try c.decodeIfPresent(UInt32.self, forKey: .tcp_listen) ?? 0
+    }
 }
 
 struct FileEntry: Codable, Identifiable {
@@ -356,6 +575,8 @@ struct TabItem: Identifiable {
     var title: String
     var sessionId: String?
     var paneTree: PaneNode?
+    var paneTargets: [String: ServerConnectionTarget]
+    var paneTitles: [String: String]
     var focusedChannelId: String?
     var initialCommand: String?
     var sessionGeneration: Int
@@ -369,6 +590,8 @@ struct TabItem: Identifiable {
         title: String,
         sessionId: String? = nil,
         paneTree: PaneNode? = nil,
+        paneTargets: [String: ServerConnectionTarget] = [:],
+        paneTitles: [String: String] = [:],
         focusedChannelId: String? = nil,
         initialCommand: String? = nil,
         sessionGeneration: Int = 0
@@ -379,6 +602,8 @@ struct TabItem: Identifiable {
         self.title = title
         self.sessionId = sessionId
         self.paneTree = paneTree
+        self.paneTargets = paneTargets
+        self.paneTitles = paneTitles
         self.focusedChannelId = focusedChannelId
         self.initialCommand = initialCommand
         self.sessionGeneration = sessionGeneration
@@ -401,6 +626,21 @@ struct TabItem: Identifiable {
             self.serverId = nil
             self.connectionTarget = .temporary(tabId: id)
         }
+    }
+
+    func connectionTarget(for channelId: String) -> ServerConnectionTarget {
+        paneTargets[channelId] ?? connectionTarget
+    }
+
+    func displayTitle(for channelId: String) -> String {
+        paneTitles[channelId] ?? serverName
+    }
+
+    func isLocalChannel(_ channelId: String) -> Bool {
+        if case .local = connectionTarget(for: channelId) {
+            return true
+        }
+        return false
     }
 }
 

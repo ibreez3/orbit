@@ -8,17 +8,17 @@ struct ServerQuickConnectView: View {
     @State private var selectedResultIndex = 0
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 6) {
             Image(systemName: "magnifyingglass")
-                .font(.system(size: 11, weight: .medium))
+                .font(.system(size: 10.5, weight: .medium))
                 .foregroundStyle(.secondary)
 
             TextField(
-                "搜索服务器或输入 user@host:port",
+                "快速连接或搜索…",
                 text: $uiState.serverQuickConnectQuery
             )
             .textFieldStyle(.plain)
-            .font(.system(size: 12))
+            .font(.system(size: 11.5))
             .focused($inputFocused)
             .accessibilityIdentifier("serverQuickConnectInput")
             .onSubmit(activateSelectedResult)
@@ -30,24 +30,32 @@ struct ServerQuickConnectView: View {
                     uiState.serverQuickConnectResultsVisible = false
                 } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 11))
+                        .font(.system(size: 10.5))
                         .foregroundStyle(.tertiary)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("清除服务器搜索")
+            } else if !inputFocused {
+                Text(KeyBindings.shared.binding(for: "quickConnect").displayString)
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(.tertiary)
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 1)
+                    .background(Color.primary.opacity(0.05))
+                    .clipShape(RoundedRectangle(cornerRadius: 4))
             }
         }
-        .padding(.horizontal, 10)
-        .frame(height: 28)
+        .padding(.horizontal, 8)
+        .frame(height: 26)
         .background(Color.primary.opacity(0.055))
-        .clipShape(RoundedRectangle(cornerRadius: 7))
+        .clipShape(RoundedRectangle(cornerRadius: 6))
         .overlay(
-            RoundedRectangle(cornerRadius: 7)
+            RoundedRectangle(cornerRadius: 6)
                 .stroke(inputFocused ? Color.accentColor.opacity(0.6) : Color.primary.opacity(0.08))
         )
-        .overlay(alignment: .topLeading) {
+        .overlay(alignment: .topTrailing) {
             overlayContent
-                .offset(y: 32)
+                .offset(y: 30)
         }
         .onChange(of: inputFocused) { focused in
             uiState.serverQuickConnectInputFocused = focused
@@ -79,7 +87,7 @@ struct ServerQuickConnectView: View {
                 .frame(width: 540)
         } else if uiState.serverQuickConnectResultsVisible, !results.isEmpty {
             resultList
-                .frame(maxWidth: 500)
+                .frame(width: 400)
         }
     }
 

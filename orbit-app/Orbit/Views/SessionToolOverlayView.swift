@@ -5,22 +5,48 @@ struct SessionToolOverlayView: View {
     enum DisplayMode {
         case floating
         case pinned
+        case bottomPinned
     }
 
     let appState: AppState
     var mode: DisplayMode = .floating
+    var pinnedWidth: CGFloat = 460
+    var pinnedHeight: CGFloat = 280
     @EnvironmentObject private var toolState: ToolState
     @EnvironmentObject private var inventoryState: InventoryState
+    @ObservedObject private var sftpDrawer: SftpDrawerState
+
+    init(
+        appState: AppState,
+        mode: DisplayMode = .floating,
+        pinnedWidth: CGFloat = 460,
+        pinnedHeight: CGFloat = 280
+    ) {
+        self.appState = appState
+        self.mode = mode
+        self.pinnedWidth = pinnedWidth
+        self.pinnedHeight = pinnedHeight
+        self._sftpDrawer = ObservedObject(wrappedValue: appState.sftpDrawer)
+    }
 
     var body: some View {
         if let state = toolState.activeTool,
            state.tool != .ai,
-           matchesMode(state.presentation) {
+           matchesMode(state) {
             let isPinned = state.presentation == .pinned
+            let isBottom = mode == .bottomPinned
+            let floatingSize = state.tool == .sftp
+                ? CGSize(width: 540, height: 600)
+                : CGSize(width: 420, height: 520)
             let card = FloatingToolCard(
                 title: title(for: state.tool),
                 subtitle: subtitle(for: state.boundContext),
                 isPinned: isPinned,
+                pinnedWidth: pinnedWidth,
+                pinnedHeight: isBottom ? pinnedHeight : nil,
+                floatingSize: floatingSize,
+                dockPlacement: state.tool == .sftp ? sftpDrawer.dockPlacement : nil,
+                onToggleDockPlacement: state.tool == .sftp ? { sftpDrawer.toggleDockPlacement() } : nil,
                 onPin: { appState.toggleOverlayToolPin() },
                 onExpand: canExpand(state.tool) ? { expand(state.tool, context: state.boundContext) } : nil,
                 onClose: { appState.closeOverlayTool() }
@@ -39,10 +65,16 @@ struct SessionToolOverlayView: View {
         }
     }
 
-    private func matchesMode(_ presentation: ToolPresentation) -> Bool {
+    private func matchesMode(_ state: BoundToolState) -> Bool {
         switch mode {
-        case .floating: return presentation != .pinned
-        case .pinned:   return presentation == .pinned
+        case .floating:
+            return state.presentation != .pinned
+        case .pinned:
+            if state.presentation != .pinned { return false }
+            if state.tool == .sftp && sftpDrawer.dockPlacement == .bottom { return false }
+            return true
+        case .bottomPinned:
+            return state.presentation == .pinned && state.tool == .sftp && sftpDrawer.dockPlacement == .bottom
         }
     }
 
@@ -114,7 +146,14 @@ private struct SftpQuickOverlay: View {
 
     var body: some View {
         if let tabId = context.tabId, let tab = appState.tabs.first(where: { $0.id == tabId }) {
-            SftpView(tab: tab, appState: appState, compact: true)
+            SftpView(
+                tab: tab,
+                appState: appState,
+                compact: true,
+                serverIdOverride: context.serverId,
+                channelIdOverride: context.sessionId
+            )
+            .id("\(tab.id)-\(context.serverId ?? "")")
         } else {
             Text("请先连接服务器").foregroundStyle(.secondary)
         }
@@ -267,7 +306,18 @@ private struct MonitorQuickOverlay: View {
             net_tx_bytes: raw.net_tx_bytes,
             net_interface: raw.net_interface,
             uptime: raw.uptime,
-            load_avg: raw.load_avg
+            load_avg: raw.load_avg,
+            disks: raw.disks,
+            disk_read_bytes: raw.disk_read_bytes,
+            disk_write_bytes: raw.disk_write_bytes,
+            os_name: raw.os_name,
+            kernel: raw.kernel,
+            cpu_model: raw.cpu_model,
+            cpu_cores: raw.cpu_cores,
+            hostname: raw.hostname,
+            ip_addresses: raw.ip_addresses,
+            tcp_established: raw.tcp_established,
+            tcp_listen: raw.tcp_listen
         )
     }
 
@@ -311,6 +361,74 @@ private struct MonitorQuickOverlay: View {
             }
 
             networkCard(stats)
+
+            if !stats.disks.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("磁盘分区 (\(stats.disks.count))")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    ForEach(stats.disks.prefix(5)) { disk in
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack {
+                                Text(disk.mount_point)
+                                    .font(.system(size: 10.5, design: .monospaced))
+                                    .lineLimit(1)
+                                Spacer()
+                                Text("\(disk.used)/\(disk.total) (\(Int(disk.percent))%)")
+                                    .font(.system(size: 10, design: .monospaced))
+                                    .foregroundStyle(.secondary)
+                            }
+                            ProgressView(value: min(max(disk.percent / 100.0, 0), 1))
+                                .tint(disk.percent >= 80 ? .red : .accentColor)
+                        }
+                    }
+                }
+                .padding(10)
+                .background(Color.primary.opacity(0.04))
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+            }
+
+            if !stats.os_name.isEmpty || !stats.ip_addresses.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("系统信息")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button("复制") {
+                            let info = [
+                                "OS: \(stats.os_name)",
+                                "Kernel: \(stats.kernel)",
+                                "CPU: \(stats.cpu_model) (\(stats.cpu_cores)C)",
+                                "IP: \(stats.ip_addresses)",
+                                "TCP: Estab \(stats.tcp_established) / Listen \(stats.tcp_listen)"
+                            ].joined(separator: "\n")
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(info, forType: .string)
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 10))
+                        .foregroundStyle(Color.accentColor)
+                    }
+                    if !stats.os_name.isEmpty {
+                        Text(stats.os_name)
+                            .font(.system(size: 10.5))
+                            .lineLimit(1)
+                    }
+                    if !stats.ip_addresses.isEmpty {
+                        Text("IP: \(stats.ip_addresses)")
+                            .font(.system(size: 10, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Text("TCP 活跃 \(stats.tcp_established) · 监听 \(stats.tcp_listen)")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(10)
+                .background(Color.primary.opacity(0.04))
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+            }
 
             HStack(spacing: 8) {
                 Image(systemName: "clock")
@@ -691,56 +809,139 @@ private struct SnippetsQuickOverlay: View {
     @EnvironmentObject private var snippetState: SnippetState
     let context: ActiveSessionContext
 
+    @State private var searchText = ""
+    @State private var selectedTag: String? = nil
+    @AppStorage("snippetsGridMode") private var gridMode = true
+    @AppStorage("snippetsAutoExecute") private var autoExecute = false
+    @State private var pendingParamSnippet: CommandSnippet?
+    @State private var pendingExecuteMode = false
+    @State private var paramValues: [String: String] = [:]
+
+    private var allTags: [String] {
+        Array(Set(snippetState.snippets.flatMap(\.tags))).sorted()
+    }
+
+    private var filteredSnippets: [CommandSnippet] {
+        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return snippetState.snippets.filter { snippet in
+            if let tag = selectedTag, !snippet.tags.contains(tag) { return false }
+            guard !q.isEmpty else { return true }
+            return snippet.name.lowercased().contains(q)
+                || snippet.command.lowercased().contains(q)
+                || snippet.description.lowercased().contains(q)
+                || snippet.tags.contains(where: { $0.lowercased().contains(q) })
+        }
+    }
+
+    private var activeServer: Server? {
+        guard let serverId = context.serverId else { return nil }
+        return appState.servers.first(where: { $0.id == serverId })
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("点击插入到当前终端")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Button(action: { appState.openSnippetEditor() }) {
-                    Label("新建片段", systemImage: "plus")
-                        .font(.system(size: 11))
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                HStack(spacing: 4) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                    TextField("搜索命令片段...", text: $searchText)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 11.5))
+                    if !searchText.isEmpty {
+                        Button { searchText = "" } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 10))
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 4)
+                .background(Color.primary.opacity(0.05))
+                .clipShape(RoundedRectangle(cornerRadius: 6))
+
+                Button {
+                    gridMode.toggle()
+                } label: {
+                    Image(systemName: gridMode ? "list.bullet" : "square.grid.2x2")
+                        .font(.system(size: 11))
+                        .frame(width: 24, height: 22)
+                        .background(Color.primary.opacity(0.05))
+                        .clipShape(RoundedRectangle(cornerRadius: 5))
+                }
+                .buttonStyle(.plain)
+                .help(gridMode ? "切换为列表视图" : "切换为快捷网格视图")
+
+                Button(action: { appState.openSnippetEditor() }) {
+                    Image(systemName: "plus")
+                        .font(.system(size: 11, weight: .semibold))
+                        .frame(width: 24, height: 22)
+                        .background(Color.accentColor.opacity(0.14))
+                        .foregroundStyle(Color.accentColor)
+                        .clipShape(RoundedRectangle(cornerRadius: 5))
+                }
+                .buttonStyle(.plain)
+                .help("新建命令片段")
             }
 
-            if snippetState.snippets.isEmpty {
+            HStack(spacing: 6) {
+                Toggle(isOn: $autoExecute) {
+                    Text(autoExecute ? "点击直接执行 (带回车)" : "点击仅填入终端")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(autoExecute ? .orange : .secondary)
+                }
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+                Spacer()
+                Text("\(filteredSnippets.count) 条")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.tertiary)
+            }
+
+            if !allTags.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 5) {
+                        tagPill("全部", active: selectedTag == nil) { selectedTag = nil }
+                        ForEach(allTags, id: \.self) { tag in
+                            tagPill(tag, active: selectedTag == tag) {
+                                selectedTag = selectedTag == tag ? nil : tag
+                            }
+                        }
+                    }
+                }
+            }
+
+            if let pending = pendingParamSnippet {
+                parameterPromptCard(pending)
+            }
+
+            if filteredSnippets.isEmpty {
                 VStack(spacing: 10) {
                     Image(systemName: "text.insert")
                         .font(.system(size: 20))
                         .foregroundStyle(.tertiary)
-                    Text("暂无命令片段")
+                    Text(snippetState.snippets.isEmpty ? "暂无命令片段" : "无匹配片段")
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
-                    VStack(spacing: 6) {
-                        ForEach(snippetState.snippets) { snippet in
-                            Button(action: { insert(snippet.command) }) {
-                                HStack {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(snippet.name)
-                                            .font(.system(size: 12, weight: .medium))
-                                        Text(snippet.command)
-                                            .font(.system(size: 10.5, design: .monospaced))
-                                            .foregroundStyle(.secondary)
-                                            .lineLimit(1)
-                                    }
-                                    Spacer()
-                                }
-                                .padding(8)
-                                .background(Color.primary.opacity(0.04))
-                                .clipShape(RoundedRectangle(cornerRadius: 6))
+                    if gridMode {
+                        LazyVGrid(
+                            columns: [GridItem(.adaptive(minimum: 118, maximum: 200), spacing: 6)],
+                            spacing: 6
+                        ) {
+                            ForEach(filteredSnippets) { snippet in
+                                snippetGridTile(snippet)
                             }
-                            .buttonStyle(.plain)
-                            .contextMenu {
-                                Button("插入到终端") { insert(snippet.command) }
-                                Button("编辑") { appState.openSnippetEditor(snippet: snippet) }
-                                Button("删除", role: .destructive) { appState.deleteSnippet(snippet.id) }
+                        }
+                    } else {
+                        VStack(spacing: 6) {
+                            ForEach(filteredSnippets) { snippet in
+                                snippetListRow(snippet)
                             }
                         }
                     }
@@ -750,10 +951,214 @@ private struct SnippetsQuickOverlay: View {
         .padding(12)
     }
 
-    private func insert(_ command: String) {
-        if let sessionId = context.sessionId,
-           let terminalView = OrbitBridge.shared.terminalView(for: sessionId) as? OrbitTerminalView {
-            appState.insertSnippetCommand(command, into: terminalView)
+    private func tagPill(_ title: String, active: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 10.5, weight: active ? .semibold : .regular))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(active ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.05))
+                .foregroundStyle(active ? Color.accentColor : .secondary)
+                .clipShape(Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func snippetGridTile(_ snippet: CommandSnippet) -> some View {
+        let hasParams = !SnippetTemplateResolver.extractCustomParameters(from: snippet.command).isEmpty
+        return Button(action: { trigger(snippet, execute: autoExecute) }) {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 4) {
+                    Text(snippet.name)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                    if hasParams {
+                        Image(systemName: "slider.horizontal.3")
+                            .font(.system(size: 9))
+                            .foregroundStyle(Color.accentColor)
+                    }
+                }
+                Text(snippet.command)
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 7)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.primary.opacity(0.045))
+            .overlay(
+                RoundedRectangle(cornerRadius: 6)
+                    .stroke(Color.primary.opacity(0.06), lineWidth: 0.5)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 6))
+        }
+        .buttonStyle(.plain)
+        .help("\(snippet.name)\n\(snippet.command)")
+        .contextMenu { snippetContextMenu(snippet) }
+    }
+
+    private func snippetListRow(_ snippet: CommandSnippet) -> some View {
+        let hasParams = !SnippetTemplateResolver.extractCustomParameters(from: snippet.command).isEmpty
+        return HStack(spacing: 6) {
+            Button(action: { trigger(snippet, execute: autoExecute) }) {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 4) {
+                        Text(snippet.name)
+                            .font(.system(size: 12, weight: .medium))
+                        if hasParams {
+                            Text("参数")
+                                .font(.system(size: 9, weight: .semibold))
+                                .padding(.horizontal, 4)
+                                .padding(.vertical, 1)
+                                .background(Color.accentColor.opacity(0.14))
+                                .foregroundStyle(Color.accentColor)
+                                .clipShape(RoundedRectangle(cornerRadius: 3))
+                        }
+                    }
+                    Text(snippet.command)
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                trigger(snippet, execute: true)
+            } label: {
+                Image(systemName: "play.fill")
+                    .font(.system(size: 10))
+                    .foregroundStyle(Color.accentColor)
+                    .frame(width: 22, height: 22)
+                    .background(Color.accentColor.opacity(0.12))
+                    .clipShape(RoundedRectangle(cornerRadius: 5))
+            }
+            .buttonStyle(.plain)
+            .help("立即执行")
+        }
+        .padding(8)
+        .background(Color.primary.opacity(0.04))
+        .clipShape(RoundedRectangle(cornerRadius: 6))
+        .contextMenu { snippetContextMenu(snippet) }
+    }
+
+    @ViewBuilder
+    private func snippetContextMenu(_ snippet: CommandSnippet) -> some View {
+        Button("仅填入终端") { trigger(snippet, execute: false) }
+        Button("填入并执行") { trigger(snippet, execute: true) }
+        Divider()
+        Button("编辑") { appState.openSnippetEditor(snippet: snippet) }
+        Button("删除", role: .destructive) { appState.deleteSnippet(snippet.id) }
+    }
+
+    private func parameterPromptCard(_ snippet: CommandSnippet) -> some View {
+        let params = SnippetTemplateResolver.extractCustomParameters(from: snippet.command)
+        let preview = SnippetTemplateResolver.resolve(
+            template: snippet.command,
+            server: activeServer,
+            customValues: paramValues
+        )
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Label("填写参数 · \(snippet.name)", systemImage: "slider.horizontal.3")
+                    .font(.system(size: 11.5, weight: .semibold))
+                Spacer()
+                Button { pendingParamSnippet = nil } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10))
+                }
+                .buttonStyle(.plain)
+            }
+
+            ForEach(params) { param in
+                HStack(spacing: 6) {
+                    Text(param.name)
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 78, alignment: .trailing)
+                    TextField(param.defaultValue.isEmpty ? "输入 \(param.name)" : param.defaultValue, text: Binding(
+                        get: { paramValues[param.name] ?? "" },
+                        set: { paramValues[param.name] = $0 }
+                    ))
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 11.5, design: .monospaced))
+                    .onSubmit {
+                        confirmParamSnippet(snippet, execute: pendingExecuteMode)
+                    }
+                }
+            }
+
+            Text(preview)
+                .font(.system(size: 10.5, design: .monospaced))
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+                .padding(6)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.primary.opacity(0.04))
+                .clipShape(RoundedRectangle(cornerRadius: 5))
+
+            HStack {
+                Spacer()
+                Button("仅填入") {
+                    confirmParamSnippet(snippet, execute: false)
+                }
+                .controlSize(.small)
+                Button("执行 ↵") {
+                    confirmParamSnippet(snippet, execute: true)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+            }
+        }
+        .padding(10)
+        .background(Color.accentColor.opacity(0.06))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8)
+                .stroke(Color.accentColor.opacity(0.25), lineWidth: 1)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+    }
+
+    private func trigger(_ snippet: CommandSnippet, execute: Bool) {
+        let params = SnippetTemplateResolver.extractCustomParameters(from: snippet.command)
+        if params.isEmpty {
+            let resolved = SnippetTemplateResolver.resolve(
+                template: snippet.command,
+                server: activeServer,
+                customValues: [:]
+            )
+            sendToTerminal(resolved, execute: execute)
+            return
+        }
+        let history = SnippetTemplateResolver.loadHistory()
+        var initial: [String: String] = [:]
+        for p in params {
+            initial[p.name] = history[p.name] ?? p.defaultValue
+        }
+        paramValues = initial
+        pendingExecuteMode = execute
+        pendingParamSnippet = snippet
+    }
+
+    private func confirmParamSnippet(_ snippet: CommandSnippet, execute: Bool) {
+        SnippetTemplateResolver.saveHistory(paramValues)
+        let resolved = SnippetTemplateResolver.resolve(
+            template: snippet.command,
+            server: activeServer,
+            customValues: paramValues
+        )
+        pendingParamSnippet = nil
+        sendToTerminal(resolved, execute: execute)
+    }
+
+    private func sendToTerminal(_ command: String, execute: Bool) {
+        let payload = execute ? "\(command)\r" : command
+        if let sessionId = context.sessionId {
+            try? appState.sendTerminalInput(payload, sessionId: sessionId)
         } else {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(command, forType: .string)

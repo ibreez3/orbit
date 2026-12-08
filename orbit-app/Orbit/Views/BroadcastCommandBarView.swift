@@ -8,6 +8,29 @@ struct BroadcastCommandBarView: View {
     @FocusState private var isCommandFocused: Bool
     @State private var showTargetPicker = false
     @State private var statusClearTask: Task<Void, Never>?
+    @State private var showRemoteFiles = false
+    @State private var remoteFiles: [FileEntry] = []
+    @State private var remoteFilesPath: String = ""
+    @State private var loadingRemoteFiles = false
+    @State private var persistentHistory: [String] = CommandAssistStore.loadHistory()
+
+    private static let presetCommands: [String] = [
+        "docker ps -a",
+        "docker logs -f --tail 100 ",
+        "docker compose ps",
+        "systemctl status ",
+        "journalctl -u ",
+        "df -h",
+        "free -h",
+        "ss -tulnp",
+        "tail -f ",
+        "ls -la",
+        "ps aux --sort=-%cpu | head -20",
+        "nginx -t && nginx -s reload",
+        "netstat -tulnp",
+        "top -bn1 | head -20",
+        "du -sh * | sort -rh | head -20"
+    ]
 
     var body: some View {
         let allTargets = appState.allBroadcastTargets
@@ -84,6 +107,12 @@ struct BroadcastCommandBarView: View {
                 .accessibilityLabel("收起群发命令栏")
             }
 
+            if let atQuery = activeAtFileQuery {
+                remoteFileAssistBar(query: atQuery)
+            } else if !commandSuggestions.isEmpty && isCommandFocused {
+                commandSuggestionBar
+            }
+
             HStack(spacing: 6) {
                 HStack(spacing: 6) {
                     Text("$")
@@ -91,7 +120,7 @@ struct BroadcastCommandBarView: View {
                         .foregroundStyle(.tertiary)
 
                     TextField(
-                        "输入要同步发送到 \(resolvedTargets.count) 个会话的命令，按 Return 发送…",
+                        "输入命令发送至 \(resolvedTargets.count) 个会话（输入 @ 插入远端文件，Return 发送）…",
                         text: $broadcastState.commandText
                     )
                     .textFieldStyle(.plain)
@@ -101,9 +130,36 @@ struct BroadcastCommandBarView: View {
                         submitCommand()
                     }
                     .onExitCommand {
-                        appState.closeBroadcastCommandBar()
+                        if showRemoteFiles {
+                            showRemoteFiles = false
+                        } else {
+                            appState.closeBroadcastCommandBar()
+                        }
+                    }
+                    .onChange(of: broadcastState.commandText) { newValue in
+                        if newValue.contains("@") && remoteFiles.isEmpty && !loadingRemoteFiles {
+                            loadActiveRemoteFiles()
+                        }
                     }
                     .accessibilityIdentifier("broadcastCommandField")
+
+                    Button(action: {
+                        if showRemoteFiles {
+                            showRemoteFiles = false
+                        } else {
+                            showRemoteFiles = true
+                            loadActiveRemoteFiles()
+                        }
+                    }) {
+                        Text("@")
+                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(showRemoteFiles || activeAtFileQuery != nil ? Color.accentColor : .secondary)
+                            .frame(width: 20, height: 20)
+                            .background((showRemoteFiles || activeAtFileQuery != nil) ? Color.accentColor.opacity(0.14) : Color.clear)
+                            .clipShape(RoundedRectangle(cornerRadius: 4))
+                    }
+                    .buttonStyle(.plain)
+                    .help("选择并插入当前服务器目录的文件路径")
 
                     if !broadcastState.commandText.isEmpty {
                         Button(action: { broadcastState.commandText = "" }) {
@@ -299,12 +355,210 @@ struct BroadcastCommandBarView: View {
 
     private func submitCommand() {
         guard !broadcastState.commandText.isEmpty else { return }
+        let cmd = broadcastState.commandText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cmd.isEmpty {
+            persistentHistory = CommandAssistStore.record(cmd)
+        }
+        showRemoteFiles = false
         _ = appState.sendBroadcastCommand()
         isCommandFocused = true
     }
 
     private func sendInterrupt() {
         _ = appState.sendBroadcastControlSignal(Data([0x03]), label: "^C")
+    }
+
+    private var activeAtFileQuery: String? {
+        if showRemoteFiles {
+            if let token = extractAtToken(broadcastState.commandText) {
+                return token
+            }
+            return ""
+        }
+        return extractAtToken(broadcastState.commandText)
+    }
+
+    private func extractAtToken(_ text: String) -> String? {
+        guard let lastAt = text.lastIndex(of: "@") else { return nil }
+        if lastAt > text.startIndex {
+            let prev = text[text.index(before: lastAt)]
+            if !prev.isWhitespace { return nil }
+        }
+        let after = String(text[text.index(after: lastAt)...])
+        if after.contains(" ") { return nil }
+        return after
+    }
+
+    private var commandSuggestions: [String] {
+        let query = broadcastState.commandText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty, activeAtFileQuery == nil else { return [] }
+        let lower = query.lowercased()
+        var pool: [String] = []
+        var seen: Set<String> = []
+        for item in broadcastState.commandHistory + persistentHistory + Self.presetCommands {
+            if item.lowercased() == lower { continue }
+            if seen.insert(item).inserted {
+                pool.append(item)
+            }
+        }
+        let prefixMatches = pool.filter { $0.lowercased().hasPrefix(lower) }
+        let containsMatches = pool.filter { !$0.lowercased().hasPrefix(lower) && $0.lowercased().contains(lower) }
+        return Array((prefixMatches + containsMatches).prefix(6))
+    }
+
+    private var commandSuggestionBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 5) {
+                Image(systemName: "sparkles")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.tertiary)
+                ForEach(commandSuggestions, id: \.self) { suggestion in
+                    Button {
+                        broadcastState.commandText = suggestion
+                        isCommandFocused = true
+                    } label: {
+                        Text(suggestion)
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .lineLimit(1)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(Color.primary.opacity(0.06))
+                            .clipShape(RoundedRectangle(cornerRadius: 4))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    private func remoteFileAssistBar(query: String) -> some View {
+        let lower = query.lowercased()
+        let matched = remoteFiles.filter { entry in
+            lower.isEmpty || entry.name.lowercased().contains(lower)
+        }
+        return HStack(spacing: 6) {
+            Image(systemName: "folder")
+                .font(.system(size: 10))
+                .foregroundStyle(Color.accentColor)
+            if !remoteFilesPath.isEmpty {
+                Text(remoteFilesPath)
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+                    .truncationMode(.head)
+                    .frame(maxWidth: 130, alignment: .leading)
+            }
+            if loadingRemoteFiles {
+                ProgressView().controlSize(.mini)
+            } else if matched.isEmpty {
+                Text("当前目录无匹配文件")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.tertiary)
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 5) {
+                        ForEach(matched.prefix(16)) { entry in
+                            Button {
+                                insertRemoteFile(entry)
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: entry.is_dir ? "folder.fill" : "doc.text")
+                                        .font(.system(size: 9.5))
+                                        .foregroundStyle(entry.is_dir ? Color.accentColor : .secondary)
+                                    Text(entry.name)
+                                        .font(.system(size: 10.5, design: .monospaced))
+                                        .lineLimit(1)
+                                }
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 3)
+                                .background(Color.accentColor.opacity(0.09))
+                                .clipShape(RoundedRectangle(cornerRadius: 4))
+                            }
+                            .buttonStyle(.plain)
+                            .help(entry.path)
+                        }
+                    }
+                }
+            }
+            Spacer(minLength: 0)
+            Button {
+                showRemoteFiles = false
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9))
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private func insertRemoteFile(_ entry: FileEntry) {
+        let needsQuotes = entry.name.contains(" ") || entry.name.contains("'")
+        let inserted = needsQuotes ? "'\(entry.name.replacingOccurrences(of: "'", with: "'\\''"))'" : entry.name
+        if let lastAt = broadcastState.commandText.lastIndex(of: "@"), extractAtToken(broadcastState.commandText) != nil {
+            broadcastState.commandText = String(broadcastState.commandText[..<lastAt]) + inserted + " "
+        } else {
+            let sep = broadcastState.commandText.isEmpty || broadcastState.commandText.hasSuffix(" ") ? "" : " "
+            broadcastState.commandText += sep + inserted + " "
+        }
+        showRemoteFiles = false
+        isCommandFocused = true
+    }
+
+    private func loadActiveRemoteFiles() {
+        guard let serverId = appState.activeSessionContext.serverId else {
+            remoteFiles = []
+            remoteFilesPath = ""
+            return
+        }
+        let preferredDir = appState.activeSessionContext.workingDirectory
+        if let cached = appState.sftpDrawer.latestEntries(forServerId: serverId, preferredPath: preferredDir) {
+            remoteFilesPath = cached.path
+            remoteFiles = cached.entries
+            return
+        }
+        loadingRemoteFiles = true
+        let bridge = appState.bridge
+        let drawer = appState.sftpDrawer
+        DispatchQueue.global(qos: .userInitiated).async {
+            do {
+                let targetDir = (preferredDir?.isEmpty == false ? preferredDir! : (try? bridge.getServerHome(serverId: serverId)) ?? "/")
+                let entries = try bridge.sftpListFull(serverId: serverId, path: targetDir)
+                DispatchQueue.main.async {
+                    drawer.cacheEntries(entries, serverId: serverId, path: targetDir)
+                    self.remoteFilesPath = targetDir
+                    self.remoteFiles = entries
+                    self.loadingRemoteFiles = false
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    self.loadingRemoteFiles = false
+                }
+            }
+        }
+    }
+}
+
+enum CommandAssistStore {
+    private static let key = "orbitCommandAssistHistory"
+    private static let maxCount = 150
+
+    static func loadHistory(defaults: UserDefaults = .standard) -> [String] {
+        defaults.stringArray(forKey: key) ?? []
+    }
+
+    @discardableResult
+    static func record(_ command: String, defaults: UserDefaults = .standard) -> [String] {
+        let trimmed = command.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return loadHistory(defaults: defaults) }
+        var list = loadHistory(defaults: defaults)
+        list.removeAll { $0 == trimmed }
+        list.insert(trimmed, at: 0)
+        if list.count > maxCount {
+            list = Array(list.prefix(maxCount))
+        }
+        defaults.set(list, forKey: key)
+        return list
     }
 }
 

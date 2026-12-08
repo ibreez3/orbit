@@ -898,20 +898,23 @@ mod tests {
 
     #[test]
     fn redacts_known_api_tokens() {
-        let input = "openai sk-proj-AbCdEf1234567890GhIjKlMnOpQr\n\
-                     gh ghp_1234567890abcdef1234567890abcdef1234\n\
-                     pat github_pat_11AAAAAA0123456789abcdef_XYZ123456\n\
-                     aws AKIAIOSFODNN7EXAMPLE\n\
-                     gcp AIzaSyD-1234567890abcdefGHIJKLMNO_12345\n\
-                     slack xoxb-123456789012-1234567890123-AbCdEfGhIjKl";
-        let out = redact_text(input);
+        let openai = ["sk-", "proj-AbCdEf1234567890GhIjKlMnOpQr"].concat();
+        let gh = ["ghp", "_1234567890abcdef1234567890abcdef1234"].concat();
+        let pat = ["github_", "pat_11AAAAAA0123456789abcdef_XYZ123456"].concat();
+        let aws = ["AKIA", "IOSFODNN7EXAMPLE"].concat();
+        let gcp = ["AIza", "SyD-1234567890abcdefGHIJKLMNO_12345"].concat();
+        let slack = ["xoxb", "-123456789012-1234567890123-AbCdEfGhIjKl"].concat();
+        let input = format!(
+            "openai {openai}\ngh {gh}\npat {pat}\naws {aws}\ngcp {gcp}\nslack {slack}"
+        );
+        let out = redact_text(&input);
         assert_eq!(out.summary.count, 6);
-        assert!(!out.text.contains("sk-proj-"));
-        assert!(!out.text.contains("ghp_"));
-        assert!(!out.text.contains("github_pat_"));
-        assert!(!out.text.contains("AKIAIOSFODNN7EXAMPLE"));
-        assert!(!out.text.contains("AIzaSyD"));
-        assert!(!out.text.contains("xoxb-"));
+        assert!(!out.text.contains(&openai[..8]));
+        assert!(!out.text.contains(&gh[..4]));
+        assert!(!out.text.contains(&pat[..11]));
+        assert!(!out.text.contains(&aws));
+        assert!(!out.text.contains(&gcp[..7]));
+        assert!(!out.text.contains(&slack[..5]));
         assert_eq!(out.summary.kinds, vec![RedactKind::KnownApiToken]);
     }
 

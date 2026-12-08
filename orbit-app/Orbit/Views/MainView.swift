@@ -9,12 +9,18 @@ struct MainView: View {
     @ObservedObject private var inventoryState: InventoryState
     @ObservedObject private var toolState: ToolState
     @ObservedObject private var broadcastState: BroadcastState
+    @ObservedObject private var sftpDrawer: SftpDrawerState
     @State private var batchExecutionVisible: Bool = false
     @State private var assetTreeDragStartWidth: CGFloat?
+    @State private var pinnedToolWidth: CGFloat = 460
+    @State private var pinnedToolDragStartWidth: CGFloat?
+    @State private var bottomToolDragStartHeight: CGFloat?
     @State private var workspaceKeyMonitor: Any?
-    @State private var titlebarInteraction = TitlebarInteractionController()
+    @State private var isWindowFullScreen: Bool = false
     @State private var workspaceWindowIdentity = WorkspaceWindowIdentity()
     @AppStorage("backgroundBlur") private var backgroundBlur: Bool = false
+    @AppStorage("terminalBackgroundImagePath") private var terminalBackgroundImagePath: String = ""
+    @AppStorage("terminalBackgroundBlurRadius") private var terminalBackgroundBlurRadius: Double = 6
 
     init(appState: AppState = AppState()) {
         _appState = StateObject(wrappedValue: appState)
@@ -24,6 +30,7 @@ struct MainView: View {
         _inventoryState = ObservedObject(wrappedValue: appState.inventoryState)
         _toolState = ObservedObject(wrappedValue: appState.toolState)
         _broadcastState = ObservedObject(wrappedValue: appState.broadcastState)
+        _sftpDrawer = ObservedObject(wrappedValue: appState.sftpDrawer)
     }
 
     var body: some View {
@@ -97,7 +104,6 @@ struct MainView: View {
         }
         .onAppear {
             installWorkspaceKeyMonitor()
-            titlebarInteraction.install { workspaceWindowIdentity.windowNumber }
             configureAgentGateway()
             if inventoryState.servers.isEmpty { appState.loadServers() }
             if inventoryState.credentialGroups.isEmpty { appState.loadCredentialGroups() }
@@ -105,7 +111,16 @@ struct MainView: View {
         }
         .onDisappear {
             removeWorkspaceKeyMonitor()
-            titlebarInteraction.uninstall()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willEnterFullScreenNotification)) { note in
+            if (note.object as? NSWindow)?.windowNumber == workspaceWindowIdentity.windowNumber {
+                isWindowFullScreen = true
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didExitFullScreenNotification)) { note in
+            if (note.object as? NSWindow)?.windowNumber == workspaceWindowIdentity.windowNumber {
+                isWindowFullScreen = false
+            }
         }
 
         return base
@@ -146,101 +161,102 @@ struct MainView: View {
 
     private var mainLayout: some View {
         VStack(spacing: 0) {
-            globalBar
+            unifiedTopBar
                 .zIndex(20)
-            Divider()
             workspaceLayout
                 .zIndex(0)
         }
+        .ignoresSafeArea(.container, edges: .top)
     }
 
-    private var globalBar: some View {
-        ViewThatFits(in: .horizontal) {
-            globalBarContent(showTitle: true, minimumInputWidth: 500)
-            globalBarContent(showTitle: false, minimumInputWidth: 500)
-            globalBarContent(showTitle: false, minimumInputWidth: 280)
-        }
-        .frame(height: 40)
-        .background(Color(NSColor.controlBackgroundColor))
+    private var sidebarDisplayWidth: CGFloat {
+        SidebarPresentation(
+            collapsed: uiState.assetTreeCollapsed,
+            width: uiState.assetTreeWidth
+        ).displayWidth
     }
 
-    private func globalBarContent(
-        showTitle: Bool,
-        minimumInputWidth: CGFloat
-    ) -> some View {
-        HStack(spacing: 10) {
-            if showTitle {
-                Text("Hostwren")
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .fixedSize()
-                    .contentShape(Rectangle())
-                    .onTapGesture(count: 2) {
-                        performHeaderDoubleClickAction()
-                    }
+    private var themeTerminalColor: Color {
+        let tc = ThemeColors.colors(for: themeState.theme)
+        return Color(red: tc.background.red, green: tc.background.green, blue: tc.background.blue)
+    }
+
+    private var unifiedTopBar: some View {
+        let leadingColumnWidth: CGFloat = uiState.assetTreeCollapsed
+            ? (isWindowFullScreen ? 44 : 114)
+            : (sidebarDisplayWidth + 6)
+
+        return HStack(spacing: 0) {
+            HStack(spacing: 0) {
+                WindowDragArea()
+                    .frame(width: isWindowFullScreen ? 8 : 74)
+                WindowDragArea()
+                    .frame(maxWidth: .infinity)
+                Button {
+                    uiState.assetTreeCollapsed.toggle()
+                    appState.saveAssetTreePresentation()
+                } label: {
+                    Image(systemName: uiState.assetTreeCollapsed ? "sidebar.right" : "sidebar.left")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 26, height: 26)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(uiState.assetTreeCollapsed ? "展开资产栏" : "折叠资产栏")
+                .accessibilityLabel(uiState.assetTreeCollapsed ? "展开资产栏" : "折叠资产栏")
+                .padding(.trailing, 8)
             }
-
-            headerFlexibleSpace
-
-            ServerQuickConnectView(appState: appState)
-                .frame(minWidth: minimumInputWidth, idealWidth: 500, maxWidth: 500)
-                .layoutPriority(2)
-
-            headerFlexibleSpace
-
-            Menu {
-                Button("快速连接") { appState.openWorkspaceEntry(.quickConnect) }
-                Button("本地终端") { appState.addLocalTerminalTab() }
+            .frame(width: leadingColumnWidth, height: 38)
+            .background(Color(NSColor.controlBackgroundColor))
+            .overlay(alignment: .bottom) {
                 Divider()
-                Button("添加服务器") { appState.openDialog() }
-                Button("新建凭据组") { appState.openCgDialog() }
-            } label: {
-                Image(systemName: "plus")
-                    .frame(width: 28, height: 28)
             }
-            .menuStyle(.borderlessButton)
-            .fixedSize()
-            .help("新增")
-            .accessibilityLabel("新增")
 
-            Button {
-                SettingsWindowController.shared.open(with: appState)
-            } label: {
-                Image(systemName: "gearshape")
-                    .frame(width: 28, height: 28)
+            Divider()
+                .frame(height: 38)
+
+            HStack(spacing: 6) {
+                TabBarView(appState: appState)
+                    .layoutPriority(1)
+
+                WindowDragArea()
+                    .frame(minWidth: 20, maxWidth: .infinity)
+
+                ServerQuickConnectView(appState: appState)
+                    .frame(width: uiState.serverQuickConnectInputFocused ? 260 : 196)
+                    .animation(.easeOut(duration: 0.14), value: uiState.serverQuickConnectInputFocused)
+
+                Button {
+                    SettingsWindowController.shared.open(with: appState)
+                } label: {
+                    Image(systemName: "gearshape")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 26, height: 26)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("设置")
+                .accessibilityLabel("设置")
             }
-            .buttonStyle(.plain)
-            .help("设置")
-            .accessibilityLabel("设置")
+            .padding(.trailing, 10)
+            .frame(maxWidth: .infinity, maxHeight: 38)
+            .background(
+                ZStack(alignment: .bottom) {
+                    themeTerminalColor
+                    Color.primary.opacity(themeColorScheme == .dark ? 0.055 : 0.04)
+                    Divider()
+                }
+            )
         }
-        .padding(.horizontal, 10)
-    }
-
-    /// Empty stretches of the global bar behave like the title bar, matching
-    /// the drag/zoom area above it without stealing clicks from the controls.
-    private var headerFlexibleSpace: some View {
-        Color.clear
-            .contentShape(Rectangle())
-            .onTapGesture(count: 2) {
-                performHeaderDoubleClickAction()
-            }
-    }
-
-    private func performHeaderDoubleClickAction() {
-        let window = NSApp.windows.first {
-            $0.windowNumber == workspaceWindowIdentity.windowNumber
-        } ?? NSApp.keyWindow
-        TitlebarInteractionController.performDoubleClickAction(on: window)
+        .frame(height: 38)
     }
 
     private var workspaceLayout: some View {
         HStack(spacing: 0) {
             AssetTreeView(appState: appState)
-                .frame(width: SidebarPresentation(
-                    collapsed: uiState.assetTreeCollapsed,
-                    width: uiState.assetTreeWidth
-                ).displayWidth)
+                .frame(width: sidebarDisplayWidth)
 
             if !uiState.assetTreeCollapsed {
                 resizeHandle
@@ -249,7 +265,6 @@ struct MainView: View {
             Divider()
 
             VStack(spacing: 0) {
-                TabBarView(appState: appState)
                 ZStack(alignment: .topTrailing) {
                     contentArea
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -260,6 +275,18 @@ struct MainView: View {
 
                     SessionToolOverlayView(appState: appState, mode: .floating)
                 }
+                if let activeTool = toolState.activeTool,
+                   activeTool.tool == .sftp,
+                   activeTool.presentation == .pinned,
+                   sftpDrawer.dockPlacement == .bottom {
+                    Divider()
+                    bottomPinnedToolResizeHandle
+                    SessionToolOverlayView(
+                        appState: appState,
+                        mode: .bottomPinned,
+                        pinnedHeight: sftpDrawer.bottomHeight
+                    )
+                }
                 if broadcastState.commandBarVisible && !appState.allBroadcastTargets.isEmpty {
                     Divider()
                     BroadcastCommandBarView(appState: appState)
@@ -269,9 +296,15 @@ struct MainView: View {
 
             if let activeTool = toolState.activeTool,
                activeTool.tool != .ai,
-               activeTool.presentation == .pinned {
+               activeTool.presentation == .pinned,
+               !(activeTool.tool == .sftp && sftpDrawer.dockPlacement == .bottom) {
+                pinnedToolResizeHandle
                 Divider()
-                SessionToolOverlayView(appState: appState, mode: .pinned)
+                SessionToolOverlayView(
+                    appState: appState,
+                    mode: .pinned,
+                    pinnedWidth: pinnedToolWidth
+                )
             }
 
             if toolState.aiPanelOpen {
@@ -287,33 +320,70 @@ struct MainView: View {
     }
 
     private var resizeHandle: some View {
-        Rectangle()
-            .fill(Color.primary.opacity(0.0))
-            .frame(width: 5)
-            .contentShape(Rectangle())
-            .onHover { hovering in
-                if hovering {
-                    NSCursor.resizeLeftRight.set()
-                } else {
-                    NSCursor.arrow.set()
+        SplitDividerHandleView(
+            isHorizontal: true,
+            onHoverChanged: { _ in },
+            onDragChanged: { delta in
+                if assetTreeDragStartWidth == nil {
+                    assetTreeDragStartWidth = uiState.assetTreeWidth
                 }
+                let startWidth = assetTreeDragStartWidth ?? uiState.assetTreeWidth
+                uiState.assetTreeWidth = SidebarPresentation.clampedWidth(startWidth + delta)
+            },
+            onDragEnded: { delta in
+                let startWidth = assetTreeDragStartWidth ?? uiState.assetTreeWidth
+                uiState.assetTreeWidth = SidebarPresentation.clampedWidth(startWidth + delta)
+                assetTreeDragStartWidth = nil
+                appState.saveAssetTreePresentation()
             }
-            .gesture(
-                DragGesture()
-                    .onChanged { value in
-                        if assetTreeDragStartWidth == nil {
-                            assetTreeDragStartWidth = uiState.assetTreeWidth
-                        }
-                        let startWidth = assetTreeDragStartWidth ?? uiState.assetTreeWidth
-                        uiState.assetTreeWidth = SidebarPresentation.clampedWidth(
-                            startWidth + value.translation.width
-                        )
-                    }
-                    .onEnded { _ in
-                        assetTreeDragStartWidth = nil
-                        appState.saveAssetTreePresentation()
-                    }
-            )
+        )
+        .frame(width: 6)
+    }
+
+    private var pinnedToolResizeHandle: some View {
+        SplitDividerHandleView(
+            isHorizontal: true,
+            onHoverChanged: { _ in },
+            onDragChanged: { delta in
+                if pinnedToolDragStartWidth == nil {
+                    pinnedToolDragStartWidth = pinnedToolWidth
+                }
+                let startWidth = pinnedToolDragStartWidth ?? pinnedToolWidth
+                pinnedToolWidth = min(max(startWidth - delta, 320), 760)
+            },
+            onDragEnded: { delta in
+                let startWidth = pinnedToolDragStartWidth ?? pinnedToolWidth
+                pinnedToolWidth = min(max(startWidth - delta, 320), 760)
+                pinnedToolDragStartWidth = nil
+            },
+            onDoubleClick: {
+                pinnedToolWidth = 460
+            }
+        )
+        .frame(width: 6)
+    }
+
+    private var bottomPinnedToolResizeHandle: some View {
+        SplitDividerHandleView(
+            isHorizontal: false,
+            onHoverChanged: { _ in },
+            onDragChanged: { delta in
+                if bottomToolDragStartHeight == nil {
+                    bottomToolDragStartHeight = sftpDrawer.bottomHeight
+                }
+                let startHeight = bottomToolDragStartHeight ?? sftpDrawer.bottomHeight
+                sftpDrawer.bottomHeight = min(max(startHeight - delta, 180), 560)
+            },
+            onDragEnded: { delta in
+                let startHeight = bottomToolDragStartHeight ?? sftpDrawer.bottomHeight
+                sftpDrawer.bottomHeight = min(max(startHeight - delta, 180), 560)
+                bottomToolDragStartHeight = nil
+            },
+            onDoubleClick: {
+                sftpDrawer.bottomHeight = 280
+            }
+        )
+        .frame(height: 6)
     }
 
     private var themeWindowColor: Color {
@@ -329,26 +399,61 @@ struct MainView: View {
 
     @ViewBuilder
     private var contentArea: some View {
-        if let activeTab = tabState.tabs.first(where: { $0.id == tabState.activeTabId }) {
-            if let tree = activeTab.paneTree {
-                ZStack(alignment: .bottomTrailing) {
-                    SplitPaneView(
-                        node: tree,
-                        connectionTarget: activeTab.connectionTarget,
-                        tabId: activeTab.id,
-                        appState: appState
-                    )
-                    if activeTab.id == tabState.activeTabId {
-                        tabBanners(activeTab)
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                tabContent(activeTab)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-        } else {
+        if tabState.tabs.isEmpty || tabState.activeTabId == nil {
             emptyState
+        } else {
+            ZStack {
+                if !terminalBackgroundImagePath.isEmpty,
+                   let nsImage = NSImage(contentsOfFile: terminalBackgroundImagePath) {
+                    Image(nsImage: nsImage)
+                        .resizable()
+                        .scaledToFill()
+                        .blur(radius: CGFloat(terminalBackgroundBlurRadius))
+                        .clipped()
+                        .allowsHitTesting(false)
+                        .zIndex(-1)
+                }
+
+                ForEach(tabState.tabs.filter { $0.type == .terminal }) { tab in
+                    let isActive = tab.id == tabState.activeTabId
+                    terminalTabContainer(tab, isActive: isActive)
+                        .opacity(isActive ? 1 : 0)
+                        .allowsHitTesting(isActive)
+                        .accessibilityHidden(!isActive)
+                        .zIndex(isActive ? 1 : 0)
+                }
+
+                if let activeTab = tabState.tabs.first(where: { $0.id == tabState.activeTabId }),
+                   activeTab.type != .terminal {
+                    tabContent(activeTab)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .zIndex(2)
+                }
+            }
+            .transaction { $0.animation = nil }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    @ViewBuilder
+    private func terminalTabContainer(_ tab: TabItem, isActive: Bool) -> some View {
+        if let tree = tab.paneTree {
+            ZStack(alignment: .bottomTrailing) {
+                SplitPaneView(
+                    node: tree,
+                    connectionTarget: tab.connectionTarget,
+                    tabId: tab.id,
+                    isActiveTab: isActive,
+                    appState: appState
+                )
+                if isActive {
+                    tabBanners(tab)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            tabContent(tab, isActive: isActive)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
@@ -376,7 +481,7 @@ struct MainView: View {
     }
 
     @ViewBuilder
-    private func tabContent(_ tab: TabItem) -> some View {
+    private func tabContent(_ tab: TabItem, isActive: Bool = true) -> some View {
         switch tab.type {
         case .terminal:
             ZStack(alignment: .bottomTrailing) {
@@ -385,6 +490,7 @@ struct MainView: View {
                     connectionTarget: tab.connectionTarget,
                     tabId: tab.id,
                     sessionGeneration: tab.sessionGeneration,
+                    isActive: isActive,
                     appState: appState
                 )
                 .id(tab.id)
@@ -409,7 +515,6 @@ struct MainView: View {
                 .id(tab.id)
         case .database:
             DatabaseView(tab: tab, appState: appState)
-                .id(tab.id)
                 .id(tab.id)
         }
     }
@@ -579,13 +684,41 @@ struct MainView: View {
                 return nil
             }
 
+            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            if isWorkspaceWindow,
+               flags == .command,
+               !event.isARepeat,
+               let chars = event.charactersIgnoringModifiers,
+               chars.count == 1,
+               let digit = Int(chars),
+               (1...9).contains(digit),
+               !appState.tabs.isEmpty {
+                let targetIndex = digit == 9
+                    ? appState.tabs.count - 1
+                    : min(digit - 1, appState.tabs.count - 1)
+                appState.requestActivateTab(appState.tabs[targetIndex].id)
+                return nil
+            }
+            if isWorkspaceWindow,
+               flags == [.command, .shift],
+               let chars = event.charactersIgnoringModifiers,
+               (chars == "[" || chars == "]" || chars == "{" || chars == "}"),
+               appState.tabs.count > 1,
+               let activeId = appState.activeTabId,
+               let idx = appState.tabs.firstIndex(where: { $0.id == activeId }) {
+                let forward = (chars == "]" || chars == "}")
+                let nextIdx = (idx + (forward ? 1 : -1) + appState.tabs.count) % appState.tabs.count
+                appState.requestActivateTab(appState.tabs[nextIdx].id)
+                return nil
+            }
+
             let input = WorkspaceKeyboardInput(
                 key: KeyBinding.token(
                     keyCode: event.keyCode,
                     characters: event.charactersIgnoringModifiers
                 ) ?? "",
                 modifiers: KeyBinding.Modifiers(
-                    flags: event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+                    flags: flags
                 ),
                 isRepeat: event.isARepeat,
                 isWorkspaceWindow: isWorkspaceWindow
@@ -787,7 +920,43 @@ private struct WindowTransparencyConfigurator: NSViewRepresentable {
 
     private func apply(to view: NSView) {
         guard let window = view.window else { return }
-        window.isOpaque = !transparent
-        window.backgroundColor = transparent ? .clear : .windowBackgroundColor
+        if !window.titlebarAppearsTransparent {
+            window.titlebarAppearsTransparent = true
+        }
+        if window.titleVisibility != .hidden {
+            window.titleVisibility = .hidden
+        }
+        let targetOpaque = !transparent
+        if window.isOpaque != targetOpaque {
+            window.isOpaque = targetOpaque
+        }
+        let targetBg: NSColor = transparent ? .clear : .windowBackgroundColor
+        if window.backgroundColor != targetBg {
+            window.backgroundColor = targetBg
+        }
+    }
+}
+
+private struct WindowDragArea: NSViewRepresentable {
+    func makeNSView(context: Context) -> WindowDragNSView {
+        WindowDragNSView()
+    }
+
+    func updateNSView(_ nsView: WindowDragNSView, context: Context) {}
+}
+
+private final class WindowDragNSView: NSView {
+    override var mouseDownCanMoveWindow: Bool { true }
+
+    override func mouseDown(with event: NSEvent) {
+        guard let window else {
+            super.mouseDown(with: event)
+            return
+        }
+        if event.clickCount == 2 {
+            TitlebarInteractionController.performDoubleClickAction(on: window)
+        } else {
+            window.performDrag(with: event)
+        }
     }
 }

@@ -15,6 +15,13 @@ struct RemoteTextConflict: Equatable {
 protocol RemoteTextDocumentTransport {
     func readDocument(serverId: String, path: String, maxSize: UInt64) throws -> OrbitBridge.RemoteTextDocument
     func saveDocument(serverId: String, request: OrbitBridge.SaveRemoteTextRequest) throws -> OrbitBridge.SaveRemoteTextOutcome
+    func readTailDocument(serverId: String, path: String, maxBytes: UInt64) throws -> OrbitBridge.RemoteTextDocument
+}
+
+extension RemoteTextDocumentTransport {
+    func readTailDocument(serverId: String, path: String, maxBytes: UInt64) throws -> OrbitBridge.RemoteTextDocument {
+        try OrbitBridge.shared.sftpReadTail(serverId: serverId, path: path, maxBytes: maxBytes)
+    }
 }
 
 struct BridgeRemoteTextDocumentTransport: RemoteTextDocumentTransport {
@@ -24,6 +31,10 @@ struct BridgeRemoteTextDocumentTransport: RemoteTextDocumentTransport {
 
     func saveDocument(serverId: String, request: OrbitBridge.SaveRemoteTextRequest) throws -> OrbitBridge.SaveRemoteTextOutcome {
         try OrbitBridge.shared.sftpSaveDocument(serverId: serverId, request: request)
+    }
+
+    func readTailDocument(serverId: String, path: String, maxBytes: UInt64) throws -> OrbitBridge.RemoteTextDocument {
+        try OrbitBridge.shared.sftpReadTail(serverId: serverId, path: path, maxBytes: maxBytes)
     }
 }
 
@@ -52,6 +63,11 @@ class TextEditorState: ObservableObject {
     @Published var showGoToLine = false
     @Published var goToLineInput = ""
     @Published var highlightedLine: Int?
+    @Published var jumpToken: Int = 0
+    @Published var language: CodeLanguage
+    @Published var isReadOnlyTail = false
+    @Published var remoteTotalSize: UInt64 = 0
+    @Published var showOutline = false
 
     let serverId: String
     let filePath: String
@@ -84,14 +100,20 @@ class TextEditorState: ObservableObject {
         self.serverId = serverId
         self.filePath = filePath
         self.fileName = fileName
+        self.language = CodeLanguage.detect(fileName: fileName)
         self.transport = transport
         self.onClose = onClose
+    }
+
+    var outlineItems: [CodeOutlineItem] {
+        CodeSyntaxHighlighter.extractOutline(from: content, language: language)
     }
 
     func loadContent() {
         loading = true
         errorMessage = nil
         conflict = nil
+        isReadOnlyTail = false
         let serverId = serverId
         let filePath = filePath
         let maxSize = maxFileSize
@@ -106,8 +128,41 @@ class TextEditorState: ObservableObject {
                     self.baselineSha256 = doc.sha256
                     self.permissions = doc.permissions
                     self.mtime = doc.mtime
+                    self.remoteTotalSize = doc.size
                     self.loading = false
                     self.statusNotice = "已加载"
+                }
+            } catch {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    self.errorMessage = error.localizedDescription
+                    self.loading = false
+                }
+            }
+        }
+    }
+
+    func loadTailPreview(maxBytes: UInt64 = 256 * 1024) {
+        loading = true
+        errorMessage = nil
+        conflict = nil
+        let serverId = serverId
+        let filePath = filePath
+        let transport = transport
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            do {
+                let doc = try transport.readTailDocument(serverId: serverId, path: filePath, maxBytes: maxBytes)
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    self.content = doc.content
+                    self.originalContent = doc.content
+                    self.baselineSha256 = doc.sha256
+                    self.permissions = doc.permissions
+                    self.mtime = doc.mtime
+                    self.remoteTotalSize = doc.size
+                    self.isReadOnlyTail = true
+                    self.loading = false
+                    self.statusNotice = "只读尾部预览（最后 \(maxBytes / 1024) KB）"
                 }
             } catch {
                 DispatchQueue.main.async { [weak self] in
@@ -247,9 +302,15 @@ class TextEditorState: ObservableObject {
 
     func jumpToLine() {
         guard let line = Int(goToLineInput.trimmingCharacters(in: .whitespaces)), line >= 1 else { return }
-        highlightedLine = min(line, lineCount)
-        statusNotice = "已定位到第 \(highlightedLine ?? 1) 行"
+        jump(to: line)
         showGoToLine = false
+    }
+
+    func jump(to line: Int) {
+        let clamped = min(max(1, line), max(1, lineCount))
+        highlightedLine = clamped
+        jumpToken &+= 1
+        statusNotice = "已定位到第 \(clamped) 行"
     }
 }
 
@@ -417,7 +478,15 @@ struct TextEditorView: View {
                     Text(state.fileName)
                         .font(.system(size: 13, weight: .semibold))
                         .lineLimit(1)
-                    if state.isDirty {
+                    if state.isReadOnlyTail {
+                        Text("只读尾部预览")
+                            .font(.system(size: 10, weight: .medium))
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(Color.blue.opacity(0.16))
+                            .foregroundStyle(.blue)
+                            .cornerRadius(4)
+                    } else if state.isDirty {
                         Text("未保存")
                             .font(.system(size: 10, weight: .medium))
                             .padding(.horizontal, 5)
@@ -435,6 +504,22 @@ struct TextEditorView: View {
             }
             Spacer()
             if !state.loading && state.errorMessage == nil {
+                Picker("", selection: $state.language) {
+                    ForEach(CodeLanguage.allCases, id: \.self) { lang in
+                        Text(lang.rawValue).tag(lang)
+                    }
+                }
+                .labelsHidden()
+                .frame(width: 105)
+                .controlSize(.small)
+
+                Button(action: { state.showOutline.toggle() }) {
+                    Image(systemName: "list.bullet.indent")
+                        .foregroundStyle(state.showOutline ? Color.accentColor : .secondary)
+                }
+                .buttonStyle(.borderless)
+                .help("结构大纲 / 区块跳转")
+
                 Button(action: { state.showFindBar.toggle() }) {
                     Image(systemName: "magnifyingglass")
                 }
@@ -452,12 +537,20 @@ struct TextEditorView: View {
                 .help("跳转到行 (⌘L)")
                 .keyboardShortcut("l", modifiers: .command)
 
-                Button("保存") {
-                    state.saveContent()
+                if state.isReadOnlyTail {
+                    Button("刷新尾部") {
+                        state.loadTailPreview()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                } else {
+                    Button("保存") {
+                        state.saveContent()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(state.saving || !state.isDirty)
+                    .keyboardShortcut("s", modifiers: .command)
                 }
-                .buttonStyle(.borderedProminent)
-                .disabled(state.saving || !state.isDirty)
-                .keyboardShortcut("s", modifiers: .command)
             }
             Button("关闭") {
                 state.onClose()
@@ -537,6 +630,8 @@ struct TextEditorView: View {
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
             HStack {
+                Button("只读尾部预览 (256KB)") { state.loadTailPreview() }
+                    .buttonStyle(.borderedProminent)
                 Button("重试") { state.loadContent() }
                 Button("关闭") { state.onClose() }
             }
@@ -547,37 +642,70 @@ struct TextEditorView: View {
 
     private var editor: some View {
         HStack(spacing: 0) {
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .trailing, spacing: 0) {
-                    ForEach(1...max(1, state.lineCount), id: \.self) { lineNo in
-                        Text("\(lineNo)")
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(state.highlightedLine == lineNo ? Color.accentColor : Color.secondary)
-                            .frame(height: 16)
+            SyntaxCodeEditorView(
+                text: $state.content,
+                language: state.language,
+                isEditable: !state.isReadOnlyTail,
+                highlightedLine: state.highlightedLine,
+                jumpToken: state.jumpToken
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            if state.showOutline {
+                Divider()
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack {
+                        Text("结构大纲")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Text("\(state.outlineItems.count)")
+                            .font(.system(size: 10, design: .monospaced))
+                            .foregroundStyle(.tertiary)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    Divider()
+                    let items = state.outlineItems
+                    if items.isEmpty {
+                        Text("当前语法无结构块")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.tertiary)
+                            .padding(12)
+                        Spacer()
+                    } else {
+                        ScrollView {
+                            LazyVStack(alignment: .leading, spacing: 2) {
+                                ForEach(items) { item in
+                                    Button {
+                                        state.jump(to: item.line)
+                                    } label: {
+                                        HStack(spacing: 6) {
+                                            Text("L\(item.line)")
+                                                .font(.system(size: 9.5, design: .monospaced))
+                                                .foregroundStyle(.tertiary)
+                                                .frame(width: 32, alignment: .trailing)
+                                            Text(item.title)
+                                                .font(.system(size: 11, design: .monospaced))
+                                                .lineLimit(1)
+                                                .truncationMode(.tail)
+                                        }
+                                        .padding(.leading, item.depth > 0 ? 12 : 4)
+                                        .padding(.vertical, 4)
+                                        .padding(.trailing, 8)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .background(state.highlightedLine == item.line ? Color.accentColor.opacity(0.14) : Color.clear)
+                                        .clipShape(RoundedRectangle(cornerRadius: 4))
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                            .padding(6)
+                        }
                     }
                 }
-                .padding(.vertical, 8)
-                .padding(.horizontal, 8)
-            }
-            .frame(width: 44)
-            .background(Color(nsColor: .controlBackgroundColor).opacity(0.6))
-
-            Divider()
-
-            ZStack(alignment: .topLeading) {
-                TextEditor(text: $state.content)
-                    .font(.system(size: 12, design: .monospaced))
-                    .scrollContentBackground(.hidden)
-                    .padding(8)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                if state.content.isEmpty {
-                    Text("文件为空")
-                        .font(.system(size: 12, design: .monospaced))
-                        .foregroundStyle(.tertiary)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 16)
-                        .allowsHitTesting(false)
-                }
+                .frame(width: 210)
+                .background(Color(nsColor: .controlBackgroundColor).opacity(0.6))
             }
         }
     }

@@ -6,8 +6,9 @@ use anyhow::{anyhow, bail, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use ssh2::Sftp;
-use std::io::{Read, Write};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use tracing::{error, info};
 
 pub const DEFAULT_MAX_TEXT_FILE_BYTES: u64 = 2 * 1024 * 1024;
@@ -140,13 +141,218 @@ impl SftpManager {
         path: &str,
         is_dir: bool,
     ) -> Result<()> {
-        Self::with_sftp(pool, server, db, |sftp| {
+        let sftp_res = Self::with_sftp(pool, server, db, |sftp| {
             if is_dir {
                 sftp.rmdir(std::path::Path::new(path))?;
             } else {
                 sftp.unlink(std::path::Path::new(path))?;
             }
             Ok(())
+        });
+        if is_dir && sftp_res.is_err() {
+            let trimmed = path.trim();
+            if trimmed.is_empty() || trimmed == "/" {
+                bail!("禁止删除根目录");
+            }
+            let escaped = shell_single_quote(trimmed);
+            ssh::SshManager::exec_command_checked(
+                pool,
+                server,
+                db,
+                &format!("rm -rf {}", escaped),
+                "删除目录",
+            )?;
+            return Ok(());
+        }
+        sftp_res
+    }
+
+    pub fn upload_directory_packed(
+        db: &Database,
+        server: &Server,
+        local_dir: &str,
+        remote_parent_dir: &str,
+        progress_cb: Option<&ProgressCallback>,
+    ) -> Result<()> {
+        let local_path = Path::new(local_dir);
+        if !local_path.is_dir() {
+            bail!("本地路径不是目录: {}", local_dir);
+        }
+        let parent = local_path
+            .parent()
+            .ok_or_else(|| anyhow!("无法解析本地父目录"))?;
+        let name = local_path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .filter(|n| !n.is_empty())
+            .ok_or_else(|| anyhow!("无法解析目录名称"))?;
+        let total_bytes = compute_dir_size(local_path);
+
+        let guard = transport::create_session(server, db)?;
+        let mut channel = guard.session.channel_session()?;
+        let remote_escaped = shell_single_quote(remote_parent_dir);
+        channel.exec(&format!(
+            "mkdir -p {0} && tar -xzf - -C {0}",
+            remote_escaped
+        ))?;
+
+        let mut child = Command::new("tar")
+            .arg("-czf")
+            .arg("-")
+            .arg("-C")
+            .arg(parent)
+            .arg(name)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| anyhow!("启动本地 tar 失败: {}", e))?;
+
+        let mut stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| anyhow!("无法读取 tar 输出流"))?;
+        let mut buf = [0u8; 64 * 1024];
+        let mut transferred = 0u64;
+        loop {
+            let n = stdout.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            channel.write_all(&buf[..n])?;
+            transferred = transferred.saturating_add(n as u64);
+            if let Some(cb) = progress_cb {
+                cb(transferred, total_bytes.max(transferred));
+            }
+        }
+        channel.send_eof()?;
+        let mut remote_stderr = String::new();
+        let _ = channel.stderr().read_to_string(&mut remote_stderr);
+        channel.wait_eof()?;
+        channel.close()?;
+        channel.wait_close()?;
+        let exit_status = channel.exit_status().unwrap_or(-1);
+
+        let child_out = child.wait_with_output()?;
+        if !child_out.status.success() {
+            bail!(
+                "本地打包失败: {}",
+                String::from_utf8_lossy(&child_out.stderr).trim()
+            );
+        }
+        if exit_status != 0 {
+            bail!("远端解压失败 (exit {}): {}", exit_status, remote_stderr.trim());
+        }
+        if let Some(cb) = progress_cb {
+            let final_total = total_bytes.max(transferred);
+            cb(final_total, final_total);
+        }
+        Ok(())
+    }
+
+    pub fn download_directory_packed(
+        db: &Database,
+        server: &Server,
+        remote_dir: &str,
+        local_parent_dir: &str,
+        progress_cb: Option<&ProgressCallback>,
+    ) -> Result<()> {
+        let (remote_parent, dir_name) = split_posix_parent_and_name(remote_dir)?;
+        std::fs::create_dir_all(local_parent_dir)?;
+
+        let guard = transport::create_session(server, db)?;
+        let mut channel = guard.session.channel_session()?;
+        channel.exec(&format!(
+            "tar -czf - -C {} {}",
+            shell_single_quote(&remote_parent),
+            shell_single_quote(&dir_name)
+        ))?;
+
+        let mut child = Command::new("tar")
+            .arg("-xzf")
+            .arg("-")
+            .arg("-C")
+            .arg(local_parent_dir)
+            .stdin(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| anyhow!("启动本地 tar 解压失败: {}", e))?;
+
+        let mut stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| anyhow!("无法写入 tar 输入流"))?;
+        let mut buf = [0u8; 64 * 1024];
+        let mut transferred = 0u64;
+        loop {
+            let n = channel.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            stdin.write_all(&buf[..n])?;
+            transferred = transferred.saturating_add(n as u64);
+            if let Some(cb) = progress_cb {
+                cb(transferred, 0);
+            }
+        }
+        drop(stdin);
+        let mut remote_stderr = String::new();
+        let _ = channel.stderr().read_to_string(&mut remote_stderr);
+        channel.wait_eof()?;
+        channel.close()?;
+        channel.wait_close()?;
+        let exit_status = channel.exit_status().unwrap_or(-1);
+
+        let child_out = child.wait_with_output()?;
+        if exit_status != 0 {
+            bail!("远端打包失败 (exit {}): {}", exit_status, remote_stderr.trim());
+        }
+        if !child_out.status.success() {
+            bail!(
+                "本地解压失败: {}",
+                String::from_utf8_lossy(&child_out.stderr).trim()
+            );
+        }
+        if let Some(cb) = progress_cb {
+            cb(transferred, transferred);
+        }
+        Ok(())
+    }
+
+    pub fn read_text_tail(
+        pool: &transport::SessionPool,
+        server: &Server,
+        db: &Database,
+        path: &str,
+        max_bytes: u64,
+    ) -> Result<RemoteTextDocument> {
+        let cap = if max_bytes == 0 { 256 * 1024 } else { max_bytes };
+        Self::with_sftp(pool, server, db, |sftp| {
+            let target = Path::new(path);
+            let stat = sftp.stat(target)?;
+            let total_size = stat.size.unwrap_or(0);
+            let mut file = sftp.open(target)?;
+            let offset = total_size.saturating_sub(cap);
+            if offset > 0 {
+                file.seek(SeekFrom::Start(offset))?;
+            }
+            let mut bytes = Vec::with_capacity(total_size.min(cap) as usize);
+            file.read_to_end(&mut bytes)?;
+            let mut slice = bytes.as_slice();
+            if offset > 0 {
+                if let Some(nl) = slice.iter().position(|&b| b == b'\n') {
+                    slice = &slice[nl + 1..];
+                }
+            }
+            let content = String::from_utf8_lossy(slice).into_owned();
+            let sha256 = sha256_hex(slice);
+            Ok(RemoteTextDocument {
+                path: path.to_string(),
+                content,
+                sha256,
+                size: total_size,
+                permissions: stat.perm,
+                mtime: stat.mtime,
+            })
         })
     }
 
@@ -336,6 +542,39 @@ impl SftpManager {
     }
 }
 
+fn shell_single_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\\''"))
+}
+
+fn split_posix_parent_and_name(path: &str) -> Result<(String, String)> {
+    let trimmed = path.trim_end_matches('/');
+    if trimmed.is_empty() {
+        bail!("不能打包根目录");
+    }
+    match trimmed.rsplit_once('/') {
+        Some(("", name)) => Ok(("/".to_string(), name.to_string())),
+        Some((parent, name)) if !name.is_empty() => Ok((parent.to_string(), name.to_string())),
+        None => Ok((".".to_string(), trimmed.to_string())),
+        _ => bail!("无效远端目录路径: {}", path),
+    }
+}
+
+fn compute_dir_size(path: &Path) -> u64 {
+    let mut total = 0u64;
+    if let Ok(entries) = std::fs::read_dir(path) {
+        for entry in entries.flatten() {
+            if let Ok(meta) = entry.metadata() {
+                if meta.is_dir() {
+                    total = total.saturating_add(compute_dir_size(&entry.path()));
+                } else {
+                    total = total.saturating_add(meta.len());
+                }
+            }
+        }
+    }
+    total
+}
+
 fn read_sftp_bytes_capped(sftp: &Sftp, path: &Path, max_size: u64) -> Result<(Vec<u8>, ssh2::FileStat)> {
     let stat = sftp.stat(path)?;
     if !stat.is_file() {
@@ -436,5 +675,19 @@ mod tests {
         let v = serde_json::to_value(&conflict).unwrap();
         assert_eq!(v["status"], "conflict");
         assert_eq!(v["remote_sha256"], "abc");
+    }
+
+    #[test]
+    fn splits_posix_directory_and_escapes_shell_quotes() {
+        assert_eq!(
+            split_posix_parent_and_name("/var/log/nginx/").unwrap(),
+            ("/var/log".to_string(), "nginx".to_string())
+        );
+        assert_eq!(
+            split_posix_parent_and_name("/opt").unwrap(),
+            ("/".to_string(), "opt".to_string())
+        );
+        assert!(split_posix_parent_and_name("/").is_err());
+        assert_eq!(shell_single_quote("a'b"), "'a'\\''b'");
     }
 }

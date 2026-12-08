@@ -1,0 +1,27 @@
+name = GitHub Dark
+
+[palette]
+background = #0d1117
+foreground = #e6edf3
+ansi-0 = #484f58
+ansi-1 = #ff7b72
+ansi-2 = #3fb950
+ansi-3 = #d29922
+ansi-4 = #58a6ff
+ansi-5 = #bc8cff
+ansi-6 = #39c5cf
+ansi-7 = #b1bac4
+ansi-8 = #6e7681
+ansi-9 = #ffa198
+ansi-10 = #56d364
+ansi-11 = #e3b341
+ansi-12 = #79c0ff
+ansi-13 = #d2a8ff
+ansi-14 = #56d4dd
+ansi-15 = #ffffff
+
+[window]
+background = #010409
+
+[cursor]
+color = #58a6ff

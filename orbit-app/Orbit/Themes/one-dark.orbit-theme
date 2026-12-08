@@ -1,0 +1,27 @@
+name = One Dark
+
+[palette]
+background = #282c34
+foreground = #abb2bf
+ansi-0 = #282c34
+ansi-1 = #e06c75
+ansi-2 = #98c379
+ansi-3 = #e5c07b
+ansi-4 = #61afef
+ansi-5 = #c678dd
+ansi-6 = #56b6c2
+ansi-7 = #abb2bf
+ansi-8 = #5c6370
+ansi-9 = #e06c75
+ansi-10 = #98c379
+ansi-11 = #e5c07b
+ansi-12 = #61afef
+ansi-13 = #c678dd
+ansi-14 = #56b6c2
+ansi-15 = #ffffff
+
+[window]
+background = #21252b
+
+[cursor]
+color = #528bff

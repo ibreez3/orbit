@@ -67,7 +67,7 @@ struct SnippetEditorView: View {
                             .foregroundStyle(.tertiary)
                         ForEach(Self.availableVariables, id: \.0) { placeholder, label in
                             Button(action: { insertVariable(placeholder) }) {
-                                Text("{{\(label)}}")
+                                Text(label)
                                     .font(.system(size: 10, design: .monospaced))
                                     .padding(.horizontal, 4)
                                     .padding(.vertical, 1)
@@ -75,9 +75,12 @@ struct SnippetEditorView: View {
                                     .cornerRadius(3)
                             }
                             .buttonStyle(.plain)
-                            .help("插入 \(label) 变量")
+                            .help("插入 \(placeholder)")
                         }
                     }
+                    Text("支持自定义动态参数：使用 {{参数名}} 或 {{参数名:默认值}}，执行时自动弹窗填参。")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.tertiary)
                 }
 
                 VStack(alignment: .leading, spacing: 4) {
@@ -141,11 +144,11 @@ struct SnippetEditorView: View {
     }
 
     static let availableVariables: [(String, String)] = [
-        ("{{host}}", "host"),
-        ("{{user}}", "user"),
-        ("{{port}}", "port"),
-        ("{{server_name}}", "server_name"),
-        ("{{group}}", "group"),
+        ("{{host}}", "{{host}}"),
+        ("{{user}}", "{{user}}"),
+        ("{{port}}", "{{port}}"),
+        ("{{server_name}}", "{{server_name}}"),
+        ("{{param:default}}", "+ 动态参数"),
     ]
 
     private func insertVariable(_ placeholder: String) {

@@ -139,7 +139,8 @@ final class TerminalOutputPump {
 
     private func compactPendingChunksIfNeeded() {
         if pendingBytes == 0 {
-            pendingChunks.removeAll(keepingCapacity: true)
+            let keepCapacity = pendingChunks.capacity <= 64
+            pendingChunks.removeAll(keepingCapacity: keepCapacity)
             pendingHeadIndex = 0
             pendingOffset = 0
             return
@@ -289,6 +290,7 @@ struct TerminalView: NSViewRepresentable {
     let connectionTarget: ServerConnectionTarget
     let tabId: String
     var sessionGeneration: Int = 0
+    var isActive: Bool = true
     @EnvironmentObject var themeState: ThemeState
     let appState: AppState
 
@@ -304,11 +306,11 @@ struct TerminalView: NSViewRepresentable {
     }
 
     func makeNSView(context: Context) -> OrbitTerminalView {
-        // Reuse cached terminal view if available (preserves buffer on pane tree changes)
         if let cid = channelId, let cached = OrbitBridge.shared.terminalView(for: cid) as? OrbitTerminalView {
             context.coordinator.sessionId = cid
             context.coordinator.terminalView = cached
             cached.terminalDelegate = context.coordinator
+            cached.isHidden = !isActive
             context.coordinator.refreshInteractionState()
             if isLocalTarget {
                 context.coordinator.adoptLocalShell()
@@ -324,6 +326,7 @@ struct TerminalView: NSViewRepresentable {
         let tv = OrbitTerminalView()
         tv.tabId = tabId
         tv.appState = appState
+        tv.isHidden = !isActive
         Self.applySettings(tv, theme: themeState.theme)
         tv.terminalDelegate = context.coordinator
         context.coordinator.terminalView = tv
@@ -371,7 +374,16 @@ struct TerminalView: NSViewRepresentable {
         }
         nsView.tabId = tabId
         nsView.appState = appState
-        Self.applySettings(nsView, theme: themeState.theme)
+        let shouldBeHidden = !isActive
+        if nsView.isHidden != shouldBeHidden {
+            nsView.isHidden = shouldBeHidden
+            if isActive {
+                nsView.needsDisplay = true
+            }
+        }
+        if isActive {
+            Self.applySettings(nsView, theme: themeState.theme)
+        }
     }
 
     func makeCoordinator() -> Coordinator {

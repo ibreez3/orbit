@@ -912,6 +912,11 @@ pub extern "C" fn orbit_test_connection(app: *mut OrbitApp, json_input: *const c
         key_passphrase: input.key_passphrase.clone().unwrap_or_default(),
         credential_group_id: input.credential_group_id.clone().unwrap_or_default(),
         jump_server_id: input.jump_server_id.clone().unwrap_or_default(),
+        proxy_type: input.proxy_type.clone().unwrap_or_default(),
+        proxy_host: input.proxy_host.clone().unwrap_or_default(),
+        proxy_port: input.proxy_port.unwrap_or(0),
+        proxy_username: input.proxy_username.clone().unwrap_or_default(),
+        proxy_password: input.proxy_password.clone().unwrap_or_default(),
         folder_id: input.folder_id.clone(),
         is_pinned: false,
         pin_order: None,
@@ -1222,11 +1227,13 @@ pub extern "C" fn orbit_spawn_channel(
         closed_cb(c_sid.as_ptr(), ud as *mut c_void);
     });
 
-    let mut mgr = match app.ssh.lock() {
-        Ok(m) => m,
-        Err(_) => return -3,
-    };
-    match mgr.spawn_channel(existing_sid, &channel_id, data_cb, closed_cb) {
+    match ssh::SshManager::spawn_channel_unlocked(
+        &app.ssh,
+        existing_sid,
+        &channel_id,
+        data_cb,
+        closed_cb,
+    ) {
         Ok(_) => {
             let c_id = CString::new(cid_for_cb).unwrap_or_default();
             unsafe { *out_channel_id = c_id.into_raw() };
@@ -1252,11 +1259,17 @@ pub extern "C" fn orbit_write_ssh(
         Err(_) => return -2,
     };
     let buf = unsafe { std::slice::from_raw_parts(data, data_len) };
-    let mgr = match app.ssh.lock() {
-        Ok(m) => m,
-        Err(_) => return -3,
+    let handle = {
+        let mgr = match app.ssh.lock() {
+            Ok(m) => m,
+            Err(_) => return -3,
+        };
+        match mgr.channel_handle(sid) {
+            Ok(h) => h,
+            Err(_) => return -4,
+        }
     };
-    match mgr.write(sid, buf) {
+    match handle.write(buf) {
         Ok(_) => 0,
         Err(_) => -4,
     }
@@ -1277,11 +1290,17 @@ pub extern "C" fn orbit_resize_ssh(
         Ok(s) => s,
         Err(_) => return -2,
     };
-    let mgr = match app.ssh.lock() {
-        Ok(m) => m,
-        Err(_) => return -3,
+    let handle = {
+        let mgr = match app.ssh.lock() {
+            Ok(m) => m,
+            Err(_) => return -3,
+        };
+        match mgr.channel_handle(sid) {
+            Ok(h) => h,
+            Err(_) => return -4,
+        }
     };
-    match mgr.resize(sid, cols, rows) {
+    match handle.resize(cols, rows) {
         Ok(_) => 0,
         Err(_) => -4,
     }
@@ -1297,14 +1316,15 @@ pub extern "C" fn orbit_disconnect_ssh(app: *mut OrbitApp, session_id: *const c_
         Ok(s) => s,
         Err(_) => return -2,
     };
-    let mut mgr = match app.ssh.lock() {
-        Ok(m) => m,
-        Err(_) => return -3,
+    let work = {
+        let mut mgr = match app.ssh.lock() {
+            Ok(m) => m,
+            Err(_) => return -3,
+        };
+        mgr.take_disconnect_work(sid)
     };
-    match mgr.disconnect(sid) {
-        Ok(_) => 0,
-        Err(_) => -4,
-    }
+    work.finish();
+    0
 }
 
 #[no_mangle]
@@ -1322,22 +1342,24 @@ pub extern "C" fn orbit_get_ssh_traffic(
         Ok(s) => s,
         Err(_) => return -2,
     };
-    let mgr = match app.ssh.lock() {
-        Ok(m) => m,
-        Err(_) => return -3,
-    };
-    match mgr.get_traffic(sid) {
-        Ok(stats) => {
-            if !out_read.is_null() {
-                unsafe { *out_read = stats.bytes_read };
-            }
-            if !out_written.is_null() {
-                unsafe { *out_written = stats.bytes_written };
-            }
-            0
+    let handle = {
+        let mgr = match app.ssh.lock() {
+            Ok(m) => m,
+            Err(_) => return -3,
+        };
+        match mgr.channel_handle(sid) {
+            Ok(h) => h,
+            Err(_) => return -4,
         }
-        Err(_) => -4,
+    };
+    let stats = handle.traffic();
+    if !out_read.is_null() {
+        unsafe { *out_read = stats.bytes_read };
     }
+    if !out_written.is_null() {
+        unsafe { *out_written = stats.bytes_written };
+    }
+    0
 }
 
 #[no_mangle]
@@ -1494,6 +1516,140 @@ pub extern "C" fn orbit_sftp_upload(
     match sftp::SftpManager::upload_file(&app.pool, &server, &app.db, local, remote, Some(&cb)) {
         Ok(_) => 0,
         Err(_) => -4,
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn orbit_sftp_upload_dir_packed(
+    app: *mut OrbitApp,
+    server_id: *const c_char,
+    local_dir: *const c_char,
+    remote_parent_dir: *const c_char,
+    progress_cb: OrbitProgressCallback,
+    userdata: *mut c_void,
+    out_error: *mut *mut c_char,
+) -> i32 {
+    if app.is_null() || server_id.is_null() || local_dir.is_null() || remote_parent_dir.is_null() {
+        return -1;
+    }
+    let app = unsafe { &*app };
+    let sid = match unsafe { CStr::from_ptr(server_id) }.to_str() {
+        Ok(s) => s,
+        Err(_) => return -2,
+    };
+    let local = match unsafe { CStr::from_ptr(local_dir) }.to_str() {
+        Ok(s) => s,
+        Err(_) => return -2,
+    };
+    let remote_parent = match unsafe { CStr::from_ptr(remote_parent_dir) }.to_str() {
+        Ok(s) => s,
+        Err(_) => return -2,
+    };
+    let server = match app.db.get_server(sid) {
+        Ok(s) => s,
+        Err(_) => return -3,
+    };
+    let sid_c = CString::new(sid).unwrap_or_default();
+    let ud = userdata as usize;
+    let cb: sftp::ProgressCallback = Box::new(move |transferred, total| {
+        progress_cb(sid_c.as_ptr(), transferred, total, ud as *mut c_void);
+    });
+    match sftp::SftpManager::upload_directory_packed(&app.db, &server, local, remote_parent, Some(&cb)) {
+        Ok(_) => 0,
+        Err(e) => {
+            if !out_error.is_null() {
+                if let Ok(c_err) = CString::new(e.to_string()) {
+                    unsafe { *out_error = c_err.into_raw() };
+                }
+            }
+            -4
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn orbit_sftp_download_dir_packed(
+    app: *mut OrbitApp,
+    server_id: *const c_char,
+    remote_dir: *const c_char,
+    local_parent_dir: *const c_char,
+    progress_cb: OrbitProgressCallback,
+    userdata: *mut c_void,
+    out_error: *mut *mut c_char,
+) -> i32 {
+    if app.is_null() || server_id.is_null() || remote_dir.is_null() || local_parent_dir.is_null() {
+        return -1;
+    }
+    let app = unsafe { &*app };
+    let sid = match unsafe { CStr::from_ptr(server_id) }.to_str() {
+        Ok(s) => s,
+        Err(_) => return -2,
+    };
+    let remote = match unsafe { CStr::from_ptr(remote_dir) }.to_str() {
+        Ok(s) => s,
+        Err(_) => return -2,
+    };
+    let local_parent = match unsafe { CStr::from_ptr(local_parent_dir) }.to_str() {
+        Ok(s) => s,
+        Err(_) => return -2,
+    };
+    let server = match app.db.get_server(sid) {
+        Ok(s) => s,
+        Err(_) => return -3,
+    };
+    let sid_c = CString::new(sid).unwrap_or_default();
+    let ud = userdata as usize;
+    let cb: sftp::ProgressCallback = Box::new(move |transferred, total| {
+        progress_cb(sid_c.as_ptr(), transferred, total, ud as *mut c_void);
+    });
+    match sftp::SftpManager::download_directory_packed(&app.db, &server, remote, local_parent, Some(&cb)) {
+        Ok(_) => 0,
+        Err(e) => {
+            if !out_error.is_null() {
+                if let Ok(c_err) = CString::new(e.to_string()) {
+                    unsafe { *out_error = c_err.into_raw() };
+                }
+            }
+            -4
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn orbit_sftp_read_tail(
+    app: *mut OrbitApp,
+    server_id: *const c_char,
+    remote_path: *const c_char,
+    max_bytes: u64,
+    out_json: *mut *mut c_char,
+    out_error: *mut *mut c_char,
+) -> i32 {
+    if app.is_null() || server_id.is_null() || remote_path.is_null() || out_json.is_null() {
+        return -1;
+    }
+    let app = unsafe { &*app };
+    let sid = match unsafe { CStr::from_ptr(server_id) }.to_str() {
+        Ok(s) => s,
+        Err(_) => return -2,
+    };
+    let path = match unsafe { CStr::from_ptr(remote_path) }.to_str() {
+        Ok(s) => s,
+        Err(_) => return -2,
+    };
+    let server = match app.db.get_server(sid) {
+        Ok(s) => s,
+        Err(_) => return -3,
+    };
+    match sftp::SftpManager::read_text_tail(&app.pool, &server, &app.db, path, max_bytes) {
+        Ok(doc) => json_to_out(&doc, out_json),
+        Err(e) => {
+            if !out_error.is_null() {
+                if let Ok(c_err) = CString::new(e.to_string()) {
+                    unsafe { *out_error = c_err.into_raw() };
+                }
+            }
+            -4
+        }
     }
 }
 
@@ -1855,6 +2011,77 @@ pub extern "C" fn orbit_get_server_processes(
             json_to_out(&processes, out_json)
         }
         Err(_) => -4,
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn orbit_get_server_ports(
+    app: *mut OrbitApp,
+    server_id: *const c_char,
+    out_json: *mut *mut c_char,
+) -> i32 {
+    if app.is_null() || server_id.is_null() || out_json.is_null() {
+        return -1;
+    }
+    let app = unsafe { &*app };
+    let sid = match unsafe { CStr::from_ptr(server_id) }.to_str() {
+        Ok(s) => s,
+        Err(_) => return -2,
+    };
+    let server = match app.db.get_server(sid) {
+        Ok(s) => s,
+        Err(_) => return -3,
+    };
+    match ssh::SshManager::exec_command(&app.pool, &server, &app.db, monitor::get_ports_script()) {
+        Ok(output) => {
+            let ports = monitor::parse_listening_ports(&output);
+            json_to_out(&ports, out_json)
+        }
+        Err(_) => -4,
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn orbit_kill_server_process(
+    app: *mut OrbitApp,
+    server_id: *const c_char,
+    pid: u32,
+    force: bool,
+    out_error: *mut *mut c_char,
+) -> i32 {
+    if app.is_null() || server_id.is_null() {
+        return -1;
+    }
+    let app = unsafe { &*app };
+    let sid = match unsafe { CStr::from_ptr(server_id) }.to_str() {
+        Ok(s) => s,
+        Err(_) => return -2,
+    };
+    let server = match app.db.get_server(sid) {
+        Ok(s) => s,
+        Err(_) => return -3,
+    };
+    let cmd = match monitor::build_kill_process_command(pid, force) {
+        Ok(cmd) => cmd,
+        Err(e) => {
+            if !out_error.is_null() {
+                if let Ok(c_err) = CString::new(e.to_string()) {
+                    unsafe { *out_error = c_err.into_raw() };
+                }
+            }
+            return -5;
+        }
+    };
+    match ssh::SshManager::exec_command_checked(&app.pool, &server, &app.db, &cmd, "终止进程") {
+        Ok(_) => 0,
+        Err(e) => {
+            if !out_error.is_null() {
+                if let Ok(c_err) = CString::new(e.to_string()) {
+                    unsafe { *out_error = c_err.into_raw() };
+                }
+            }
+            -4
+        }
     }
 }
 
@@ -2823,6 +3050,11 @@ pub extern "C" fn orbit_import_config(
                 key_passphrase: Some(server.key_passphrase.clone()),
                 credential_group_id: Some(credential_group_id),
                 jump_server_id: Some(jump_server_id),
+                proxy_type: Some(server.proxy_type.clone()),
+                proxy_host: Some(server.proxy_host.clone()),
+                proxy_port: Some(server.proxy_port),
+                proxy_username: Some(server.proxy_username.clone()),
+                proxy_password: Some(server.proxy_password.clone()),
                 folder_id: server.folder_id.clone(),
             };
 
@@ -3010,6 +3242,7 @@ mod real_server_ffi_tests {
             credential_group_id: None,
             jump_server_id: None,
             folder_id: None,
+            ..Default::default()
         }
     }
 

@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct BatchExecutionView: View {
+    @Environment(\.dismiss) private var dismiss
     @EnvironmentObject var inventoryState: InventoryState
     let appState: AppState
     @State private var selectedServerIds: Set<String> = []
@@ -65,7 +66,7 @@ struct BatchExecutionView: View {
             outputSection
             Spacer()
         }
-        .frame(width: 340)
+        .frame(minWidth: 460, minHeight: 540)
         .background(Color(NSColor.controlBackgroundColor))
     }
 
@@ -81,6 +82,16 @@ struct BatchExecutionView: View {
             Text("已选 \(selectedServerIds.count) / \(selectableServers.count) 台")
                 .font(.system(size: 10))
                 .foregroundStyle(.tertiary)
+            Button(action: { dismiss() }) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 22, height: 22)
+                    .background(Color.primary.opacity(0.06))
+                    .clipShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .help("关闭")
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)

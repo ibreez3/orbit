@@ -1,0 +1,27 @@
+name = One Light
+
+[palette]
+background = #fafafa
+foreground = #383a42
+ansi-0 = #383a42
+ansi-1 = #e45649
+ansi-2 = #50a14f
+ansi-3 = #c18401
+ansi-4 = #4078f2
+ansi-5 = #a626a4
+ansi-6 = #0184bc
+ansi-7 = #a0a1a7
+ansi-8 = #4f525e
+ansi-9 = #e06c75
+ansi-10 = #98c379
+ansi-11 = #e5c07b
+ansi-12 = #61afef
+ansi-13 = #c678dd
+ansi-14 = #56b6c2
+ansi-15 = #ffffff
+
+[window]
+background = #f0f0f2
+
+[cursor]
+color = #526fff
