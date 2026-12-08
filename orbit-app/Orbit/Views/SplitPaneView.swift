@@ -6,10 +6,13 @@ struct SplitPaneView: View {
     let tabId: String
     let appState: AppState
     @EnvironmentObject var tabState: TabState
+    @EnvironmentObject var broadcastState: BroadcastState
 
     var body: some View {
         switch node {
         case .leaf(let channelId):
+            let isFocused = tabState.tabs.first(where: { $0.id == tabId })?.focusedChannelId == channelId
+            let isBroadcastTargeted = appState.isChannelBroadcastTargeted(channelId)
             TerminalView(
                 channelId: channelId,
                 connectionTarget: connectionTarget,
@@ -17,9 +20,16 @@ struct SplitPaneView: View {
                 appState: appState
             )
                 .overlay(
-                    (tabState.tabs.first(where: { $0.id == tabId })?.focusedChannelId == channelId)
-                        ? Color.accentColor.opacity(0.03)
-                        : Color.clear
+                    ZStack {
+                        if isFocused {
+                            Color.accentColor.opacity(0.03)
+                        }
+                        if isBroadcastTargeted {
+                            Rectangle()
+                                .strokeBorder(Color.orange.opacity(0.75), lineWidth: 1.5)
+                        }
+                    }
+                    .allowsHitTesting(false)
                 )
                 .onTapGesture {
                     appState.requestFocusPane(tabId: tabId, paneId: channelId)

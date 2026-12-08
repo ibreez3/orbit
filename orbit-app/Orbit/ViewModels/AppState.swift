@@ -12,6 +12,7 @@ class AppState: ObservableObject {
     let snippetState = SnippetState()
     let toolState = ToolState()
     let aiState = AIState()
+    let broadcastState = BroadcastState()
 
     let sftpDrawer = SftpDrawerState()
     private var sftpQueues: [String: SftpTransferQueue] = [:]
@@ -1818,6 +1819,7 @@ class AppState: ObservableObject {
         } else {
             removeTab(active)
         }
+        reconcileBroadcastState()
     }
 
     func navigatePane(forward: Bool) {
@@ -1955,6 +1957,7 @@ class AppState: ObservableObject {
             closeSessionScopedTools()
             activeTabId = tabs.isEmpty ? nil : tabs[min(removedIndex, tabs.count - 1)].id
         }
+        reconcileBroadcastState()
     }
 
     func updateTabSessionId(_ tabId: String, sessionId: String) {
@@ -2179,6 +2182,7 @@ class AppState: ObservableObject {
                 scheduleAutoReconnect(tabId: tab.id)
             }
         }
+        reconcileBroadcastState()
     }
 
     // MARK: - Auto reconnect
@@ -2403,7 +2407,327 @@ class AppState: ObservableObject {
             terminalView.insertInputText(input)
             return
         }
-        try bridge.writeSSH(sessionId: sessionId, data: Data(input.utf8))
+        try workspaceBridge.writeSSH(sessionId: sessionId, data: Data(input.utf8))
+    }
+
+    var allBroadcastTargets: [BroadcastTarget] {
+        var result: [BroadcastTarget] = []
+        for tab in tabs where tab.type == .terminal {
+            let isLocal: Bool
+            if case .local = tab.connectionTarget {
+                isLocal = true
+            } else {
+                isLocal = false
+            }
+            let isActive = tab.id == activeTabId
+            let focusedId = tab.focusedChannelId ?? tab.sessionId
+            if let tree = tab.paneTree {
+                let ids = tree.channelIds
+                for (index, channelId) in ids.enumerated() {
+                    result.append(
+                        BroadcastTarget(
+                            channelId: channelId,
+                            tabId: tab.id,
+                            serverName: tab.serverName,
+                            tabTitle: tab.title,
+                            paneIndex: index + 1,
+                            paneCount: ids.count,
+                            isLocal: isLocal,
+                            isActiveTab: isActive,
+                            isFocusedPane: isActive && focusedId == channelId
+                        )
+                    )
+                }
+            } else if let sid = tab.sessionId {
+                result.append(
+                    BroadcastTarget(
+                        channelId: sid,
+                        tabId: tab.id,
+                        serverName: tab.serverName,
+                        tabTitle: tab.title,
+                        paneIndex: nil,
+                        paneCount: 1,
+                        isLocal: isLocal,
+                        isActiveTab: isActive,
+                        isFocusedPane: isActive && focusedId == sid
+                    )
+                )
+            }
+        }
+        return result
+    }
+
+    var currentTabBroadcastTargets: [BroadcastTarget] {
+        allBroadcastTargets.filter(\.isActiveTab)
+    }
+
+    var resolvedBroadcastTargets: [BroadcastTarget] {
+        switch broadcastState.scope {
+        case .currentTab:
+            return currentTabBroadcastTargets
+        case .allSessions:
+            return allBroadcastTargets
+        case .custom:
+            let selected = broadcastState.customSelectedChannelIds
+            return allBroadcastTargets.filter { selected.contains($0.channelId) }
+        }
+    }
+
+    var resolvedBroadcastChannelIds: Set<String> {
+        Set(resolvedBroadcastTargets.map(\.channelId))
+    }
+
+    func isChannelBroadcastTargeted(_ channelId: String?) -> Bool {
+        guard broadcastState.syncInputEnabled, let channelId else { return false }
+        return resolvedBroadcastChannelIds.contains(channelId)
+    }
+
+    func isTabBroadcastTargeted(_ tabId: String) -> Bool {
+        guard broadcastState.syncInputEnabled else { return false }
+        return resolvedBroadcastTargets.contains { $0.tabId == tabId }
+    }
+
+    func toggleBroadcastSyncInput() {
+        setBroadcastSyncInput(!broadcastState.syncInputEnabled)
+    }
+
+    func setBroadcastSyncInput(_ enabled: Bool) {
+        if !enabled {
+            broadcastState.syncInputEnabled = false
+            return
+        }
+        guard !allBroadcastTargets.isEmpty else { return }
+        applyRecommendedBroadcastScopeIfNeeded()
+        broadcastState.syncInputEnabled = true
+    }
+
+    func toggleBroadcastCommandBar() {
+        if broadcastState.commandBarVisible {
+            closeBroadcastCommandBar()
+            return
+        }
+        guard !allBroadcastTargets.isEmpty else { return }
+        applyRecommendedBroadcastScopeIfNeeded()
+        broadcastState.commandBarVisible = true
+    }
+
+    func closeBroadcastCommandBar() {
+        broadcastState.commandBarVisible = false
+        restoreActiveTerminalFocus()
+    }
+
+    func setBroadcastScope(_ scope: BroadcastScope) {
+        if scope == .custom, broadcastState.customSelectedChannelIds.isEmpty {
+            let seed = resolvedBroadcastTargets
+            let ids = seed.isEmpty ? allBroadcastTargets.map(\.channelId) : seed.map(\.channelId)
+            broadcastState.customSelectedChannelIds = Set(ids)
+        }
+        broadcastState.hasUserChosenScope = true
+        broadcastState.scope = scope
+    }
+
+    func toggleCustomBroadcastTarget(_ channelId: String) {
+        if broadcastState.scope != .custom {
+            broadcastState.customSelectedChannelIds = Set(resolvedBroadcastTargets.map(\.channelId))
+            broadcastState.scope = .custom
+            broadcastState.hasUserChosenScope = true
+        }
+        if broadcastState.customSelectedChannelIds.contains(channelId) {
+            broadcastState.customSelectedChannelIds.remove(channelId)
+        } else {
+            broadcastState.customSelectedChannelIds.insert(channelId)
+        }
+    }
+
+    func selectAllCustomBroadcastTargets(sshOnly: Bool = false) {
+        let targets = sshOnly ? allBroadcastTargets.filter { !$0.isLocal } : allBroadcastTargets
+        broadcastState.scope = .custom
+        broadcastState.hasUserChosenScope = true
+        broadcastState.customSelectedChannelIds = Set(targets.map(\.channelId))
+    }
+
+    func clearCustomBroadcastTargets() {
+        broadcastState.scope = .custom
+        broadcastState.hasUserChosenScope = true
+        broadcastState.customSelectedChannelIds.removeAll()
+    }
+
+    func reconcileBroadcastState() {
+        let validIds = Set(allBroadcastTargets.map(\.channelId))
+        broadcastState.customSelectedChannelIds.formIntersection(validIds)
+        if validIds.isEmpty {
+            broadcastState.syncInputEnabled = false
+            broadcastState.commandBarVisible = false
+            broadcastState.lastDispatchStatus = nil
+            broadcastState.lastDispatchHasError = false
+        }
+    }
+
+    @discardableResult
+    func dispatchTerminalInput(
+        fromChannelId: String?,
+        isLocal: Bool,
+        localShell: LocalShell?,
+        data: Data
+    ) -> [String] {
+        guard !data.isEmpty else { return [] }
+        if broadcastState.syncInputEnabled, let sourceId = fromChannelId {
+            let targets = resolvedBroadcastTargets
+            if targets.contains(where: { $0.channelId == sourceId }) {
+                var writtenIds: [String] = []
+                for target in targets {
+                    do {
+                        try writeBroadcastBytes(
+                            data,
+                            to: target,
+                            fallbackLocalShell: target.channelId == sourceId ? localShell : nil
+                        )
+                        writtenIds.append(target.channelId)
+                    } catch {
+                        print("[Orbit] broadcast write failed for session \(target.channelId): \(error)")
+                    }
+                }
+                return writtenIds
+            }
+        }
+
+        if isLocal {
+            localShell?.write(data)
+            return fromChannelId.map { [$0] } ?? []
+        } else if let sid = fromChannelId {
+            do {
+                try workspaceBridge.writeSSH(sessionId: sid, data: data)
+                return [sid]
+            } catch {
+                print("[Orbit] writeSSH failed for session \(sid): \(error)")
+                return []
+            }
+        }
+        return []
+    }
+
+    @discardableResult
+    func sendBroadcastCommand(
+        _ rawCommand: String? = nil,
+        appendNewline: Bool? = nil
+    ) -> BroadcastDispatchResult {
+        let command = rawCommand ?? broadcastState.commandText
+        guard !command.isEmpty else {
+            return BroadcastDispatchResult(succeededChannelIds: [], failedTargets: [])
+        }
+        let targets = resolvedBroadcastTargets
+        guard !targets.isEmpty else {
+            broadcastState.lastDispatchStatus = "未选择任何目标会话"
+            broadcastState.lastDispatchHasError = true
+            return BroadcastDispatchResult(succeededChannelIds: [], failedTargets: [])
+        }
+        let shouldAppendNewline = appendNewline ?? broadcastState.appendNewline
+        let normalized = command
+            .replacingOccurrences(of: "\r\n", with: "\r")
+            .replacingOccurrences(of: "\n", with: "\r")
+        let payloadString = shouldAppendNewline ? normalized + "\r" : normalized
+        let payload = Data(payloadString.utf8)
+
+        let result = dispatchBroadcastPayload(payload, to: targets)
+        broadcastState.recordCommandHistory(command)
+        if rawCommand == nil {
+            broadcastState.commandText = ""
+        }
+        updateBroadcastStatus(result: result, actionPrefix: "已发送")
+        return result
+    }
+
+    @discardableResult
+    func sendBroadcastControlSignal(_ bytes: Data, label: String) -> BroadcastDispatchResult {
+        let targets = resolvedBroadcastTargets
+        guard !targets.isEmpty else {
+            broadcastState.lastDispatchStatus = "未选择任何目标会话"
+            broadcastState.lastDispatchHasError = true
+            return BroadcastDispatchResult(succeededChannelIds: [], failedTargets: [])
+        }
+        let result = dispatchBroadcastPayload(bytes, to: targets)
+        updateBroadcastStatus(result: result, actionPrefix: "已发送 \(label)")
+        return result
+    }
+
+    private func applyRecommendedBroadcastScopeIfNeeded() {
+        let allTargets = allBroadcastTargets
+        let activeCount = allTargets.filter(\.isActiveTab).count
+        let validCustomCount = allTargets.filter {
+            broadcastState.customSelectedChannelIds.contains($0.channelId)
+        }.count
+        let recommended = BroadcastState.recommendedScope(
+            activeTabPaneCount: activeCount,
+            totalSessionCount: allTargets.count,
+            currentScope: broadcastState.scope,
+            hasUserChosenScope: broadcastState.hasUserChosenScope,
+            validCustomSelectionCount: validCustomCount
+        )
+        broadcastState.scope = recommended
+        if recommended == .custom, validCustomCount == 0 {
+            broadcastState.customSelectedChannelIds = Set(allTargets.map(\.channelId))
+        }
+    }
+
+    private func dispatchBroadcastPayload(
+        _ payload: Data,
+        to targets: [BroadcastTarget]
+    ) -> BroadcastDispatchResult {
+        var succeeded: [String] = []
+        var failed: [BroadcastTargetFailure] = []
+        for target in targets {
+            do {
+                try writeBroadcastBytes(payload, to: target)
+                succeeded.append(target.channelId)
+            } catch {
+                failed.append(
+                    BroadcastTargetFailure(
+                        channelId: target.channelId,
+                        label: target.displayLabel,
+                        reason: error.localizedDescription
+                    )
+                )
+            }
+        }
+        return BroadcastDispatchResult(succeededChannelIds: succeeded, failedTargets: failed)
+    }
+
+    private func writeBroadcastBytes(
+        _ bytes: Data,
+        to target: BroadcastTarget,
+        fallbackLocalShell: LocalShell? = nil
+    ) throws {
+        if target.isLocal {
+            if let tv = bridge.terminalView(for: target.channelId) as? OrbitTerminalView,
+               let shell = tv.localShell,
+               shell.isRunning {
+                shell.write(bytes)
+                return
+            }
+            if let fallbackLocalShell, fallbackLocalShell.isRunning {
+                fallbackLocalShell.write(bytes)
+                return
+            }
+            throw NSError(
+                domain: "OrbitBroadcast",
+                code: 1,
+                userInfo: [NSLocalizedDescriptionKey: "本地终端未运行"]
+            )
+        }
+        try workspaceBridge.writeSSH(sessionId: target.channelId, data: bytes)
+    }
+
+    private func updateBroadcastStatus(result: BroadcastDispatchResult, actionPrefix: String) {
+        if result.failedTargets.isEmpty {
+            broadcastState.lastDispatchStatus = "\(actionPrefix)到 \(result.succeededChannelIds.count) 个会话"
+            broadcastState.lastDispatchHasError = false
+        } else if result.succeededChannelIds.isEmpty {
+            broadcastState.lastDispatchStatus = "发送失败（\(result.failedTargets.count) 个会话）"
+            broadcastState.lastDispatchHasError = true
+        } else {
+            broadcastState.lastDispatchStatus = "\(actionPrefix) \(result.succeededChannelIds.count)/\(result.totalCount) 个会话"
+            broadcastState.lastDispatchHasError = true
+        }
     }
 
     // MARK: - Keyword Highlighting

@@ -721,10 +721,10 @@ struct TerminalView: NSViewRepresentable {
             guard alive else { return }
             let bytes = Data(data)
 
-            // AI ! prefix interception
-            if interactionMode == .normalShell && _aiMode {
+            let isBroadcast = appState.isChannelBroadcastTargeted(sessionId)
+
+            if !isBroadcast && interactionMode == .normalShell && _aiMode {
                 if bytes.contains(0x0d) || bytes.contains(0x0a) {
-                    // Enter pressed — submit the question
                     _aiMode = false
                     let question = _aiBuffer.trimmingCharacters(in: .whitespaces)
                     _aiBuffer = ""
@@ -739,12 +739,10 @@ struct TerminalView: NSViewRepresentable {
                 return
             }
 
-            // Detect ! prefix at the start of a new input
             let str = String(data: bytes, encoding: .utf8) ?? ""
-            if interactionMode == .normalShell && str.hasPrefix("! ") {
+            if !isBroadcast && interactionMode == .normalShell && str.hasPrefix("! ") {
                 _aiMode = true
                 let remaining = String(str.dropFirst(2))
-                // Check if Enter is embedded in the same chunk (e.g. paste)
                 if let crIndex = remaining.firstIndex(where: { $0 == "\r" || $0 == "\n" }) {
                     let question = String(remaining[..<crIndex]).trimmingCharacters(in: .whitespaces)
                     _aiBuffer = ""
@@ -760,15 +758,12 @@ struct TerminalView: NSViewRepresentable {
                 return
             }
 
-            if isLocal {
-                localShell?.write(bytes)
-            } else if let sid = sessionId {
-                do {
-                    try OrbitBridge.shared.writeSSH(sessionId: sid, data: bytes)
-                } catch {
-                    print("[Orbit] writeSSH failed for session \(sid): \(error)")
-                }
-            }
+            _ = appState.dispatchTerminalInput(
+                fromChannelId: sessionId,
+                isLocal: isLocal,
+                localShell: localShell,
+                data: bytes
+            )
         }
 
         @MainActor func sizeChanged(source: SwiftTerm.TerminalView, newCols: Int, newRows: Int) {

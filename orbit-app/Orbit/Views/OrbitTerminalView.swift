@@ -499,6 +499,12 @@ class OrbitTerminalView: SwiftTerm.TerminalView {
         menu.addItem(withTitle: "搜索", action: #selector(searchTerminal(_:)), keyEquivalent: "")
         menu.addItem(NSMenuItem.separator())
         menu.addItem(withTitle: "插入命令片段...", action: #selector(openSnippetPicker(_:)), keyEquivalent: "")
+        if let state = appState {
+            let syncTitle = state.broadcastState.syncInputEnabled ? "关闭实时同步输入" : "开启实时同步输入"
+            menu.addItem(withTitle: syncTitle, action: #selector(toggleBroadcastSyncInput(_:)), keyEquivalent: "")
+            let barTitle = state.broadcastState.commandBarVisible ? "收起群发命令栏" : "打开群发命令栏"
+            menu.addItem(withTitle: barTitle, action: #selector(toggleBroadcastCommandBar(_:)), keyEquivalent: "")
+        }
         menu.addItem(withTitle: "打开 SFTP", action: #selector(openSftpDrawer(_:)), keyEquivalent: "")
         menu.addItem(withTitle: "重新连接", action: #selector(reconnectSession(_:)), keyEquivalent: "")
 
@@ -584,5 +590,13 @@ class OrbitTerminalView: SwiftTerm.TerminalView {
 
     @objc private func openSnippetPicker(_ sender: Any) {
         NotificationCenter.default.post(name: .openSnippetPicker, object: nil)
+    }
+
+    @objc private func toggleBroadcastSyncInput(_ sender: Any) {
+        NotificationCenter.default.post(name: .toggleBroadcastInput, object: nil)
+    }
+
+    @objc private func toggleBroadcastCommandBar(_ sender: Any) {
+        NotificationCenter.default.post(name: .toggleBroadcastBar, object: nil)
     }
 }

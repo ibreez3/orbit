@@ -417,6 +417,8 @@ private struct KeybindingsPane: View {
         case "navRightPane": return "右侧窗格"
         case "growPane": return "扩大窗格"
         case "shrinkPane": return "缩小窗格"
+        case "toggleBroadcastInput": return "实时同步输入"
+        case "toggleBroadcastBar": return "群发命令栏"
         default: return action
         }
     }

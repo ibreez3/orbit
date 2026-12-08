@@ -8,6 +8,7 @@ struct MainView: View {
     @ObservedObject private var themeState: ThemeState
     @ObservedObject private var inventoryState: InventoryState
     @ObservedObject private var toolState: ToolState
+    @ObservedObject private var broadcastState: BroadcastState
     @State private var batchExecutionVisible: Bool = false
     @State private var assetTreeDragStartWidth: CGFloat?
     @State private var workspaceKeyMonitor: Any?
@@ -22,6 +23,7 @@ struct MainView: View {
         _themeState = ObservedObject(wrappedValue: appState.themeState)
         _inventoryState = ObservedObject(wrappedValue: appState.inventoryState)
         _toolState = ObservedObject(wrappedValue: appState.toolState)
+        _broadcastState = ObservedObject(wrappedValue: appState.broadcastState)
     }
 
     var body: some View {
@@ -40,6 +42,7 @@ struct MainView: View {
         .environmentObject(appState.toolState)
         .environmentObject(appState.aiState)
         .environmentObject(appState.sftpDrawer)
+        .environmentObject(appState.broadcastState)
         .sheet(isPresented: Binding(
             get: { uiState.dialogOpen },
             set: { if !$0 { appState.closeDialog() } }
@@ -128,6 +131,8 @@ struct MainView: View {
             .onReceive(nc(.openSettings)) { _ in SettingsWindowController.shared.open(with: appState) }
             .onReceive(nc(.toggleAIPanel)) { _ in appState.toggleAIPanel() }
             .onReceive(nc(.openSnippetPicker)) { _ in appState.openTool(.snippets) }
+            .onReceive(nc(.toggleBroadcastInput)) { _ in appState.toggleBroadcastSyncInput() }
+            .onReceive(nc(.toggleBroadcastBar)) { _ in appState.toggleBroadcastCommandBar() }
             .onReceive(nc(.openBatchExecution)) { _ in
                 if appState.canUsePersistedServerTools {
                     batchExecutionVisible = true
@@ -255,6 +260,10 @@ struct MainView: View {
 
                     SessionToolOverlayView(appState: appState, mode: .floating)
                 }
+                if broadcastState.commandBarVisible && !appState.allBroadcastTargets.isEmpty {
+                    Divider()
+                    BroadcastCommandBarView(appState: appState)
+                }
                 StatusBarView(appState: appState)
             }
 
@@ -379,6 +388,15 @@ struct MainView: View {
                     appState: appState
                 )
                 .id(tab.id)
+                .overlay(
+                    Group {
+                        if appState.isChannelBroadcastTargeted(tab.sessionId) {
+                            Rectangle()
+                                .strokeBorder(Color.orange.opacity(0.75), lineWidth: 1.5)
+                        }
+                    }
+                    .allowsHitTesting(false)
+                )
                 if tab.id == tabState.activeTabId {
                     tabBanners(tab)
                 }

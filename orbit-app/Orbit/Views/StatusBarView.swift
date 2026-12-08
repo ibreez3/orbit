@@ -3,10 +3,12 @@ import SwiftUI
 struct StatusBarView: View {
     let appState: AppState
     @EnvironmentObject private var tabState: TabState
+    @EnvironmentObject private var broadcastState: BroadcastState
     @ObservedObject private var keyBindings = KeyBindings.shared
 
     var body: some View {
         let context = appState.activeSessionContext
+        let broadcastCount = appState.resolvedBroadcastTargets.count
 
         HStack(spacing: 8) {
             if activeSessionCount > 0 {
@@ -16,6 +18,50 @@ struct StatusBarView: View {
                 Text("已连接 \(activeSessionCount) 个会话")
                     .lineLimit(1)
                     .accessibilityIdentifier("statusBarSummary")
+
+                Divider()
+                    .frame(height: 10)
+
+                Button(action: { appState.toggleBroadcastCommandBar() }) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "paperplane")
+                            .font(.system(size: 10))
+                        Text("群发命令")
+                    }
+                    .foregroundStyle(broadcastState.commandBarVisible ? Color.accentColor : .secondary)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(broadcastState.commandBarVisible ? Color.accentColor.opacity(0.12) : Color.clear)
+                    .clipShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .help("多会话群发命令栏 (\(keyBindings.binding(for: "toggleBroadcastBar").displayString))")
+                .accessibilityIdentifier("statusBarBroadcastBarButton")
+
+                Button(action: { appState.toggleBroadcastSyncInput() }) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "antenna.radiowaves.left.and.right")
+                            .font(.system(size: 10))
+                        if broadcastState.syncInputEnabled {
+                            Text("同步输入中 · \(broadcastCount) 个会话")
+                                .fontWeight(.medium)
+                        } else {
+                            Text("同步输入")
+                        }
+                    }
+                    .foregroundStyle(broadcastState.syncInputEnabled ? Color.orange : .secondary)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(broadcastState.syncInputEnabled ? Color.orange.opacity(0.15) : Color.clear)
+                    .clipShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .help(
+                    broadcastState.syncInputEnabled
+                        ? "点击关闭实时同步输入 (\(keyBindings.binding(for: "toggleBroadcastInput").displayString))"
+                        : "开启实时同步输入，键入将同步到多个会话 (\(keyBindings.binding(for: "toggleBroadcastInput").displayString))"
+                )
+                .accessibilityIdentifier("statusBarSyncInputButton")
             }
 
             Spacer()

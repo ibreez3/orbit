@@ -3,6 +3,7 @@ import SwiftUI
 struct TabBarView: View {
     let appState: AppState
     @EnvironmentObject var tabState: TabState
+    @EnvironmentObject var broadcastState: BroadcastState
     @State private var hoveredTabId: String? = nil
 
     var body: some View {
@@ -74,12 +75,19 @@ struct TabBarView: View {
         let showClose = isActive || isHovered
         let showSftp = isHovered && tab.type == .terminal
         let showDot = tab.type == .terminal || tab.type == .sftp || tab.type == .monitor
+        let isBroadcastTargeted = appState.isTabBroadcastTargeted(tab.id)
 
         return HStack(spacing: 5) {
             if showDot {
                 Circle()
                     .fill(connectionColor(tab))
                     .frame(width: 6, height: 6)
+            }
+            if isBroadcastTargeted {
+                Image(systemName: "antenna.radiowaves.left.and.right")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(Color.orange)
+                    .help("同步输入广播中")
             }
             Text(tab.title)
                 .font(.system(size: 12))

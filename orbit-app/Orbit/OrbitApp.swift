@@ -195,6 +195,24 @@ struct OrbitCommands: Commands {
                 keyEquivalent(for: "shrinkPane"),
                 modifiers: eventModifiers(for: "shrinkPane")
             )
+
+            Divider()
+
+            Button("切换实时同步输入") {
+                NotificationCenter.default.post(name: .toggleBroadcastInput, object: nil)
+            }
+            .keyboardShortcut(
+                keyEquivalent(for: "toggleBroadcastInput"),
+                modifiers: eventModifiers(for: "toggleBroadcastInput")
+            )
+
+            Button("切换群发命令栏") {
+                NotificationCenter.default.post(name: .toggleBroadcastBar, object: nil)
+            }
+            .keyboardShortcut(
+                keyEquivalent(for: "toggleBroadcastBar"),
+                modifiers: eventModifiers(for: "toggleBroadcastBar")
+            )
         }
     }
 
@@ -245,6 +263,8 @@ extension Notification.Name {
     static let reconnectSession = Notification.Name("reconnectSession")
     static let openSnippetPicker = Notification.Name("openSnippetPicker")
     static let toggleAIPanel = Notification.Name("toggleAIPanel")
+    static let toggleBroadcastInput = Notification.Name("toggleBroadcastInput")
+    static let toggleBroadcastBar = Notification.Name("toggleBroadcastBar")
     static let openBatchExecution = Notification.Name("openBatchExecution")
     static let askAI = Notification.Name("askAI")
 }

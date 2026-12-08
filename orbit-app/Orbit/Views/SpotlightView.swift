@@ -54,34 +54,54 @@ struct SpotlightView: View {
     }
 
     private var actions: [(title: String, icon: String, action: () -> Void)] {
-        [
-            ("添加服务器", "plus.circle", {
+        var list: [(title: String, icon: String, action: () -> Void)] = []
+        if !appState.allBroadcastTargets.isEmpty {
+            list.append((
+                title: appState.broadcastState.commandBarVisible ? "收起群发命令栏" : "打开群发命令栏（多会话发送）",
+                icon: "paperplane",
+                action: {
+                    appState.closeSpotlight()
+                    appState.toggleBroadcastCommandBar()
+                }
+            ))
+            list.append((
+                title: appState.broadcastState.syncInputEnabled ? "关闭实时同步输入" : "开启实时同步输入（广播键入）",
+                icon: "antenna.radiowaves.left.and.right",
+                action: {
+                    appState.closeSpotlight()
+                    appState.toggleBroadcastSyncInput()
+                }
+            ))
+        }
+        list.append(contentsOf: [
+            (title: "添加服务器", icon: "plus.circle", action: {
                 appState.closeSpotlight()
                 appState.openDialog()
             }),
-            ("从 SSH Config 导入…", "doc.text.magnifyingglass", {
+            (title: "从 SSH Config 导入…", icon: "doc.text.magnifyingglass", action: {
                 appState.closeSpotlight()
                 appState.uiState.sshConfigImportOpen = true
             }),
-            ("添加数据库连接", "cylinder", {
+            (title: "添加数据库连接", icon: "cylinder", action: {
                 appState.closeSpotlight()
                 appState.openDatabaseConnectionDialog()
             }),
-            ("新建凭据组", "key.badge.plus", {
+            (title: "新建凭据组", icon: "key.badge.plus", action: {
                 appState.closeSpotlight()
                 appState.openCgDialog()
             }),
-            ("打开设置", "gearshape", {
+            (title: "打开设置", icon: "gearshape", action: {
                 appState.closeSpotlight()
                 SettingsWindowController.shared.open(with: appState)
             }),
-            ("切换主题", "circle.lefthalf.filled", {
+            (title: "切换主题", icon: "circle.lefthalf.filled", action: {
                 let themes = AppTheme.allCases
                 let index = themes.firstIndex(of: appState.theme) ?? -1
                 appState.setTheme(themes[(index + 1) % themes.count])
                 appState.closeSpotlight()
             })
-        ]
+        ])
+        return list
     }
 
     private var searchField: some View {
