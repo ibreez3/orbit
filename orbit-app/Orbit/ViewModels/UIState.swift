@@ -72,6 +72,7 @@ final class UIState: ObservableObject {
     @Published var assetTreeSearchQuery = ""
     @Published var selectedServerSystemView: ServerSystemView = .all
     @Published var selectedServerTagId: String?
+    @Published var homeShowingAllServers = false
     @Published var recentServers: [String] = []
     @Published var alertMessage: String?
     @Published var alertTitle: String = ""

@@ -45,20 +45,24 @@ struct TabBarView: View {
         }
 
         let isConnected = tab.sessionId != nil
+        if isConnected {
+            return AnyView(EmptyView())
+        }
         return AnyView(
             HStack(spacing: 4) {
                 Circle()
-                    .fill(isConnected ? Color.green : Color.orange)
-                    .frame(width: 8, height: 8)
-                if !isConnected {
-                    Text("离线")
-                        .font(.system(size: 10))
-                        .foregroundStyle(.orange)
-                }
+                    .fill(Color.orange)
+                    .frame(width: 7, height: 7)
+                Text("离线")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(.orange)
             }
-            .help(isConnected ? "\(tab.serverName) 已连接" : "\(tab.serverName) 未连接")
-            .accessibilityLabel(isConnected ? "\(tab.serverName) 已连接" : "\(tab.serverName) 未连接")
-            .frame(width: isConnected ? 28 : nil, height: 28)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3)
+            .background(Color.orange.opacity(0.1))
+            .clipShape(Capsule())
+            .help("\(tab.serverName) 未连接")
+            .accessibilityLabel("\(tab.serverName) 未连接")
         )
     }
 
@@ -90,7 +94,7 @@ struct TabBarView: View {
                     Image(systemName: "folder")
                         .font(.system(size: 9))
                         .foregroundStyle(.secondary)
-                        .frame(width: 28, height: 28)
+                        .frame(width: 18, height: 18)
                         .background(Color.primary.opacity(0.06))
                         .clipShape(Circle())
                 }
@@ -104,7 +108,7 @@ struct TabBarView: View {
                     Image(systemName: "xmark")
                         .font(.system(size: 8, weight: .bold))
                         .foregroundStyle(.secondary)
-                        .frame(width: 28, height: 28)
+                        .frame(width: 18, height: 18)
                         .background(Color.primary.opacity(0.08))
                         .clipShape(Circle())
                 }
