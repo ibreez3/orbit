@@ -1,11 +1,11 @@
 {
-  "version": "0.1.5",
-  "notes": "### macOS\n关闭 SSH 终端时，确认框会直接显示服务器名称，方便在多个会话之间核对即将断开的连接。弹窗沿用退出确认框的半透明面板和按钮样式。\n\n### 安装与更新\nmacOS Apple Silicon 用户可下载本页的 DMG。由于更新签名公钥已轮换，仍在使用 v0.0.8 或更早版本的用户需要手动安装一次，之后即可继续使用自动更新。\n\nWindows 安装包同步更新到 v0.1.5。本次界面调整仅适用于 macOS。",
-  "pub_date": "2026-11-25T08:22:14.739252+00:00",
+  "version": "0.1.7",
+  "notes": "## 新增功能\n\n- **AI / Agent 敏感凭据自动脱敏**：在 Rust 核心层默认开启敏感信息自动脱敏（支持 PEM 私钥、URL 凭据、Bearer Token、常见 API Token 与敏感键值），覆盖 Agent 异步任务流、持久 Shell、只读数据库 Agent 查询与内置 AI 助手，并提供脱敏计数审计与关闭风险提示。\n- **`~/.ssh/config` 主机与跳板机一键导入**：支持两步「预览 → 导入」流程、First-Match-Wins 匹配、递归 `Include`、通配与排除规则、`IdentityFile` 自动探测，以及多跳 `ProxyJump` 跳板机依赖关联；更新已有主机时保留原有敏感凭据。\n- **终端 OSC 7 目录联动与原生 SFTP 安全远程编辑器**：SFTP 抽屉可实时跟随终端当前目录；远程文本编辑器切换为原生 `ssh2::Sftp` 实现，支持 SHA-256 远端冲突检测、保留权限的同目录原子保存、多窗口编辑（macOS）、行号、查找替换（`⌘F`）与跳转行（`⌘L`）。\n- **动态 SOCKS5 (`-D`) 与远程 (`-R`) 端口转发**：SQLite 持久化管理 `-L` / `-R` / `-D` 隧道规则，内置仅监听环回地址的 RFC 1928 SOCKS5 代理、会话级隧道面板、实时连接与流量统计，以及 `FollowSession` 会话结束自动清理。\n- **加密离线备份 (`.hostwrenbak`) 与 WebDAV / S3 跨设备同步**：支持 `ORBSYNC1` 加密备份包（PBKDF2-HMAC-SHA256 600k + AES-256-GCM + AAD）以及 WebDAV / AWS S3 SigV4 跨设备资产同步（单调 LWW + 90 天墓碑删除合并）。\n\n## 改进与说明\n\n- macOS 与 Windows 同步升级至 `v0.1.7`（macOS build `23`），对齐本地打包脚本与 `Hostwren.app` / `orbit.key` 文档。\n- **升级提示**：旧版本（≤ v0.0.8）因 Sparkle 公钥轮换仍需手动下载安装一次，之后可正常使用应用内自动更新。",
+  "pub_date": "2026-12-07T07:39:27.995210+00:00",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUemFEM1NVMm1rZVRJWWk5U1QrLzV4cjNzdndJZmk4Y25jeHVpT2NIK0xROTZZMXRaaGNZaXV3MTV2bG15WVdYREg2QkpScU9tYSsyRXorM01sVGFEL2VZZng5Qk1iN1E4PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk1NTk0OTI5CWZpbGU6T3JiaXRfMC4xLjVfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjAuMS41CnpQaDJzOUI0T2Zmc0J0K0J4NFREbVdhcytScSswSysrekM4WVFGNmVQcVdVbG0yWFBXRDUrR2E5Q3pFQnc0MXEzM3lSTndEMEE2Mk9CaDZRUFUzWEJnPT0K",
-      "url": "https://github.com/ibreez3/orbit/releases/download/v0.1.5/Orbit-v0.1.5-Windows-x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUemFEM1NVMm1rZVZFa1YwYmFmNmNsdlROQ2NSalU1ZFk3c1JqcGxrWkNqTW5rakh3eWJqb2hFWHdKbm9DdHNiV1FMYUFlNklRcTQ3M2VVLzNnTWY1WWwzRkh5TjJ6NVFRPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NjI5MTYyCWZpbGU6T3JiaXRfMC4xLjdfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjAuMS43CktKT3NWdmdzV1I3Zm5EdStmWEovUjJoRzBzeUFTSlErTXJZRFdRYmZtUUN5V1I4WFk0c1FtQUlaMlhjUkJmTFdpdHVMRlN2cUFNUGZlYkZLQkNZZ0RRPT0K",
+      "url": "https://github.com/ibreez3/orbit/releases/download/v0.1.7/Orbit-v0.1.7-Windows-x64-setup.exe"
     }
   }
 }

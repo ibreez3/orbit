@@ -6,6 +6,7 @@ struct SessionTunnelView: View {
     let appState: AppState
     let serverId: String?
     let ownerSession: String?
+    var showHeaderTitle: Bool = true
 
     @State private var rules: [OrbitBridge.TunnelRule] = []
     @State private var activeById: [String: OrbitBridge.TunnelRuntimeStatus] = [:]
@@ -24,14 +25,21 @@ struct SessionTunnelView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("SSH 隧道与 SOCKS5 代理")
-                    .font(.system(size: 12, weight: .semibold))
+                if showHeaderTitle {
+                    Text("SSH 隧道与 SOCKS5 代理")
+                        .font(.system(size: 12, weight: .semibold))
+                } else {
+                    Text("支持 -L 本地 / -R 远程 / -D SOCKS5")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
                 Spacer()
                 Button(action: { showCreateForm.toggle() }) {
                     Label(showCreateForm ? "收起" : "新建隧道", systemImage: showCreateForm ? "chevron.up" : "plus")
                         .font(.system(size: 11))
                 }
                 .buttonStyle(.bordered)
+                .controlSize(.small)
             }
 
             if showCreateForm {

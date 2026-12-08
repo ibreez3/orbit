@@ -103,12 +103,17 @@ struct SftpView: View {
     }
 
     private var toolbar: some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text("文件").font(.system(size: compact ? 14 : 20, weight: .semibold))
-                if !compact {
+        HStack(spacing: 10) {
+            if !compact {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("文件").font(.system(size: 20, weight: .semibold))
                     Text("\(tab.serverName) · SFTP").font(.system(size: 12)).foregroundStyle(.secondary)
                 }
+            } else {
+                Toggle("跟随终端目录", isOn: $drawerState.followTerminalDirectory)
+                    .toggleStyle(.checkbox)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
             }
             Spacer()
             Menu {
@@ -121,10 +126,12 @@ struct SftpView: View {
                 .help("文件操作")
             Button(action: handleUpload) { Label("上传文件", systemImage: "arrow.up.doc") }
                 .buttonStyle(.borderedProminent)
+                .controlSize(compact ? .small : .regular)
                 .disabled(path.isEmpty)
                 .accessibilityIdentifier("sftpUploadButton")
         }
-        .padding(compact ? 10 : 18)
+        .padding(.horizontal, compact ? 10 : 18)
+        .padding(.vertical, compact ? 8 : 14)
     }
 
     private var navigationBar: some View {

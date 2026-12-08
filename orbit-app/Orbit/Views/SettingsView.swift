@@ -1,42 +1,65 @@
 import SwiftUI
 
-// MARK: - Settings Category
+enum SettingsSection: String, CaseIterable, Identifiable {
+    case workbench = "工作台"
+    case network = "连接与网络"
+    case ai = "AI 与 Agent"
+    case tools = "扩展工具"
+    case system = "数据与系统"
+
+    var id: String { rawValue }
+
+    var categories: [SettingsCategory] {
+        switch self {
+        case .workbench:
+            return [.appearance, .terminal, .keybindings, .keywords]
+        case .network:
+            return [.connection, .portForwarding]
+        case .ai:
+            return [.ai, .agent]
+        case .tools:
+            return [.monitor, .database]
+        case .system:
+            return [.sync, .exportImport, .about]
+        }
+    }
+}
 
 enum SettingsCategory: String, CaseIterable, Identifiable {
     case appearance = "外观"
     case terminal = "终端"
     case keybindings = "快捷键"
     case keywords = "关键词高亮"
+    case connection = "连接"
+    case portForwarding = "端口转发"
     case ai = "AI 助手"
     case agent = "AI Agent"
-    case connection = "连接"
     case monitor = "监控"
     case database = "数据库"
-    case exportImport = "导入导出"
     case sync = "备份与同步"
-    case portForwarding = "端口转发"
+    case exportImport = "导入导出"
+    case about = "关于"
 
     var id: String { rawValue }
 
     var icon: String {
         switch self {
-        case .appearance:    return "paintpalette"
-        case .terminal:      return "apple.terminal"
-        case .keybindings:   return "keyboard"
-        case .keywords:      return "text.word.spacing"
-        case .ai:            return "sparkles"
-        case .agent:         return "cpu"
-        case .connection:    return "network"
-        case .monitor:       return "gauge.with.dots.needle.33percent"
-        case .database:      return "cylinder"
-        case .exportImport:  return "arrow.triangle.pull"
-        case .sync:          return "icloud.and.arrow.up"
+        case .appearance:     return "paintpalette"
+        case .terminal:       return "apple.terminal"
+        case .keybindings:    return "keyboard"
+        case .keywords:       return "text.word.spacing"
+        case .connection:     return "network"
         case .portForwarding: return "point.topleft.down.to.point.bottomright.curvepath"
+        case .ai:             return "sparkles"
+        case .agent:          return "cpu"
+        case .monitor:        return "gauge.with.dots.needle.33percent"
+        case .database:       return "cylinder"
+        case .sync:           return "icloud.and.arrow.up"
+        case .exportImport:   return "arrow.triangle.pull"
+        case .about:          return "info.circle"
         }
     }
 }
-
-// MARK: - Settings View
 
 struct SettingsView: View {
     let appState: AppState
@@ -45,7 +68,7 @@ struct SettingsView: View {
     var body: some View {
         HStack(spacing: 0) {
             sidebar
-                .frame(width: 170)
+                .frame(width: 192)
             Divider()
             contentArea
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -55,45 +78,68 @@ struct SettingsView: View {
     }
 
     private var sidebar: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            ForEach(SettingsCategory.allCases) { category in
-                Button(action: { selectedCategory = category }) {
-                    Label(category.rawValue, systemImage: category.icon)
-                        .font(.system(size: 13))
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 5)
-                        .background(
-                            selectedCategory == category
-                                ? Color.primary.opacity(0.08)
-                                : Color.clear
-                        )
-                        .clipShape(RoundedRectangle(cornerRadius: 5))
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                ForEach(SettingsSection.allCases) { section in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(section.rawValue)
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 10)
+                            .padding(.bottom, 2)
+
+                        ForEach(section.categories) { category in
+                            let isSelected = selectedCategory == category
+                            Button(action: { selectedCategory = category }) {
+                                HStack(spacing: 8) {
+                                    Image(systemName: category.icon)
+                                        .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
+                                        .frame(width: 16, alignment: .center)
+                                        .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
+                                    Text(category.rawValue)
+                                        .font(.system(size: 12.5, weight: isSelected ? .medium : .regular))
+                                        .foregroundStyle(isSelected ? Color.accentColor : Color.primary)
+                                    Spacer(minLength: 0)
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(
+                                    isSelected
+                                        ? Color.accentColor.opacity(0.14)
+                                        : Color.clear
+                                )
+                                .clipShape(RoundedRectangle(cornerRadius: 6))
+                                .contentShape(RoundedRectangle(cornerRadius: 6))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(category.rawValue)
+                            .accessibilityAddTraits(isSelected ? .isSelected : [])
+                        }
+                    }
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(category.rawValue)
-                .accessibilityAddTraits(selectedCategory == category ? .isSelected : [])
             }
-            Spacer()
+            .padding(.horizontal, 10)
+            .padding(.vertical, 12)
         }
-        .padding(8)
+        .background(Color.primary.opacity(0.02))
     }
 
     @ViewBuilder
     private var contentArea: some View {
         switch selectedCategory {
-        case .appearance:    AppearancePane(appState: appState)
-        case .terminal:      TerminalPane()
-        case .keybindings:   KeybindingsPane()
-        case .keywords:      KeywordsPane(appState: appState)
-        case .ai:            AIPane(appState: appState)
-        case .agent:         AgentPane(appState: appState)
-        case .connection:    ConnectionPane(appState: appState)
-        case .monitor:       MonitorPane()
-        case .database:      DatabasePane()
-        case .exportImport:  ExportImportPane(appState: appState)
-        case .sync:          SyncSettingsView(appState: appState)
+        case .appearance:     AppearancePane(appState: appState)
+        case .terminal:       TerminalPane()
+        case .keybindings:    KeybindingsPane()
+        case .keywords:       KeywordsPane(appState: appState)
+        case .connection:     ConnectionPane(appState: appState)
         case .portForwarding: PortForwardingPane(appState: appState)
+        case .ai:             AIPane(appState: appState)
+        case .agent:          AgentPane(appState: appState)
+        case .monitor:        MonitorPane()
+        case .database:       DatabasePane()
+        case .sync:           SyncSettingsView(appState: appState)
+        case .exportImport:   ExportImportPane(appState: appState)
+        case .about:          AboutSettingsPane()
         }
     }
 }
@@ -185,7 +231,7 @@ private struct TerminalPane: View {
 
                         SettingsToggle("字体连字", isOn: $fontLigatures, identifier: "fontLigaturesToggle")
 
-                        Text(" sunyang  ~/dev  23:19  ABC abc 012")
+                        Text("user@host ~/workspace  ABC abc 012  => != ->")
                             .font(.custom(fontFamily, size: fontSize))
                             .lineLimit(1)
                             .foregroundStyle(.secondary)
@@ -410,9 +456,9 @@ private struct KeywordsPane: View {
                 }
 
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("自定义关键词请在 UserDefaults \"keywordHighlights\" 中配置正则模式与颜色")
+                    Text("自定义关键词可在 UserDefaults \"keywordHighlights\" 中配置正则模式与颜色")
                         .font(.system(size: 11))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(.secondary)
 
                     Button("恢复默认关键词") {
                         themeState.keywordHighlights = KeywordHighlight.defaults
@@ -440,72 +486,67 @@ private struct AIPane: View {
                 SettingsHeader("AI 助手", "接入 OpenAI 兼容接口辅助排障")
 
                 SettingsGroup("基本设置") {
-                    VStack(alignment: .leading, spacing: 10) {
-                        LabeledRow("启用 AI 面板") {
-                            Toggle("", isOn: Binding(
-                                get: { aiState.aiConfig.enabled },
-                                set: {
-                                    aiState.aiConfig.enabled = $0
-                                    appState.saveAIConfig()
-                                    appState.applyAIEnabledSetting()
+                    SettingsToggle(
+                        "启用 AI 面板",
+                        isOn: Binding(
+                            get: { aiState.aiConfig.enabled },
+                            set: {
+                                aiState.aiConfig.enabled = $0
+                                appState.saveAIConfig()
+                                appState.applyAIEnabledSetting()
+                            }
+                        ),
+                        identifier: "aiEnabledToggle"
+                    )
+                    Divider()
+                    SettingsToggle(
+                        "发送上下文前自动脱敏",
+                        subtitle: "发往外部模型前自动遮蔽终端输出中的私钥、连接密码与 API Token。",
+                        isOn: Binding(
+                            get: { aiChatRedactSecrets },
+                            set: { newValue in
+                                if !newValue {
+                                    showDisableAIRedactionAlert = true
+                                } else {
+                                    aiChatRedactSecrets = true
                                 }
-                            ))
-                            .toggleStyle(.switch)
-                            .accessibilityIdentifier("aiEnabledToggle")
-                        }
-                        LabeledRow("发送上下文前自动脱敏") {
-                            Toggle("", isOn: Binding(
-                                get: { aiChatRedactSecrets },
-                                set: { newValue in
-                                    if !newValue {
-                                        showDisableAIRedactionAlert = true
-                                    } else {
-                                        aiChatRedactSecrets = true
-                                    }
-                                }
-                            ))
-                            .toggleStyle(.switch)
-                            .accessibilityIdentifier("aiChatRedactSecretsToggle")
-                        }
-                        Text("发往外部模型前自动遮蔽终端输出中的私钥、连接密码与 API Token。")
-                            .font(.system(size: 10))
-                            .foregroundStyle(.tertiary)
-                    }
+                            }
+                        ),
+                        identifier: "aiChatRedactSecretsToggle"
+                    )
                 }
 
                 SettingsGroup("连接配置") {
-                    VStack(alignment: .leading, spacing: 10) {
-                        LabeledRow("API 地址") {
-                            TextField("https://api.openai.com/v1", text: Binding(
-                                get: { aiState.aiConfig.endpoint },
-                                set: { aiState.aiConfig.endpoint = $0; appState.saveAIConfig() }
-                            ))
-                            .textFieldStyle(.roundedBorder)
-                            .font(.system(size: 12))
-                            .frame(width: 260)
-                        }
-                        LabeledRow("API Key") {
-                            SecureField("sk-...", text: Binding(
-                                get: { aiState.aiConfig.apiKey },
-                                set: { aiState.aiConfig.apiKey = $0; appState.saveAIConfig() }
-                            ))
-                            .textFieldStyle(.roundedBorder)
-                            .font(.system(size: 12))
-                            .frame(width: 260)
-                        }
-                        LabeledRow("模型") {
-                            TextField("gpt-4o", text: Binding(
-                                get: { aiState.aiConfig.model },
-                                set: { aiState.aiConfig.model = $0; appState.saveAIConfig() }
-                            ))
-                            .textFieldStyle(.roundedBorder)
-                            .font(.system(size: 12))
-                            .frame(width: 160)
-                        }
+                    LabeledRow("API 地址") {
+                        TextField("https://api.openai.com/v1", text: Binding(
+                            get: { aiState.aiConfig.endpoint },
+                            set: { aiState.aiConfig.endpoint = $0; appState.saveAIConfig() }
+                        ))
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 12))
+                        .frame(maxWidth: 300)
                     }
-                    Text("支持 OpenAI、DeepSeek、Qwen、Kimi、ollama 等兼容接口")
-                        .font(.system(size: 10))
-                        .foregroundStyle(.tertiary)
+                    LabeledRow("API Key") {
+                        SecureField("sk-...", text: Binding(
+                            get: { aiState.aiConfig.apiKey },
+                            set: { aiState.aiConfig.apiKey = $0; appState.saveAIConfig() }
+                        ))
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 12))
+                        .frame(maxWidth: 300)
+                    }
+                    LabeledRow("模型") {
+                        TextField("gpt-4o", text: Binding(
+                            get: { aiState.aiConfig.model },
+                            set: { aiState.aiConfig.model = $0; appState.saveAIConfig() }
+                        ))
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 12))
+                        .frame(maxWidth: 300)
+                    }
+                    Text("支持 OpenAI、DeepSeek、Qwen、Kimi、Ollama 等兼容接口")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
                         .padding(.top, 2)
                 }
             }
@@ -557,18 +598,15 @@ private struct ConnectionPane: View {
                 }
 
                 SettingsGroup("心跳保活") {
-                    VStack(alignment: .leading, spacing: 10) {
-                        LabeledRow("心跳间隔") {
-                            Slider(value: $sshKeepaliveInterval, in: 0...300, step: 10).frame(width: 160)
-                            Text(sshKeepaliveInterval == 0 ? "关闭" : "\(Int(sshKeepaliveInterval))s")
-                                .font(.system(.body, design: .monospaced))
-                                .foregroundStyle(.secondary)
-                        }
+                    LabeledRow("心跳间隔") {
+                        Slider(value: $sshKeepaliveInterval, in: 0...300, step: 10).frame(width: 160)
+                        Text(sshKeepaliveInterval == 0 ? "关闭" : "\(Int(sshKeepaliveInterval))s")
+                            .font(.system(.body, design: .monospaced))
+                            .foregroundStyle(.secondary)
                     }
                     Text("0 表示关闭心跳，设置为每 N 秒发送一次 keepalive 包")
-                        .font(.system(size: 10))
-                        .foregroundStyle(.tertiary)
-                        .padding(.top, 2)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
                 }
             }
             .padding(24)
@@ -600,48 +638,39 @@ private struct MonitorPane: View {
                 SettingsHeader("监控", "资源监控采集配置")
 
                 SettingsGroup("采集频率") {
-                    VStack(alignment: .leading, spacing: 10) {
-                        LabeledRow("刷新间隔") {
-                            Slider(value: $monitorRefreshInterval, in: 1...10, step: 1).frame(width: 160)
-                            Text("\(Int(monitorRefreshInterval))s")
-                                .font(.system(.body, design: .monospaced))
-                                .foregroundStyle(.secondary)
-                        }
+                    LabeledRow("刷新间隔") {
+                        Slider(value: $monitorRefreshInterval, in: 1...10, step: 1).frame(width: 160)
+                        Text("\(Int(monitorRefreshInterval))s")
+                            .font(.system(.body, design: .monospaced))
+                            .foregroundStyle(.secondary)
                     }
                     Text("设置 CPU / 内存 / 磁盘 / 网络数据的采集间隔")
-                        .font(.system(size: 10))
-                        .foregroundStyle(.tertiary)
-                        .padding(.top, 2)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
                 }
 
                 SettingsGroup("告警阈值") {
-                    VStack(alignment: .leading, spacing: 10) {
-                        LabeledRow("磁盘告警") {
-                            Slider(value: $monitorDiskThreshold, in: 50...99, step: 1).frame(width: 160)
-                            Text("\(Int(monitorDiskThreshold))%")
-                                .font(.system(.body, design: .monospaced))
-                                .foregroundStyle(monitorDiskThreshold >= 90 ? .red : .secondary)
-                        }
+                    LabeledRow("磁盘告警") {
+                        Slider(value: $monitorDiskThreshold, in: 50...99, step: 1).frame(width: 160)
+                        Text("\(Int(monitorDiskThreshold))%")
+                            .font(.system(.body, design: .monospaced))
+                            .foregroundStyle(monitorDiskThreshold >= 90 ? .red : .secondary)
                     }
                     Text("磁盘使用率超过该值时高亮提示")
-                        .font(.system(size: 10))
-                        .foregroundStyle(.tertiary)
-                        .padding(.top, 2)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
                 }
 
                 SettingsGroup("趋势图") {
-                    VStack(alignment: .leading, spacing: 10) {
-                        LabeledRow("保留数据点") {
-                            Slider(value: $monitorHistoryPoints, in: 10...300, step: 10).frame(width: 160)
-                            Text("\(Int(monitorHistoryPoints))")
-                                .font(.system(.body, design: .monospaced))
-                                .foregroundStyle(.secondary)
-                        }
+                    LabeledRow("保留数据点") {
+                        Slider(value: $monitorHistoryPoints, in: 10...300, step: 10).frame(width: 160)
+                        Text("\(Int(monitorHistoryPoints))")
+                            .font(.system(.body, design: .monospaced))
+                            .foregroundStyle(.secondary)
                     }
                     Text("趋势图中保留的历史数据点数量")
-                        .font(.system(size: 10))
-                        .foregroundStyle(.tertiary)
-                        .padding(.top, 2)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
                 }
             }
             .padding(24)
@@ -660,34 +689,33 @@ private struct DatabasePane: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                SettingsHeader("数据库", "SQLite 查询默认值")
+                SettingsHeader("数据库", "数据库连接查询默认值与只读保护")
 
                 SettingsGroup("查询设置") {
-                    VStack(alignment: .leading, spacing: 10) {
-                        SettingsToggle("自动添加 LIMIT", isOn: $dbAutoLimit, identifier: "dbAutoLimitToggle")
-                        if dbAutoLimit {
-                            LabeledRow("默认 LIMIT") {
-                                Slider(value: $dbDefaultLimit, in: 10...1000, step: 10).frame(width: 160)
-                                Text("\(Int(dbDefaultLimit))")
-                                    .font(.system(.body, design: .monospaced))
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                        LabeledRow("查询超时") {
-                            Slider(value: $dbQueryTimeout, in: 5...120, step: 5).frame(width: 160)
-                            Text("\(Int(dbQueryTimeout))s")
+                    SettingsToggle("自动添加 LIMIT", isOn: $dbAutoLimit, identifier: "dbAutoLimitToggle")
+                    if dbAutoLimit {
+                        LabeledRow("默认 LIMIT") {
+                            Slider(value: $dbDefaultLimit, in: 10...1000, step: 10).frame(width: 160)
+                            Text("\(Int(dbDefaultLimit))")
                                 .font(.system(.body, design: .monospaced))
                                 .foregroundStyle(.secondary)
                         }
                     }
+                    LabeledRow("查询超时") {
+                        Slider(value: $dbQueryTimeout, in: 5...120, step: 5).frame(width: 160)
+                        Text("\(Int(dbQueryTimeout))s")
+                            .font(.system(.body, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                    }
                 }
 
                 SettingsGroup("安全") {
-                    SettingsToggle("所有数据库连接只读", isOn: $dbReadOnlyMode, identifier: "dbReadOnlyToggle")
-                    Text("开启后，所有连接的表数据均为只读。SQL 查询始终只读。")
-                        .font(.system(size: 10))
-                        .foregroundStyle(.tertiary)
-                        .padding(.top, 2)
+                    SettingsToggle(
+                        "所有数据库连接只读",
+                        subtitle: "开启后，所有连接的表数据均为只读。SQL 查询始终受只读策略保护。",
+                        isOn: $dbReadOnlyMode,
+                        identifier: "dbReadOnlyToggle"
+                    )
                 }
             }
             .padding(24)
@@ -760,8 +788,8 @@ private struct ExportImportPane: View {
                                 ? "同名主机将被跳过，不覆盖已有配置"
                                 : "同名主机将被新配置覆盖"
                             )
-                            .font(.system(size: 10))
-                            .foregroundStyle(.tertiary)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
                         }
 
                         HStack {
@@ -833,16 +861,19 @@ private struct ExportImportPane: View {
 
 // MARK: - Shared Components
 
-private struct SettingsHeader: View {
+struct SettingsHeader: View {
     let title: String
     let subtitle: String
     init(_ title: String, _ subtitle: String) {
         self.title = title; self.subtitle = subtitle
     }
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 3) {
             Text(title).font(.system(size: 18, weight: .semibold))
-            Text(subtitle).font(.system(size: 12)).foregroundStyle(.secondary)
+            Text(subtitle)
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .padding(.bottom, 4)
     }
@@ -860,27 +891,37 @@ struct SettingsGroup<Content: View>: View {
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(.secondary)
                 .textCase(.uppercase)
-            content()
-                .padding(12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.primary.opacity(0.03))
-                .clipShape(RoundedRectangle(cornerRadius: 8))
+            VStack(alignment: .leading, spacing: 10) {
+                content()
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.primary.opacity(0.03))
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .overlay(
+                RoundedRectangle(cornerRadius: 8)
+                    .stroke(Color.primary.opacity(0.06), lineWidth: 1)
+            )
         }
     }
 }
 
 private struct LabeledRow<Content: View>: View {
     let label: String
+    let labelWidth: CGFloat
     @ViewBuilder let content: () -> Content
-    init(_ label: String, @ViewBuilder content: @escaping () -> Content) {
-        self.label = label; self.content = content
+    init(_ label: String, labelWidth: CGFloat = 112, @ViewBuilder content: @escaping () -> Content) {
+        self.label = label
+        self.labelWidth = labelWidth
+        self.content = content
     }
     var body: some View {
-        HStack {
+        HStack(alignment: .center, spacing: 12) {
             Text(label)
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
-                .frame(width: 100, alignment: .leading)
+                .font(.system(size: 12.5))
+                .foregroundStyle(.primary.opacity(0.85))
+                .frame(width: labelWidth, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
             content()
         }
     }
@@ -888,32 +929,48 @@ private struct LabeledRow<Content: View>: View {
 
 private struct SettingsToggle: View {
     let label: String
+    let subtitle: String?
     let identifier: String?
     @Binding var isOn: Bool
-    init(_ label: String, isOn: Binding<Bool>, identifier: String? = nil) {
+    init(_ label: String, subtitle: String? = nil, isOn: Binding<Bool>, identifier: String? = nil) {
         self.label = label
+        self.subtitle = subtitle
         self.identifier = identifier
         self._isOn = isOn
     }
     var body: some View {
-        HStack {
-            Text(label).font(.system(size: 12)).foregroundStyle(.secondary)
-            Spacer()
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(label)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(.primary)
+                if let subtitle, !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 8)
             Toggle("", isOn: $isOn)
+                .labelsHidden()
                 .toggleStyle(.switch)
                 .accessibilityIdentifier(identifier ?? label)
         }
-        .frame(height: 24)
+        .frame(minHeight: 24)
     }
 }
-
-// MARK: - Port Forwarding Pane
 
 private struct PortForwardingPane: View {
     let appState: AppState
     @EnvironmentObject var inventoryState: InventoryState
+    @State private var tunnelRules: [OrbitBridge.TunnelRule] = []
+    @State private var activeTunnels: [String: OrbitBridge.TunnelRuntimeStatus] = [:]
+    @State private var tunnelError: String?
     @State private var showAddSheet = false
     @State private var newServerId: String = ""
+    @State private var newName: String = ""
+    @State private var newKind: String = "local"
     @State private var newLocalPort: String = "8080"
     @State private var newRemoteHost: String = "127.0.0.1"
     @State private var newRemotePort: String = "80"
@@ -921,36 +978,110 @@ private struct PortForwardingPane: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                SettingsHeader("端口转发", "管理本地端口到远端服务的 SSH 隧道 (ssh -L)")
+                SettingsHeader("端口转发", "管理本地转发 (-L)、远程转发 (-R) 与 SOCKS5 动态代理 (-D)")
 
-                SettingsGroup("转发规则") {
-                    if inventoryState.portForwardRules.isEmpty {
-                        Text("暂无线口转发规则")
+                SettingsGroup("SSH 隧道规则") {
+                    if let tunnelError {
+                        Text(tunnelError)
                             .font(.system(size: 11))
-                            .foregroundStyle(.tertiary)
-                            .padding(.vertical, 8)
+                            .foregroundStyle(.red)
+                    }
+
+                    if tunnelRules.isEmpty {
+                        Text("暂无端口转发规则")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                            .padding(.vertical, 6)
                     } else {
+                        VStack(alignment: .leading, spacing: 8) {
+                            ForEach(tunnelRules) { rule in
+                                tunnelRuleRow(rule)
+                            }
+                        }
+                    }
+
+                    Button(action: { showAddSheet = true }) {
+                        Label("新增隧道规则", systemImage: "plus")
+                            .font(.system(size: 12, weight: .medium))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(inventoryState.servers.isEmpty)
+                    .padding(.top, 2)
+                }
+
+                if !inventoryState.portForwardRules.isEmpty {
+                    SettingsGroup("会话本地转发") {
                         VStack(alignment: .leading, spacing: 6) {
                             ForEach(inventoryState.portForwardRules) { rule in
                                 portForwardRow(rule)
                             }
                         }
                     }
-
-                    Button(action: { showAddSheet = true }) {
-                        Label("新增规则", systemImage: "plus")
-                            .font(.system(size: 11))
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.blue)
-                    .padding(.top, 4)
                 }
             }
             .padding(24)
         }
+        .onAppear { reloadTunnels() }
         .sheet(isPresented: $showAddSheet) {
             addRuleSheet
         }
+    }
+
+    private func tunnelRuleRow(_ rule: OrbitBridge.TunnelRule) -> some View {
+        let serverName = inventoryState.servers.first(where: { $0.id == rule.serverId })?.name ?? rule.serverId
+        let runtime = activeTunnels[rule.id]
+        let isRunning = runtime != nil
+        let port = runtime?.actualBindPort ?? rule.bindPort
+
+        return HStack(spacing: 10) {
+            Circle()
+                .fill(isRunning ? Color.green : Color.secondary.opacity(0.45))
+                .frame(width: 7, height: 7)
+
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(rule.name)
+                        .font(.system(size: 12, weight: .medium))
+                    Text(tunnelKindLabel(rule.kind))
+                        .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(Color.accentColor.opacity(0.14))
+                        .foregroundStyle(Color.accentColor)
+                        .clipShape(RoundedRectangle(cornerRadius: 4))
+                    Text(serverName)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                }
+                Text(tunnelRoute(rule, actualPort: port))
+                    .font(.system(size: 10.5, design: .monospaced))
+                    .foregroundStyle(.secondary)
+            }
+
+            Spacer()
+
+            Button(isRunning ? "停止" : "启动") {
+                if isRunning {
+                    OrbitBridge.shared.stopTunnel(ruleId: rule.id)
+                    refreshActiveTunnels()
+                } else {
+                    startTunnel(rule)
+                }
+            }
+            .controlSize(.small)
+
+            Button(action: { deleteTunnel(rule) }) {
+                Image(systemName: "trash")
+                    .font(.system(size: 11))
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+            .help("删除规则")
+        }
+        .padding(8)
+        .background(Color.primary.opacity(0.03))
+        .clipShape(RoundedRectangle(cornerRadius: 6))
     }
 
     private func portForwardRow(_ rule: PortForwardRule) -> some View {
@@ -964,101 +1095,315 @@ private struct PortForwardingPane: View {
                 Text(rule.description)
                     .font(.system(size: 11, design: .monospaced))
                 Text(serverName)
-                    .font(.system(size: 9))
-                    .foregroundStyle(.tertiary)
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
             }
 
             Spacer()
 
             if rule.enabled {
                 Button("关闭") { appState.stopPortForward(rule) }
-                    .font(.system(size: 10))
+                    .font(.system(size: 11))
                     .buttonStyle(.plain)
                     .foregroundStyle(.orange)
             } else {
                 Button("开启") { appState.startPortForward(rule) }
-                    .font(.system(size: 10))
+                    .font(.system(size: 11))
                     .buttonStyle(.plain)
                     .foregroundStyle(.green)
             }
 
             Button(action: { appState.removePortForwardRule(rule) }) {
                 Image(systemName: "trash")
-                    .font(.system(size: 10))
+                    .font(.system(size: 11))
             }
             .buttonStyle(.plain)
             .foregroundStyle(.red)
         }
-        .padding(6)
+        .padding(8)
         .background(Color.primary.opacity(0.03))
-        .clipShape(RoundedRectangle(cornerRadius: 4))
+        .clipShape(RoundedRectangle(cornerRadius: 6))
     }
 
     private var addRuleSheet: some View {
-        VStack(spacing: 12) {
-            Text("新增端口转发规则")
-                .font(.system(size: 14, weight: .semibold))
-                .padding(.top, 12)
+        VStack(alignment: .leading, spacing: 14) {
+            Text("新增隧道规则")
+                .font(.system(size: 15, weight: .semibold))
 
-            VStack(alignment: .leading, spacing: 6) {
-                Text("服务器").font(.system(size: 10)).foregroundStyle(.secondary)
-                Picker("", selection: $newServerId) {
-                    Text("请选择").tag("")
-                    ForEach(inventoryState.servers, id: \.id) { s in
-                        Text(s.name).tag(s.id)
+            Picker("类型", selection: $newKind) {
+                Text("本地转发 (-L)").tag("local")
+                Text("远程转发 (-R)").tag("remote")
+                Text("SOCKS5 (-D)").tag("dynamic_socks5")
+            }
+            .pickerStyle(.segmented)
+
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("服务器").font(.system(size: 11)).foregroundStyle(.secondary)
+                    Picker("", selection: $newServerId) {
+                        Text("请选择").tag("")
+                        ForEach(inventoryState.servers, id: \.id) { s in
+                            Text(s.name).tag(s.id)
+                        }
                     }
+                    .labelsHidden()
+                    .frame(maxWidth: .infinity)
+                }
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("规则名称").font(.system(size: 11)).foregroundStyle(.secondary)
+                    TextField("可选，自动生成", text: $newName)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 12))
                 }
             }
 
-            HStack(spacing: 8) {
+            HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("本地端口").font(.system(size: 10)).foregroundStyle(.secondary)
-                    TextField("8080", text: $newLocalPort)
+                    Text(newKind == "remote" ? "远端监听端口" : "本地监听端口")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                    TextField(newKind == "dynamic_socks5" ? "1080" : "8080", text: $newLocalPort)
                         .textFieldStyle(.roundedBorder)
-                        .font(.system(size: 12))
-                        .frame(width: 100)
+                        .font(.system(size: 12, design: .monospaced))
+                        .frame(width: 110)
                 }
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("远端地址").font(.system(size: 10)).foregroundStyle(.secondary)
-                    TextField("127.0.0.1", text: $newRemoteHost)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.system(size: 12))
-                        .frame(width: 140)
-                }
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("远端端口").font(.system(size: 10)).foregroundStyle(.secondary)
-                    TextField("80", text: $newRemotePort)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.system(size: 12))
-                        .frame(width: 80)
+
+                if newKind != "dynamic_socks5" {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(newKind == "remote" ? "本地目标地址" : "远端目标地址")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                        TextField("127.0.0.1", text: $newRemoteHost)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 12, design: .monospaced))
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("目标端口").font(.system(size: 11)).foregroundStyle(.secondary)
+                        TextField("80", text: $newRemotePort)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 12, design: .monospaced))
+                            .frame(width: 84)
+                    }
                 }
             }
 
             HStack {
                 Spacer()
                 Button("取消") { showAddSheet = false }
-                    .font(.system(size: 12))
-                Button("添加") {
-                    guard !newServerId.isEmpty,
-                          let localPort = UInt16(newLocalPort),
-                          !newRemoteHost.isEmpty,
-                          let remotePort = UInt16(newRemotePort) else { return }
-                    appState.addPortForwardRule(
-                        serverId: newServerId,
-                        localPort: localPort,
-                        remoteHost: newRemoteHost,
-                        remotePort: remotePort
-                    )
-                    showAddSheet = false
-                    newServerId = ""
-                }
-                .font(.system(size: 12, weight: .semibold))
-                .disabled(newServerId.isEmpty)
+                Button("添加") { saveNewTunnel() }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(newServerId.isEmpty)
             }
-            .padding(.bottom, 12)
         }
-        .padding(.horizontal, 24)
-        .frame(width: 420, height: 260)
+        .padding(20)
+        .frame(width: 440)
+    }
+
+    private func tunnelKindLabel(_ kind: String) -> String {
+        switch kind {
+        case "dynamic_socks5": return "-D SOCKS5"
+        case "remote": return "-R 远程"
+        default: return "-L 本地"
+        }
+    }
+
+    private func tunnelRoute(_ rule: OrbitBridge.TunnelRule, actualPort: UInt16) -> String {
+        switch rule.kind {
+        case "dynamic_socks5":
+            return "socks5h://\(rule.bindHost):\(actualPort)"
+        case "remote":
+            return "远端 \(rule.bindHost):\(actualPort) → 本地 \(rule.targetHost):\(rule.targetPort)"
+        default:
+            return "本地 \(rule.bindHost):\(actualPort) → 远端 \(rule.targetHost):\(rule.targetPort)"
+        }
+    }
+
+    private func reloadTunnels() {
+        do {
+            tunnelRules = try OrbitBridge.shared.listTunnelRules(serverId: nil)
+            refreshActiveTunnels()
+            tunnelError = nil
+        } catch {
+            tunnelError = error.localizedDescription
+        }
+    }
+
+    private func refreshActiveTunnels() {
+        let active = OrbitBridge.shared.listActiveTunnels()
+        activeTunnels = Dictionary(uniqueKeysWithValues: active.map { ($0.id, $0) })
+    }
+
+    private func saveNewTunnel() {
+        guard !newServerId.isEmpty,
+              let bindPort = UInt16(newLocalPort.trimmingCharacters(in: .whitespaces)) else { return }
+        let targetPort = UInt16(newRemotePort.trimmingCharacters(in: .whitespaces)) ?? 0
+        if newKind != "dynamic_socks5", (newRemoteHost.trimmingCharacters(in: .whitespaces).isEmpty || targetPort == 0) {
+            return
+        }
+        let displayName = newName.trimmingCharacters(in: .whitespaces).isEmpty
+            ? (newKind == "dynamic_socks5" ? "SOCKS5 :\(bindPort)" : "\(tunnelKindLabel(newKind)) :\(bindPort)")
+            : newName.trimmingCharacters(in: .whitespaces)
+        let input = OrbitBridge.TunnelRuleInput(
+            id: nil,
+            name: displayName,
+            serverId: newServerId,
+            kind: newKind,
+            bindHost: "127.0.0.1",
+            bindPort: bindPort,
+            targetHost: newKind == "dynamic_socks5" ? "" : newRemoteHost.trimmingCharacters(in: .whitespaces),
+            targetPort: newKind == "dynamic_socks5" ? 0 : targetPort,
+            lifecycle: "manual"
+        )
+        do {
+            _ = try OrbitBridge.shared.saveTunnelRule(input)
+            showAddSheet = false
+            newName = ""
+            reloadTunnels()
+        } catch {
+            tunnelError = error.localizedDescription
+        }
+    }
+
+    private func startTunnel(_ rule: OrbitBridge.TunnelRule) {
+        tunnelError = nil
+        DispatchQueue.global(qos: .userInitiated).async {
+            do {
+                _ = try OrbitBridge.shared.startTunnel(ruleId: rule.id, ownerSession: nil)
+                DispatchQueue.main.async { refreshActiveTunnels() }
+            } catch {
+                DispatchQueue.main.async { tunnelError = error.localizedDescription }
+            }
+        }
+    }
+
+    private func deleteTunnel(_ rule: OrbitBridge.TunnelRule) {
+        do {
+            try OrbitBridge.shared.deleteTunnelRule(id: rule.id)
+            reloadTunnels()
+        } catch {
+            tunnelError = error.localizedDescription
+        }
+    }
+}
+
+private struct AboutSettingsPane: View {
+    @ObservedObject private var updateManager = UpdateManager.shared
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                SettingsHeader("关于", "应用版本、更新渠道与自动检查")
+
+                SettingsGroup("应用信息") {
+                    HStack(spacing: 14) {
+                        Group {
+                            if let icon = NSApp.applicationIconImage {
+                                Image(nsImage: icon).resizable()
+                            } else {
+                                Image(systemName: "terminal").resizable().scaledToFit()
+                            }
+                        }
+                        .frame(width: 52, height: 52)
+
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Hostwren")
+                                .font(.system(size: 16, weight: .semibold))
+                            Text("原生 macOS SSH 与服务器工作台")
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                            Text(updateManager.currentVersion.displayText)
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+
+                SettingsGroup("软件更新") {
+                    HStack(spacing: 8) {
+                        statusIcon
+                        Text(updateManager.status.statusText)
+                            .font(.system(size: 12.5))
+                        Spacer()
+                        updateButton
+                            .disabled(
+                                updateManager.isDisabledForTesting
+                                    || !updateManager.canCheckForUpdates
+                                    || updateManager.status == .checking
+                            )
+                    }
+
+                    Divider()
+
+                    SettingsToggle(
+                        "启动时自动检查更新",
+                        subtitle: "更新渠道：稳定版 · 上次检查：\(lastCheckText)",
+                        isOn: Binding(
+                            get: { updateManager.automaticallyChecksForUpdates },
+                            set: { updateManager.setAutomaticallyChecksForUpdates($0) }
+                        ),
+                        identifier: "settingsAutoCheckUpdateToggle"
+                    )
+                    .disabled(updateManager.isDisabledForTesting)
+                }
+
+                if case .updateAvailable(let update) = updateManager.status,
+                   let notes = update.notes,
+                   !notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    SettingsGroup("更新说明") {
+                        ReleaseNotesView(markdown: notes)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        if let url = update.fullNotesURL ?? update.releasePageURL {
+                            Link("查看完整更新说明", destination: url)
+                                .font(.system(size: 11))
+                        }
+                    }
+                }
+            }
+            .padding(24)
+        }
+    }
+
+    @ViewBuilder
+    private var updateButton: some View {
+        if case .updateAvailable(let update) = updateManager.status {
+            Button("安装更新 \(update.displayVersion)") {
+                updateManager.checkForUpdates()
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+        } else {
+            Button(updateManager.status == .checking ? "正在检查…" : "检查更新") {
+                updateManager.checkForUpdateInformation()
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+        }
+    }
+
+    @ViewBuilder
+    private var statusIcon: some View {
+        switch updateManager.status {
+        case .checking:
+            ProgressView().controlSize(.small)
+        case .updateAvailable:
+            Image(systemName: "arrow.down.circle.fill").foregroundStyle(Color.accentColor)
+        case .upToDate:
+            Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+        case .failed:
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red)
+        case .newerThanFeed:
+            Image(systemName: "info.circle.fill").foregroundStyle(.secondary)
+        case .disabled:
+            Image(systemName: "gearshape").foregroundStyle(.secondary)
+        case .idle:
+            Image(systemName: "clock").foregroundStyle(.secondary)
+        }
+    }
+
+    private var lastCheckText: String {
+        guard let date = updateManager.lastCheckDate else { return "从未" }
+        return DateFormatter.localizedString(from: date, dateStyle: .medium, timeStyle: .short)
     }
 }
 

@@ -7,15 +7,32 @@ struct RecentConnectionsView: View {
     @EnvironmentObject var uiState: UIState
 
     var body: some View {
+        let items = displayedRows
+
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("最近连接")
+            HStack(spacing: 8) {
+                Text(sectionTitle)
                     .font(.system(size: 13, weight: .semibold))
 
                 Spacer()
 
-                if !rows.isEmpty {
-                    Button("查看全部") {
+                if uiState.selectedServerTagId != nil {
+                    Button("清除筛选") {
+                        uiState.selectedServerTagId = nil
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color.accentColor)
+                } else if uiState.homeShowingAllServers {
+                    Button("返回最近连接") {
+                        uiState.homeShowingAllServers = false
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color.accentColor)
+                } else if !inventoryState.servers.isEmpty {
+                    Button("查看全部 (\(inventoryState.servers.count))") {
+                        uiState.homeShowingAllServers = true
                         appState.selectServerSystemView(.all)
                     }
                     .buttonStyle(.plain)
@@ -25,8 +42,8 @@ struct RecentConnectionsView: View {
             }
             .frame(height: 24)
 
-            if rows.isEmpty {
-                Text("暂无连接记录")
+            if items.isEmpty {
+                Text(emptyMessage)
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, minHeight: 88)
@@ -34,7 +51,7 @@ struct RecentConnectionsView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 8))
             } else {
                 VStack(spacing: 0) {
-                    ForEach(Array(rows.prefix(8).enumerated()), id: \.element.id) { index, row in
+                    ForEach(Array(items.enumerated()), id: \.element.id) { index, row in
                         RecentConnectionRowView(
                             row: row,
                             label: organizationLabel(for: row.server),
@@ -42,7 +59,7 @@ struct RecentConnectionsView: View {
                             appState: appState
                         )
 
-                        if index < min(rows.count, 8) - 1 {
+                        if index < items.count - 1 {
                             Divider()
                                 .padding(.leading, 34)
                         }
@@ -51,6 +68,57 @@ struct RecentConnectionsView: View {
                 .background(Color.primary.opacity(0.025))
                 .clipShape(RoundedRectangle(cornerRadius: 8))
             }
+        }
+    }
+
+    private var activeTag: ServerTag? {
+        guard let tagId = uiState.selectedServerTagId else { return nil }
+        return appState.serverOrganization.tags.first(where: { $0.id == tagId })
+    }
+
+    private var sectionTitle: String {
+        if let tag = activeTag {
+            return "标签：\(tag.name)"
+        }
+        if uiState.homeShowingAllServers {
+            return "全部服务器 (\(inventoryState.servers.count))"
+        }
+        return "最近连接"
+    }
+
+    private var emptyMessage: String {
+        if activeTag != nil { return "该标签下暂无服务器" }
+        if uiState.homeShowingAllServers { return "暂无服务器，点击下方「添加服务器」开始" }
+        return "暂无连接记录"
+    }
+
+    private var displayedRows: [RecentConnectionRow] {
+        if let tag = activeTag {
+            let serverIds = Set(
+                appState.serverOrganization.tag_links
+                    .filter { $0.tag_id == tag.id }
+                    .map(\.server_id)
+            )
+            let filtered = inventoryState.servers.filter { serverIds.contains($0.id) }
+            return allServerRows(from: filtered)
+        }
+        if uiState.homeShowingAllServers {
+            return allServerRows(from: inventoryState.servers)
+        }
+        return Array(rows.prefix(8))
+    }
+
+    private func allServerRows(from servers: [Server]) -> [RecentConnectionRow] {
+        let sorted = servers.sorted { lhs, rhs in
+            if lhs.is_pinned != rhs.is_pinned { return lhs.is_pinned && !rhs.is_pinned }
+            return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
+        }
+        return sorted.map { server in
+            RecentConnectionProjector.row(
+                server: server,
+                activeServerIds: activeServerIds,
+                isLegacy: server.last_attempted_at == nil
+            )
         }
     }
 
@@ -142,6 +210,24 @@ private struct RecentConnectionRowView: View {
                 }
 
                 Spacer(minLength: 12)
+
+                if row.status == .failed {
+                    Text("上次连接失败")
+                        .font(.system(size: 9.5, weight: .medium))
+                        .foregroundStyle(.red)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color.red.opacity(0.1))
+                        .clipShape(Capsule())
+                } else if row.status == .active {
+                    Text("已连接")
+                        .font(.system(size: 9.5, weight: .medium))
+                        .foregroundStyle(.green)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color.green.opacity(0.12))
+                        .clipShape(Capsule())
+                }
 
                 Text(row.relativeTime)
                     .font(.system(size: 10))

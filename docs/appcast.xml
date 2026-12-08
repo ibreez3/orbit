@@ -7,20 +7,25 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <description>Orbit macOS stable updates</description>
     <language>zh-CN</language>
     <item>
-      <title>Orbit 0.1.5</title>
-      <description sparkle:format="markdown"><![CDATA[### macOS
-关闭 SSH 终端时，确认框会直接显示服务器名称，方便在多个会话之间核对即将断开的连接。弹窗沿用退出确认框的半透明面板和按钮样式。
+      <title>Orbit 0.1.7</title>
+      <description sparkle:format="markdown"><![CDATA[## 新增功能
 
-### 安装与更新
-macOS Apple Silicon 用户可下载本页的 DMG。由于更新签名公钥已轮换，仍在使用 v0.0.8 或更早版本的用户需要手动安装一次，之后即可继续使用自动更新。
+- **AI / Agent 敏感凭据自动脱敏**：在 Rust 核心层默认开启敏感信息自动脱敏（支持 PEM 私钥、URL 凭据、Bearer Token、常见 API Token 与敏感键值），覆盖 Agent 异步任务流、持久 Shell、只读数据库 Agent 查询与内置 AI 助手，并提供脱敏计数审计与关闭风险提示。
+- **`~/.ssh/config` 主机与跳板机一键导入**：支持两步「预览 → 导入」流程、First-Match-Wins 匹配、递归 `Include`、通配与排除规则、`IdentityFile` 自动探测，以及多跳 `ProxyJump` 跳板机依赖关联；更新已有主机时保留原有敏感凭据。
+- **终端 OSC 7 目录联动与原生 SFTP 安全远程编辑器**：SFTP 抽屉可实时跟随终端当前目录；远程文本编辑器切换为原生 `ssh2::Sftp` 实现，支持 SHA-256 远端冲突检测、保留权限的同目录原子保存、多窗口编辑（macOS）、行号、查找替换（`⌘F`）与跳转行（`⌘L`）。
+- **动态 SOCKS5 (`-D`) 与远程 (`-R`) 端口转发**：SQLite 持久化管理 `-L` / `-R` / `-D` 隧道规则，内置仅监听环回地址的 RFC 1928 SOCKS5 代理、会话级隧道面板、实时连接与流量统计，以及 `FollowSession` 会话结束自动清理。
+- **加密离线备份 (`.hostwrenbak`) 与 WebDAV / S3 跨设备同步**：支持 `ORBSYNC1` 加密备份包（PBKDF2-HMAC-SHA256 600k + AES-256-GCM + AAD）以及 WebDAV / AWS S3 SigV4 跨设备资产同步（单调 LWW + 90 天墓碑删除合并）。
 
-Windows 安装包同步更新到 v0.1.5。本次界面调整仅适用于 macOS。]]></description>
-      <sparkle:fullReleaseNotesLink>https://github.com/ibreez3/orbit/releases/tag/v0.1.5</sparkle:fullReleaseNotesLink>
-      <pubDate>Wed, 25 Nov 2026 08:16:52 +0000</pubDate>
-      <enclosure url="https://github.com/ibreez3/orbit/releases/download/v0.1.5/Orbit-v0.1.5-AppleSilicon.dmg" sparkle:version="21" sparkle:shortVersionString="0.1.5" sparkle:minimumSystemVersion="13.0" sparkle:edSignature="Q0IYJfw0TsHVAd3yOQFv8U2KOE73e8g1rHKAAy5SPl7o59gLQe7Z4XrQK0X5FaSyZmZxBAYIULBOorkDuJvvBg==" length="16465525" type="application/x-apple-diskimage"></enclosure>
+## 改进与说明
+
+- macOS 与 Windows 同步升级至 `v0.1.7`（macOS build `23`），对齐本地打包脚本与 `Hostwren.app` / `orbit.key` 文档。
+- **升级提示**：旧版本（≤ v0.0.8）因 Sparkle 公钥轮换仍需手动下载安装一次，之后可正常使用应用内自动更新。]]></description>
+      <sparkle:fullReleaseNotesLink>https://github.com/ibreez3/orbit/releases/tag/v0.1.7</sparkle:fullReleaseNotesLink>
+      <pubDate>Mon, 07 Dec 2026 07:34:22 +0000</pubDate>
+      <enclosure url="https://github.com/ibreez3/orbit/releases/download/v0.1.7/Orbit-v0.1.7-AppleSilicon.dmg" sparkle:version="23" sparkle:shortVersionString="0.1.7" sparkle:minimumSystemVersion="13.0" sparkle:edSignature="TYj22oEfbbNUF/5cBOyY3lMXPTcQITHV7qXXHXc8sAKzdiE3Ce0GHiy+m0718kxW41BPl0ncIXZ9bm9q8UTmAQ==" length="17080231" type="application/x-apple-diskimage"></enclosure>
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: DNJa0Nkw3g+5eVclg6JxcA7Z0XKKaDa8W64V7vtO9t9h1uBdA40wX7je6uHHMw4CKgXKbdvfVixEzMJdQhI5Dw==
-length: 1775
+edSignature: zNHmNW9pRhoL6oziyNse715JkbJxk8Eg6kQc4UgtmsVUQAU519y6U0FnbpZanJdevfBGeaJpWAAFeqtj32dhBQ==
+length: 3104
 -->
