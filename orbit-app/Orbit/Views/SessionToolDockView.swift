@@ -20,8 +20,8 @@ struct SessionToolDockView: View {
 
         }
         .padding(.vertical, 10)
-        .frame(width: 52)
-        .background(Color.black.opacity(0.16))
+        .frame(width: 48)
+        .background(Color(NSColor.controlBackgroundColor))
     }
 
     private func dockButton(_ tool: SessionTool, symbol: String, title: String) -> some View {
@@ -31,19 +31,21 @@ struct SessionToolDockView: View {
         return Button(action: {
             if tool == .ai {
                 appState.toggleAIDrawerForCurrentContext()
+            } else if isActive {
+                appState.closeOverlayTool()
             } else {
                 appState.openTool(tool)
             }
         }) {
             Image(systemName: symbol)
                 .font(.system(size: 14, weight: .semibold))
-                .frame(width: 36, height: 36)
-                .background(isActive ? Color.accentColor.opacity(0.18) : Color.clear)
+                .frame(width: 34, height: 34)
+                .background(isActive ? Color.accentColor.opacity(0.15) : Color.clear)
                 .clipShape(RoundedRectangle(cornerRadius: 8))
         }
         .buttonStyle(.plain)
         .disabled(disabledReason != nil)
-        .foregroundStyle(disabledReason == nil ? (isActive ? Color.accentColor : Color.secondary) : Color.secondary.opacity(0.35))
+        .foregroundStyle(disabledReason == nil ? (isActive ? Color.accentColor : Color.secondary) : Color.secondary.opacity(0.32))
         .help(disabledReason ?? title)
         .accessibilityLabel(title)
         .accessibilityIdentifier("dock-\(tool.rawValue)")

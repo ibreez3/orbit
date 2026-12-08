@@ -94,12 +94,25 @@ struct ServerTreeSection: View {
                 .font(.system(size: 12, weight: .semibold))
             Spacer()
             Button {
+                appState.openDialog()
+            } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: 11, weight: .medium))
+                    .frame(width: 22, height: 22)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+            .help("添加服务器")
+            .accessibilityLabel("添加服务器")
+            Button {
                 beginCreatingFolder(parentId: nil)
             } label: {
                 Image(systemName: "folder.badge.plus")
-                    .frame(width: 28, height: 28)
+                    .font(.system(size: 11))
+                    .frame(width: 22, height: 22)
             }
             .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
             .help("新建一级目录")
             .accessibilityLabel("新建一级目录")
             Text("\(inventoryState.servers.count)")
@@ -119,6 +132,7 @@ struct ServerTreeSection: View {
         VStack(spacing: 0) {
             ForEach(projection.visibleSystemViews, id: \.rawValue) { view in
                 Button {
+                    uiState.homeShowingAllServers = (view == .all)
                     appState.selectServerSystemView(view)
                 } label: {
                     HStack(spacing: 8) {

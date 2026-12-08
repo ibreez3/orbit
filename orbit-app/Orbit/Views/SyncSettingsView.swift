@@ -26,29 +26,24 @@ struct SyncSettingsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("加密备份与跨设备同步")
-                        .font(.system(size: 16, weight: .semibold))
-                    Text("使用独立同步主口令在本机通过 PBKDF2-HMAC-SHA256 + AES-256-GCM 端到端加密后传输。窗口布局、Agent 会话和本机主机指纹不会上传。")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                }
+                SettingsHeader(
+                    "备份与同步",
+                    "使用独立同步主口令在本机通过 PBKDF2-HMAC-SHA256 + AES-256-GCM 端到端加密后传输。窗口布局、Agent 会话和本机主机指纹不会上传。"
+                )
 
                 SettingsGroup("离线加密备份 (.hostwrenbak)") {
-                    VStack(alignment: .leading, spacing: 10) {
-                        SecureField("输入加密备份口令（不会保存到磁盘）", text: $backupPassphrase)
-                            .textFieldStyle(.roundedBorder)
-                            .font(.system(size: 12))
-                        HStack(spacing: 10) {
-                            Button("导出加密备份…") { exportBackup() }
-                                .disabled(busy || backupPassphrase.isEmpty)
-                            Button("从加密备份恢复…") { importBackup() }
-                                .disabled(busy || backupPassphrase.isEmpty)
-                        }
-                        Text("包含服务器、凭据组、目录标签、数据库连接、隧道规则与命令片段；恢复时按记录级时间戳与墓碑无损合并。")
-                            .font(.system(size: 10))
-                            .foregroundStyle(.tertiary)
+                    SecureField("输入加密备份口令（不会保存到磁盘）", text: $backupPassphrase)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 12))
+                    HStack(spacing: 10) {
+                        Button("导出加密备份…") { exportBackup() }
+                            .disabled(busy || backupPassphrase.isEmpty)
+                        Button("从加密备份恢复…") { importBackup() }
+                            .disabled(busy || backupPassphrase.isEmpty)
                     }
+                    Text("包含服务器、凭据组、目录标签、数据库连接、隧道规则与命令片段；恢复时按记录级时间戳与墓碑无损合并。")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
                 }
 
                 SettingsGroup("WebDAV / S3 跨设备同步") {

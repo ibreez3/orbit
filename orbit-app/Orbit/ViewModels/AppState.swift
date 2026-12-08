@@ -1532,7 +1532,7 @@ class AppState: ObservableObject {
         }
     }
 
-    func openTool(_ tool: SessionTool, presentation: ToolPresentation = .floating) {
+    func openTool(_ tool: SessionTool, presentation: ToolPresentation? = nil) {
         let context = activeSessionContext
         guard canOpenTool(tool, in: context) == nil else { return }
 
@@ -1542,13 +1542,22 @@ class AppState: ObservableObject {
             return
         }
 
-        activeTool = BoundToolState(tool: tool, presentation: presentation, boundContext: context)
+        let resolvedPresentation = presentation ?? (activeTool?.tool != .ai ? activeTool?.presentation : nil) ?? .floating
+        activeTool = BoundToolState(tool: tool, presentation: resolvedPresentation, boundContext: context)
     }
 
-    func closeOverlayTool() {
-        if activeTool?.tool != .ai {
-            activeTool = nil
+    func toggleOverlayToolPin() {
+        guard var current = activeTool, current.tool != .ai else { return }
+        current.presentation = current.presentation == .pinned ? .floating : .pinned
+        activeTool = current
+    }
+
+    func closeOverlayTool(onlyFloating: Bool = false) {
+        guard let current = activeTool, current.tool != .ai else { return }
+        if onlyFloating && current.presentation == .pinned {
+            return
         }
+        activeTool = nil
     }
 
     func toggleAIDrawerForCurrentContext() {

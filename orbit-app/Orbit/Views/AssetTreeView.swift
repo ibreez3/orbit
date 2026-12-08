@@ -34,7 +34,7 @@ struct AssetTreeView: View {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 11))
                     .foregroundStyle(.tertiary)
-                TextField("搜索资产...", text: $uiState.assetTreeSearchQuery)
+                TextField("筛选左侧资产...", text: $uiState.assetTreeSearchQuery)
                     .textFieldStyle(.plain)
                     .font(.system(size: 12))
                     .accessibilityLabel("搜索资产")

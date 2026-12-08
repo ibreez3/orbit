@@ -20,6 +20,8 @@ struct AgentPane: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
+                SettingsHeader("AI Agent", "管理本机 MCP / CLI Agent 接入权限、服务器暴露与只读数据库访问")
+
                 SettingsGroup("网关状态") {
                     VStack(alignment: .leading, spacing: 8) {
                         HStack(spacing: 8) {
