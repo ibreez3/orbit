@@ -2992,6 +2992,33 @@ class AppState: ObservableObject {
         }
     }
 
+    func updateMessageInCurrentSession(_ message: AIChatMessage, shouldSave: Bool = false) {
+        let serverId = currentServerId
+        let tabId = currentActiveTabId
+        guard let sessionId = activeAISessionId[tabId],
+              var sessions = aiSessions[serverId],
+              let sIdx = sessions.firstIndex(where: { $0.id == sessionId }),
+              let mIdx = sessions[sIdx].messages.firstIndex(where: { $0.id == message.id }) else { return }
+        sessions[sIdx].messages[mIdx] = message
+        sessions[sIdx].updatedAt = Date()
+        aiSessions[serverId] = sessions
+        if shouldSave {
+            saveAISessions(serverId: serverId)
+        }
+    }
+
+    func createNewAISessionForCurrentTab() {
+        let serverId = currentServerId
+        let tabId = currentActiveTabId
+        let session = AISession.create(serverId: serverId)
+        if aiSessions[serverId] == nil {
+            aiSessions[serverId] = []
+        }
+        aiSessions[serverId]?.insert(session, at: 0)
+        activeAISessionId[tabId] = session.id
+        saveAISessions(serverId: serverId)
+    }
+
     func clearCurrentSessionMessages() {
         let serverId = currentServerId
         let tabId = currentActiveTabId
@@ -3138,7 +3165,7 @@ class AppState: ObservableObject {
 
     func loadAIPanelWidth() {
         let w = UserDefaults.standard.double(forKey: "aiPanelWidth")
-        if w >= 160 && w <= 600 { aiPanelWidth = w }
+        if w >= 300 && w <= 760 { aiPanelWidth = w }
     }
 
     func saveAIPanelWidth(_ width: CGFloat) {
@@ -3247,61 +3274,326 @@ class AppState: ObservableObject {
         return f
     }()
 
-    // MARK: - Command Safety Whitelist
+    enum CommandClassification: Equatable {
+        case safeReadOnly
+        case requiresApproval(reason: String)
+        case highRisk(reason: String)
+
+        var isSafeReadOnly: Bool {
+            if case .safeReadOnly = self { return true }
+            return false
+        }
+
+        var isHighRisk: Bool {
+            if case .highRisk = self { return true }
+            return false
+        }
+
+        var reason: String? {
+            switch self {
+            case .safeReadOnly: return nil
+            case .requiresApproval(let r), .highRisk(let r): return r
+            }
+        }
+    }
 
     struct CommandSafety {
-        static let safePrefixes: [String] = [
-            "ls ", "cat ", "head ", "tail ", "less ", "file ", "stat ", "du ",
-            "grep ", "awk ", "sed -n", "wc ", "sort ", "uniq ", "cut ", "tr ",
-            "ps ", "top -bn", "htop -n", "free ", "df ", "uptime", "uname", "hostname", "whoami", "id ",
-            "ping -c", "curl -I", "wget --spider", "ss -tlnp", "ss -tuln",
-            "netstat ", "ip addr show", "ip a ", "nslookup ", "dig ",
-            "systemctl status", "journalctl ", "service ", "pgrep ", "pidof ",
-            "lsof -p", "dmesg", "last ", "lastlog",
-            "echo ", "printf ", "pwd", "env ", "printenv", "which ", "whereis", "type ",
-            "find ", "locate ", "dpkg -l", "rpm -q", "pip list",
-            "docker ps", "docker images", "docker inspect", "docker logs",
+        static let safeCommandNames: Set<String> = [
+            "ls", "ll", "cat", "head", "tail", "less", "more", "file", "stat", "du", "df",
+            "grep", "egrep", "fgrep", "rg", "awk", "wc", "sort", "uniq", "cut", "tr", "column",
+            "ps", "nproc", "lscpu", "lsblk", "lspci", "lsusb", "lsmem", "free", "uptime",
+            "uname", "hostname", "hostnamectl", "whoami", "id", "pwd", "env", "printenv",
+            "which", "whereis", "type", "command", "echo", "printf", "date", "cal",
+            "dmesg", "last", "lastlog", "who", "w", "users", "pgrep", "pidof", "lsof",
+            "ss", "netstat", "ip", "ifconfig", "route", "arp", "ping", "traceroute", "tracepath",
+            "mtr", "dig", "nslookup", "host", "vmstat", "iostat", "mpstat", "pidstat", "sar",
+            "journalctl", "ulimit", "sysctl", "lsmod", "modinfo", "timedatectl",
+            "dpkg", "rpm", "uname", "readlink", "realpath", "basename", "dirname", "test", "[",
+            "sleep", "true", "false", "seq", "expr", "bc", "md5sum", "sha256sum", "cksum",
+            "zcat", "zgrep", "strings", "xxd", "hexdump", "top", "htop", "iotop",
         ]
 
-        static let dangerousPatterns: [String] = [
-            "rm ", "mv ", "cp ", "chmod ", "chown ",
-            "kill ", "pkill", "killall",
-            "systemctl start", "systemctl stop", "systemctl restart",
-            "systemctl enable", "systemctl disable", "systemctl mask",
-            "apt install", "apt remove", "apt purge", "apt-get",
-            "yum install", "yum remove", "dnf install", "dnf remove",
-            "brew install", "brew uninstall", "pip install", "pip uninstall",
-            "npm install -g", "npm uninstall -g",
-            "dd ", "mkfs", "fdisk", "parted",
-            "shutdown", "reboot", "halt", "poweroff",
-            "> ", ">>",
+        static let dangerousPatterns: [(pattern: String, reason: String)] = [
+            ("rm ", "删除文件或目录 (rm)"),
+            ("rm\t", "删除文件或目录 (rm)"),
+            ("mkfs", "格式化文件系统 (mkfs)"),
+            ("dd ", "底层磁盘写入 (dd)"),
+            ("fdisk", "磁盘分区修改 (fdisk)"),
+            ("parted", "磁盘分区修改 (parted)"),
+            ("shutdown", "关机操作 (shutdown)"),
+            ("reboot", "重启系统 (reboot)"),
+            ("halt", "停机操作 (halt)"),
+            ("poweroff", "断电操作 (poweroff)"),
+            ("init 0", "系统关机 (init 0)"),
+            ("init 6", "系统重启 (init 6)"),
+            ("kill ", "终止进程 (kill)"),
+            ("pkill", "批量终止进程 (pkill)"),
+            ("killall", "批量终止进程 (killall)"),
+            ("chmod ", "修改文件权限 (chmod)"),
+            ("chown ", "修改文件属主 (chown)"),
+            ("systemctl stop", "停止系统服务"),
+            ("systemctl restart", "重启系统服务"),
+            ("systemctl disable", "禁用系统服务"),
+            ("systemctl mask", "屏蔽系统服务"),
+            ("systemctl start", "启动系统服务"),
+            ("systemctl enable", "启用系统服务"),
+            ("apt install", "安装软件包"),
+            ("apt remove", "卸载软件包"),
+            ("apt purge", "清除软件包"),
+            ("apt-get", "包管理变更 (apt-get)"),
+            ("yum install", "安装软件包"),
+            ("yum remove", "卸载软件包"),
+            ("dnf install", "安装软件包"),
+            ("dnf remove", "卸载软件包"),
+            ("docker rm", "删除容器"),
+            ("docker rmi", "删除镜像"),
+            ("docker stop", "停止容器"),
+            ("docker restart", "重启容器"),
+            ("docker kill", "强制终止容器"),
+            ("kubectl delete", "删除 Kubernetes 资源"),
+            ("kubectl apply", "变更 Kubernetes 资源"),
+            ("kubectl scale", "扩缩容 Kubernetes 资源"),
+            ("iptables -f", "清空防火墙规则"),
+            ("iptables -d", "删除防火墙规则"),
         ]
 
         static func riskReason(command: String) -> String? {
-            let trimmed = command.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let stripped = stripCommentsAndEmptyLines(command)
+            let trimmed = stripped.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             guard !trimmed.isEmpty else { return "空命令" }
-            if trimmed.contains("sudo") { return "包含 sudo 权限提升" }
-            for pattern in dangerousPatterns {
-                if trimmed.contains(pattern.lowercased()) {
-                    return "包含高风险片段: \(pattern.trimmingCharacters(in: .whitespaces))"
+            if hasToken(trimmed, token: "sudo") { return "包含 sudo 权限提升" }
+            for item in dangerousPatterns {
+                if trimmed.contains(item.pattern) {
+                    return "包含高风险操作: \(item.reason)"
                 }
+            }
+            if hasUnsafeRedirection(stripped) {
+                return "包含文件写入重定向"
             }
             return nil
         }
 
-        static func isSafe(command: String) -> Bool {
-            let trimmed = command.trimmingCharacters(in: .whitespaces)
-            guard !trimmed.isEmpty else { return false }
-
-            if riskReason(command: command) != nil { return false }
-
-            for prefix in safePrefixes {
-                if trimmed.lowercased().hasPrefix(prefix.lowercased()) {
-                    return true
+        static func classify(command: String) -> CommandClassification {
+            let stripped = stripCommentsAndEmptyLines(command)
+            let trimmed = stripped.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else {
+                return .requiresApproval(reason: "空命令")
+            }
+            if let reason = riskReason(command: stripped) {
+                return .highRisk(reason: reason)
+            }
+            let lower = trimmed.lowercased()
+            let mutationIndicators = [
+                "mv ", "cp ", "mkdir ", "rmdir ", "touch ", "tee ", "sed -i",
+                "truncate ", "ln ", "tar -x", "unzip ", "git push", "git reset",
+                "git checkout", "npm install", "pip install", "brew install",
+                "crontab -e", "crontab -r", "useradd", "userdel", "usermod", "passwd",
+                "mount ", "umount ", "sysctl -w", "eval ", "source ", "bash -c", "sh -c",
+            ]
+            for indicator in mutationIndicators {
+                if lower.contains(indicator) {
+                    return .requiresApproval(reason: "可能修改系统或文件状态 (\(indicator.trimmingCharacters(in: .whitespaces)))")
                 }
             }
 
+            let segments = splitShellSegments(stripped)
+            guard !segments.isEmpty else {
+                return .requiresApproval(reason: "无法解析命令结构")
+            }
+
+            for rawSegment in segments {
+                let seg = rawSegment.trimmingCharacters(in: .whitespacesAndNewlines)
+                if seg.isEmpty { continue }
+                if !isSafeReadOnlySegment(seg) {
+                    let head = primaryToken(of: seg) ?? seg
+                    return .requiresApproval(reason: "包含非只读白名单指令: \(head)")
+                }
+            }
+            return .safeReadOnly
+        }
+
+        static func isSafe(command: String) -> Bool {
+            classify(command: command).isSafeReadOnly
+        }
+
+        static func stripCommentsAndEmptyLines(_ command: String) -> String {
+            command
+                .components(separatedBy: .newlines)
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty && !$0.hasPrefix("#") }
+                .joined(separator: "\n")
+        }
+
+        private static func hasToken(_ lower: String, token: String) -> Bool {
+            let pattern = "(^|[\\s;|&(])\(NSRegularExpression.escapedPattern(for: token))($|[\\s;|&)])"
+            return lower.range(of: pattern, options: .regularExpression) != nil
+        }
+
+        private static func hasUnsafeRedirection(_ command: String) -> Bool {
+            var inSingle = false
+            var inDouble = false
+            var escaped = false
+            let chars = Array(command)
+            var i = 0
+            while i < chars.count {
+                let c = chars[i]
+                if escaped {
+                    escaped = false
+                    i += 1
+                    continue
+                }
+                if c == "\\" && !inSingle {
+                    escaped = true
+                    i += 1
+                    continue
+                }
+                if c == "'" && !inDouble {
+                    inSingle.toggle()
+                    i += 1
+                    continue
+                }
+                if c == "\"" && !inSingle {
+                    inDouble.toggle()
+                    i += 1
+                    continue
+                }
+                if !inSingle && !inDouble && c == ">" {
+                    let afterStart = (i + 1 < chars.count && chars[i + 1] == ">") ? i + 2 : i + 1
+                    let rest = String(chars[afterStart...]).trimmingCharacters(in: .whitespaces)
+                    if rest.hasPrefix("/dev/null") || rest.hasPrefix("&1") || rest.hasPrefix("&2") {
+                        i = afterStart
+                        continue
+                    }
+                    return true
+                }
+                i += 1
+            }
             return false
+        }
+
+        private static func splitShellSegments(_ command: String) -> [String] {
+            var segments: [String] = []
+            var current = ""
+            var inSingle = false
+            var inDouble = false
+            var escaped = false
+            let chars = Array(command)
+            var i = 0
+            while i < chars.count {
+                let c = chars[i]
+                if escaped {
+                    current.append(c)
+                    escaped = false
+                    i += 1
+                    continue
+                }
+                if c == "\\" && !inSingle {
+                    escaped = true
+                    current.append(c)
+                    i += 1
+                    continue
+                }
+                if c == "'" && !inDouble {
+                    inSingle.toggle()
+                    current.append(c)
+                    i += 1
+                    continue
+                }
+                if c == "\"" && !inSingle {
+                    inDouble.toggle()
+                    current.append(c)
+                    i += 1
+                    continue
+                }
+                if !inSingle && !inDouble {
+                    if c == ";" || c == "\n" || c == "|" {
+                        segments.append(current)
+                        current = ""
+                        if c == "|" && i + 1 < chars.count && chars[i + 1] == "|" {
+                            i += 1
+                        }
+                        i += 1
+                        continue
+                    }
+                    if c == "&" && i + 1 < chars.count && chars[i + 1] == "&" {
+                        segments.append(current)
+                        current = ""
+                        i += 2
+                        continue
+                    }
+                }
+                current.append(c)
+                i += 1
+            }
+            if !current.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                segments.append(current)
+            }
+            return segments
+        }
+
+        private static func primaryToken(of segment: String) -> String? {
+            let tokens = segment.split(whereSeparator: { $0 == " " || $0 == "\t" }).map(String.init)
+            var idx = 0
+            let controlKeywords: Set<String> = ["if", "then", "else", "elif", "fi", "do", "done", "for", "while", "in", "!", "time"]
+            while idx < tokens.count {
+                let tok = tokens[idx]
+                if controlKeywords.contains(tok) {
+                    idx += 1
+                    continue
+                }
+                if tok.contains("=") && !tok.hasPrefix("-") && !tok.hasPrefix("/") {
+                    idx += 1
+                    continue
+                }
+                return tok
+            }
+            return tokens.first
+        }
+
+        private static func isSafeReadOnlySegment(_ segment: String) -> Bool {
+            let trimmed = segment.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed == "fi" || trimmed == "done" || trimmed == "else" || trimmed == "then" || trimmed == "do" || trimmed == "continue" || trimmed == "break" {
+                return true
+            }
+            if trimmed.hasPrefix("declare ") || trimmed.hasPrefix("local ") || trimmed.hasPrefix("for ") {
+                return true
+            }
+            if trimmed.range(of: "^[A-Za-z_][A-Za-z0-9_\\[\\]\\$]*=", options: .regularExpression) != nil {
+                return true
+            }
+            guard let headRaw = primaryToken(of: trimmed) else { return false }
+            let head = URL(fileURLWithPath: headRaw).lastPathComponent.lowercased()
+            let lower = trimmed.lowercased()
+
+            if head == "sed" {
+                return !lower.contains(" -i") && !lower.contains("--in-place")
+            }
+            if head == "find" {
+                return !lower.contains("-delete") && !lower.contains("-exec") && !lower.contains("-execdir")
+            }
+            if head == "curl" {
+                return lower.contains(" -i") || lower.contains(" --head") || (!lower.contains(" -x ") && !lower.contains(" -d ") && !lower.contains(" --data") && !lower.contains(" -o "))
+            }
+            if head == "systemctl" {
+                let allowed = ["status", "is-active", "is-enabled", "list-units", "list-unit-files", "show", "cat"]
+                return allowed.contains(where: { lower.contains("systemctl \($0)") })
+            }
+            if head == "docker" || head == "podman" || head == "crictl" {
+                let allowed = ["ps", "images", "inspect", "logs", "stats", "info", "version", "top", "pods"]
+                return allowed.contains(where: { lower.contains("\(head) \($0)") })
+            }
+            if head == "kubectl" {
+                let allowed = ["get", "describe", "logs", "top", "version", "cluster-info", "api-resources"]
+                return allowed.contains(where: { lower.contains("kubectl \($0)") })
+            }
+            if head == "git" {
+                let allowed = ["status", "log", "diff", "branch", "show", "rev-parse", "tag", "remote -v"]
+                return allowed.contains(where: { lower.contains("git \($0)") })
+            }
+            if head == "service" {
+                return lower.contains("status")
+            }
+            return safeCommandNames.contains(head)
         }
     }
 

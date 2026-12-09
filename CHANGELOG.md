@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [v0.1.10] - 2026-12-09
+
+### Added
+- **Redesigned Terminal AI Agent Workbench (macOS & Windows)**: Upgraded the AI assistant into a unified streaming Agent turn timeline featuring collapsible tool-call execution cards (with live status, duration, exit code, and expandable stdout/stderr drawers), reasoning-model thinking disclosure (`reasoning_content`), context-aware one-click diagnostic prompts, and inline command editing before approval.
+- **Three-Tier Execution Permission Policies (macOS & Windows)**: Added persistent execution permission controls (`每次询问` / `自动审批` / `完全执行`) in both the AI composer toolbar and Settings, backed by a multi-segment shell command safety classifier that auto-approves read-only diagnostics while gating mutations and high-risk commands.
+- **Native Block-Level Markdown & Formatted Code Cards (macOS & Windows)**: Built a dedicated Markdown renderer supporting headings, GFM tables, lists, blockquotes, syntax-highlighted fenced code blocks (including unclosed blocks during live streaming), and enlarged Copy / Insert / Run toolbars.
+
+### Fixed
+- **Isolated Command Execution & Zero Duplicate Output**: Replaced raw terminal scrollback scraping with isolated `agentExec` SSH channels (plus isolated local shell execution and marker-delimited temporary SSH fallback), eliminating stale screen pollution, truncated output, and repeated prior responses across multi-step Agent loops.
+- **Markdown & Shell Formatting Glitches**: Fixed stripped code fences, single-tilde ranges (`0.01~0.02`, `5~15`) being misparsed as cross-line strikethrough, shell globs (`*`) turning into italics, and multiline `#` comments being flattened onto the same line as executable commands.
+
 ## [v0.1.9] - 2026-12-08
 
 ### Added

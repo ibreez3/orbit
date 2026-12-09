@@ -885,25 +885,184 @@ struct KeywordHighlight: Codable, Identifiable, Equatable {
 
 // MARK: - AI Configuration
 
+enum AIExecutionPolicy: String, Codable, CaseIterable, Identifiable {
+    case askEveryTime = "ask_every_time"
+    case autoApproveSafe = "auto_approve_safe"
+    case fullAuto = "full_auto"
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .askEveryTime: return "每次询问"
+        case .autoApproveSafe: return "自动审批"
+        case .fullAuto: return "完全执行"
+        }
+    }
+
+    var shortDescription: String {
+        switch self {
+        case .askEveryTime: return "每条命令执行前都需手动确认"
+        case .autoApproveSafe: return "只读诊断命令自动执行，变更与高危命令需确认"
+        case .fullAuto: return "所有规划命令自动连续执行，随时可中止"
+        }
+    }
+
+    var iconName: String {
+        switch self {
+        case .askEveryTime: return "hand.raised.fill"
+        case .autoApproveSafe: return "checkmark.shield.fill"
+        case .fullAuto: return "bolt.fill"
+        }
+    }
+}
+
+enum AIAgentCommandStatus: String, Codable, Equatable {
+    case pending
+    case running
+    case succeeded
+    case failed
+    case rejected
+    case canceled
+}
+
+struct AIAgentCommandStep: Identifiable, Codable, Equatable {
+    let id: String
+    var command: String
+    var status: AIAgentCommandStatus
+    var output: String
+    var stderr: String
+    var exitCode: Int32?
+    var durationMs: UInt64?
+    var truncated: Bool
+    var isHighRisk: Bool
+    var riskReason: String?
+    var autoApproved: Bool
+    var serverName: String?
+    var host: String?
+    var jobId: String?
+
+    init(
+        id: String = UUID().uuidString,
+        command: String,
+        status: AIAgentCommandStatus = .pending,
+        output: String = "",
+        stderr: String = "",
+        exitCode: Int32? = nil,
+        durationMs: UInt64? = nil,
+        truncated: Bool = false,
+        isHighRisk: Bool = false,
+        riskReason: String? = nil,
+        autoApproved: Bool = false,
+        serverName: String? = nil,
+        host: String? = nil,
+        jobId: String? = nil
+    ) {
+        self.id = id
+        self.command = command
+        self.status = status
+        self.output = output
+        self.stderr = stderr
+        self.exitCode = exitCode
+        self.durationMs = durationMs
+        self.truncated = truncated
+        self.isHighRisk = isHighRisk
+        self.riskReason = riskReason
+        self.autoApproved = autoApproved
+        self.serverName = serverName
+        self.host = host
+        self.jobId = jobId
+    }
+}
+
+enum AIAgentStep: Identifiable, Codable, Equatable {
+    case text(id: String, content: String)
+    case command(AIAgentCommandStep)
+
+    var id: String {
+        switch self {
+        case .text(let id, _): return id
+        case .command(let step): return step.id
+        }
+    }
+}
+
 struct AIConfig: Codable {
     var endpoint: String
     var apiKey: String
     var model: String
     var enabled: Bool
+    var executionPolicy: AIExecutionPolicy
+
+    enum CodingKeys: String, CodingKey {
+        case endpoint, apiKey, model, enabled, executionPolicy
+    }
+
+    init(
+        endpoint: String,
+        apiKey: String,
+        model: String,
+        enabled: Bool,
+        executionPolicy: AIExecutionPolicy = .autoApproveSafe
+    ) {
+        self.endpoint = endpoint
+        self.apiKey = apiKey
+        self.model = model
+        self.enabled = enabled
+        self.executionPolicy = executionPolicy
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        endpoint = try container.decode(String.self, forKey: .endpoint)
+        apiKey = try container.decode(String.self, forKey: .apiKey)
+        model = try container.decode(String.self, forKey: .model)
+        enabled = try container.decode(Bool.self, forKey: .enabled)
+        executionPolicy = try container.decodeIfPresent(AIExecutionPolicy.self, forKey: .executionPolicy) ?? .autoApproveSafe
+    }
 
     static let defaults = AIConfig(
         endpoint: "https://api.openai.com/v1",
         apiKey: "",
         model: "gpt-4o",
-        enabled: false
+        enabled: false,
+        executionPolicy: .autoApproveSafe
     )
 }
 
-struct AIChatMessage: Identifiable, Codable {
+struct AIChatMessage: Identifiable, Codable, Equatable {
     let id: String
     let role: String
     var content: String
     var timestamp: Date
+    var reasoning: String?
+    var steps: [AIAgentStep]?
+
+    init(
+        id: String,
+        role: String,
+        content: String,
+        timestamp: Date,
+        reasoning: String? = nil,
+        steps: [AIAgentStep]? = nil
+    ) {
+        self.id = id
+        self.role = role
+        self.content = content
+        self.timestamp = timestamp
+        self.reasoning = reasoning
+        self.steps = steps
+    }
+
+    var plainSummaryText: String {
+        if let steps, !steps.isEmpty {
+            return steps.compactMap { step in
+                if case .text(_, let text) = step { return text }
+                return nil
+            }.joined(separator: "\n\n")
+        }
+        return content
+    }
 }
 
 struct AICommandResult: Codable {
