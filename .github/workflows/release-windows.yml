@@ -48,7 +48,7 @@ jobs:
           cache: npm
           cache-dependency-path: orbit-windows/package-lock.json
       - uses: dtolnay/rust-toolchain@stable
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - name: Validate version and signing configuration
