@@ -2,7 +2,7 @@
 
 > **For agentic workers:** 按 Task 顺序执行，每个 Task 完成代码、验证、提交。使用 `- [ ]` 勾选步骤。不要跳步，不要一次性改完再验证。
 > **Branch:** `feat/auto-update-about`（已从 `develop` 创建）。不要在 `develop` / `main` 上直接提交。
-> **Plan来源:** `/Users/sunyang/.claude/plans/robust-puzzling-milner.md`
+> **Plan来源:** `~/.claude/plans/robust-puzzling-milner.md`
 
 ## 0. 背景与目标
 
@@ -1480,12 +1480,12 @@ Expected: stdout 输出合法 XML，包含 `<description sparkle:format="markdow
 
 | 命令 / 验证 | 结果 |
 |---|---|
-| `PATH=/Users/sunyang/.cargo/bin:$PATH ./scripts/build-rust.sh` | 成功，生成 Apple Silicon Rust 静态库；本机实际已有 Rust，只是不在默认 PATH |
+| `PATH=~/.cargo/bin:$PATH ./scripts/build-rust.sh` | 成功，生成 Apple Silicon Rust 静态库；本机实际已有 Rust，只是不在默认 PATH |
 | `xcodegen generate` | 成功，工程仅由 XcodeGen 生成 |
 | `xcodebuild -project Orbit.xcodeproj -scheme Orbit -configuration Debug -destination 'platform=macOS' build` | Task 2–5 分步构建成功 |
 | `xcodebuild -project Orbit.xcodeproj -scheme Orbit -configuration Debug -destination 'platform=macOS' test -only-testing:OrbitTests/UpdateStatusTests -only-testing:OrbitTests/ReleaseNotesMarkdownTests` | 最终 7 项测试通过，包含正常 Sparkle 结束与网络错误区分的回归测试 |
 | `xcodebuild -project Orbit.xcodeproj -scheme OrbitUITests -configuration Debug -destination 'platform=macOS' test -only-testing:OrbitUITests/OrbitUITests/testAboutWindowShowsVersionAndStatus` | 最终 1 项 UI 测试通过，覆盖菜单、版本、状态、上次检查、禁用开关和按钮、关闭窗口 |
-| `PATH=/Users/sunyang/.cargo/bin:$PATH make build-app` | Release 构建与签名、权限校验通过 |
+| `PATH=~/.cargo/bin:$PATH make build-app` | Release 构建与签名、权限校验通过 |
 | `./scripts/build-app.sh` | 最后一次按钮调整后重新构建并验证通过 |
 | `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts/tests -v` | 11 项测试通过 |
 | `ruby -e 'require "yaml"; YAML.load_file(".github/workflows/release-dmg.yml"); puts "YAML OK"'` | YAML OK |
@@ -1521,7 +1521,7 @@ Expected: stdout 输出合法 XML，包含 `<description sparkle:format="markdow
 - Swift 单测 7/7、关于窗口 UI 测试 1/1。
 - Python 测试 12/12（含新增签名标记回归）。
 - `plutil -lint`、工作流 YAML、`git diff --check` 通过。
-- `PATH=/Users/sunyang/.cargo/bin:$PATH make build-app` Release 构建、codesign、权限校验通过。
+- `PATH=~/.cargo/bin:$PATH make build-app` Release 构建、codesign、权限校验通过。
 - `docs/appcast.xml`、`orbit-app/project.yml`、`orbit-rs/include/orbit.h` 未修改。
 - 审查者用 CryptoKit/Ed25519 验证当前 `docs/appcast.xml` 与 `SUPublicEDKey` 匹配。
 

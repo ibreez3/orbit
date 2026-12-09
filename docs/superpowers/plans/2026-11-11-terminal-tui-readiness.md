@@ -3,7 +3,7 @@
 > **For agentic workers:** 按 Task 0 → 1 → 2 → 3 顺序执行，每个 Task 独立验证、提交。Task 4 只在 0–3 全部通过后按指标决定是否做。使用 `- [ ]` 勾选步骤。
 > **Branch:** 从 `develop` 新建 `feat/terminal-tui-readiness`。不要直接在 `develop` / `main` 上提交。
 > **任务书位置:** `docs/superpowers/plans/2026-11-11-terminal-tui-readiness.md`
-> **Plan 来源:** `/Users/sunyang/.claude/plans/robust-puzzling-milner.md`
+> **Plan 来源:** `~/.claude/plans/robust-puzzling-milner.md`
 
 ## 本轮执行状态（2026-11-11）
 
@@ -151,7 +151,7 @@ Orbit 用户需要在终端里运行 Claude Code、Codex、opencode 等全屏 TU
 - [x] `cd orbit-app && xcodegen generate && cd ..`
 - [x] `xcodebuild -project orbit-app/Orbit.xcodeproj -scheme Orbit -configuration Debug -destination 'platform=macOS' build`
 - [x] `xcodebuild -project orbit-app/Orbit.xcodeproj -scheme Orbit -configuration Debug -destination 'platform=macOS' test`
-- [x] `PATH=/Users/sunyang/.cargo/bin:$PATH make build-app`
+- [x] `PATH=~/.cargo/bin:$PATH make build-app`
 - [ ] 手动 smoke：本地 shell、SSH、分屏、QuickTerminal、清屏、Cmd+C/Cmd+A、查找栏。
 - [ ] 提交：
   ```bash
