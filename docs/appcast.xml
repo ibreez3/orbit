@@ -7,25 +7,32 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <description>Orbit macOS stable updates</description>
     <language>zh-CN</language>
     <item>
-      <title>Orbit 0.1.10</title>
-      <description sparkle:format="markdown"><![CDATA[## 新增与升级（macOS & Windows）
+      <title>Orbit 0.1.11</title>
+      <description sparkle:format="markdown"><![CDATA[## Highlights
 
-- **全新终端 AI Agent 工作台**：将 AI 助手重构为统一的流式 Agent 时间线，支持可折叠命令执行步骤卡片（实时状态、耗时、真实退出码与可展开 stdout/stderr 输出抽屉）、推理模型思考过程折叠展示（`reasoning_content`）、按场景定制的一键排障快捷入口以及审批前行内编辑命令。
-- **三档命令执行权限**：在 AI 输入栏与设置页新增 `每次询问` / `自动审批` / `完全执行` 三档权限策略，内置多段 Shell 命令安全分类器，只读诊断命令自动流式执行，写入或高危命令自动暂停确认，随时支持一键中止。
-- **原生块级 Markdown 与代码块渲染**：内置原生 Markdown 解析与渲染引擎，支持标题、GFM 表格、列表、引用块以及带语法高亮、横向滚动和加大版「复制 / 插入 / 运行」工具栏的代码块卡片。
+- **Cross-Platform Plugin System — OPP v1.0 (macOS & Windows)**: Shared Rust `PluginHost` supporting L1 zero-code YAML declarative packs (highlights & command snippets), L2 out-of-process NDJSON JSON-RPC 2.0 plugins with reverse host callbacks (`host.secrets.get`, `host.storage.get|set`, `host.ssh.exec` with secret redaction, `host.ui.toast`), per-plugin AES-256-GCM encrypted Vault namespaces, idempotent cloud inventory sync (`inventory.sync`), and native L3 declarative UI panels on macOS SwiftUI and Windows React.
+- **Online Plugin Marketplace & Custom Plugins**: Connected **Settings → Plugins** directly to the official GitHub plugin collection ([ibreez3/orbit-plugins](https://github.com/ibreez3/orbit-plugins)) with search, category filters, version update badges, mandatory SHA-256 archive verification, pre-extraction Zip-Slip & symlink rejection, direct GitHub/archive URL installation, local folder/archive import, and custom enterprise `registry.json` sources.
+- **Native Multi-Select Tables, Bulk Actions & Responsive Widths**: Declarative plugin tables now support header select-all checkboxes, per-row selection protection, contextual bulk action bars with confirmation dialogs, dynamic proportional column widths (eliminating empty right-side voids when widening the drawer), and compact `•••` overflow menus.
+- **Official Plugin Suite**:
+  - **Docker Workbench (`com.orbit.docker` v1.1.1)**: Full remote Docker management across Containers (exec shell, logs, live log stream, inspect, stats, lifecycle & batch start/stop/restart/delete), Images (pull, history, prune unused & batch delete), Compose v2/v1 projects, Volumes & Networks (batch delete with built-in network protection), and System DF / one-click deep prune.
+  - **Aliyun ECS & Security Group (`com.orbit.aliyun`)**: Inventory sync, one-click local IP security group allowlisting, and instance reboot.
+  - **Tencent Cloud CVM (`com.orbit.tencent`)**: Native TC3-HMAC-SHA256 inventory sync and instance lifecycle management.
+  - **Log Highlight & Snippet Pack (`com.orbit.log-pack`)**: Zero-code L1 terminal log highlighting and troubleshooting snippets.
+- **Documentation**: Added the full [Plugin Integration & Development Guide](https://github.com/ibreez3/orbit/blob/main/docs/plugin-guide.md) and [OPP v1.0 Protocol Specification](https://github.com/ibreez3/orbit/blob/main/docs/plugin-protocol.md), and updated `README.md` / `README_cn.md`.
 
-## 问题修复
+## Fixes
 
-- **彻底解决多轮回复串屏与重复旧输出**：改用 `orbit-rs` 独立隔离的 SSH exec 通道（`agentExec`）与隔离本地 Shell 进程执行命令，不再抓取终端整屏历史缓冲，根治旧输出反复混入结果、长输出被截断与退出码不准确的问题。
-- **修复 Markdown 与 Shell 脚本排版错乱**：修复代码围栏被剥除、普通范围中的单个 `~`（如 `0.01~0.02`、`5~15`）误触发跨行删除线、通配符 `*` 误变斜体以及多行 `#` 注释压成单行导致命令报错的问题。
+- **Plugin Panel Switching Race Conditions (macOS & Windows)**: Isolated plugin panel view identity by composite `pluginId::panelId` key, added monotonic request-sequence guards, in-flight task cancellation, and document ownership checks so rapidly switching between plugins never leaks stale views across panels.
 
-> **升级说明**：macOS 旧版本（≤ v0.0.8）因更新公钥轮换仍需一次手动下载安装；v0.0.9 及以上版本可通过内置自动更新直接升级。]]></description>
-      <sparkle:fullReleaseNotesLink>https://github.com/ibreez3/orbit/releases/tag/v0.1.10</sparkle:fullReleaseNotesLink>
-      <pubDate>Wed, 09 Dec 2026 03:07:08 +0000</pubDate>
-      <enclosure url="https://github.com/ibreez3/orbit/releases/download/v0.1.10/Orbit-v0.1.10-AppleSilicon.dmg" sparkle:version="26" sparkle:shortVersionString="0.1.10" sparkle:minimumSystemVersion="13.0" sparkle:edSignature="fF/O+e2k9feNTd9rGW0cyMNfJd9qu5BxYpQtsO1IhWWq/5a8CJC7VQXis7LyYERcXXg3YG4n4LiIDmdHBMGzDQ==" length="18217291" type="application/x-apple-diskimage"></enclosure>
+## Upgrade Note
+
+- Users upgrading from **v0.0.8 or earlier** need a one-time manual DMG install due to Sparkle public key rotation; subsequent updates will deliver automatically via Sparkle.]]></description>
+      <sparkle:fullReleaseNotesLink>https://github.com/ibreez3/orbit/releases/tag/v0.1.11</sparkle:fullReleaseNotesLink>
+      <pubDate>Wed, 09 Dec 2026 07:29:04 +0000</pubDate>
+      <enclosure url="https://github.com/ibreez3/orbit/releases/download/v0.1.11/Orbit-v0.1.11-AppleSilicon.dmg" sparkle:version="27" sparkle:shortVersionString="0.1.11" sparkle:minimumSystemVersion="13.0" sparkle:edSignature="omlhhrusulCVRkO8ON8w7467WRP1SG/hScZ0sR3CjIC0elRnvNrTJ/aoCX3xAvrKUNR21clXzV8CplSZnkpWCQ==" length="18996852" type="application/x-apple-diskimage"></enclosure>
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: eKdV6pAVU5BHnNzT9JCMD9trAZDxf0eNYUz6deqaEf49bXszXVBv3V7p1T0oc7A2TI7jRqG7JwGHCcYlJHMdDQ==
-length: 2971
+edSignature: WjTwOdtha0iVNNlNbuGGnRR/mai1uyOD9OqcOUreJFsbOKhNuby9FNagZLoK97XwZB/Hq4U0jQ7we0c2UYGGBw==
+length: 4253
 -->
