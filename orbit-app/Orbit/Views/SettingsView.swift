@@ -615,6 +615,27 @@ private struct AIPane: View {
                         ),
                         identifier: "aiChatRedactSecretsToggle"
                     )
+                    Divider()
+                    LabeledRow("命令执行权限") {
+                        Picker("", selection: Binding(
+                            get: { aiState.aiConfig.executionPolicy },
+                            set: {
+                                aiState.aiConfig.executionPolicy = $0
+                                appState.saveAIConfig()
+                            }
+                        )) {
+                            ForEach(AIExecutionPolicy.allCases) { policy in
+                                Text(policy.label).tag(policy)
+                            }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.segmented)
+                        .frame(maxWidth: 260)
+                    }
+                    Text(aiState.aiConfig.executionPolicy.shortDescription)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .padding(.top, 2)
                 }
 
                 SettingsGroup("连接配置") {
