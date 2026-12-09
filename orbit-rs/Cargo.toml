@@ -17,7 +17,7 @@ serde_json = "1"
 tokio = { version = "1", features = ["full"] }
 ssh2 = { version = "0.9", features = ["vendored-openssl"] }
 openssl-sys = { version = "0.9", features = ["vendored"] }
-rusqlite = { version = "0.32", features = ["bundled"] }
+rusqlite = { version = "0.41", features = ["bundled"] }
 mysql = "25"
 postgres = "0.19"
 uuid = { version = "1", features = ["v4"] }
