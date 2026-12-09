@@ -2,9 +2,11 @@
 
 <img src="app-icon.png" width="128" height="128" alt="Hostwren app icon" />
 
-# Hostwren
+# Hostwren (Orbit)
 
 原生跨平台 SSH 工作台（macOS & Windows），面向开发者与运维人员。
+
+> **命名说明：** 桌面端产品品牌为 **Hostwren**；开源仓库（`ibreez3/orbit`）、安装包前缀（`Orbit-v*`）、CLI/MCP 工具（`orbit-cli` / `orbit-mcp`）以及插件生态（[ibreez3/orbit-plugins](https://github.com/ibreez3/orbit-plugins)、OPP v1.0 协议）统一沿用 **Orbit** 命名。
 
 [![Release](https://img.shields.io/github/v/release/ibreez3/orbit?include_prereleases&label=release)](https://github.com/ibreez3/orbit/releases)
 [![CI](https://github.com/ibreez3/orbit/actions/workflows/ci.yml/badge.svg)](https://github.com/ibreez3/orbit/actions/workflows/ci.yml)
@@ -85,11 +87,21 @@ Hostwren 可以把指定服务器开放给本机 AI Agent，例如 Claude Code�
 
 完整接入方式与安全模型见 [docs/agent-mcp-setup.md](docs/agent-mcp-setup.md)。
 
-## 工作区布局
+## 界面预览
 
-![Hostwren 工作区布局示意图](docs/brand/workspace.svg)
+### SSH 工作台与可停靠 SFTP 文件管理
 
-布局示意（非截图）：从首页的最近连接进入服务器，在标签页中分屏操作。SFTP 工具卡绑定当前会话，可以展开成独立标签。下载时选择本地目录，按远程原文件名加入队列；同名文件需确认替换。
+![Hostwren SSH 工作台与底部停靠 SFTP](docs/screenshots/workspace-sftp.png)
+
+### 插件工作台、AI Agent 与实时资源监控
+
+| Docker 运维插件（多选与批量操作） | 流式 AI Agent（三档权限与结构化巡检报告） |
+| --- | --- |
+| ![Docker 插件工作台与批量操作](docs/screenshots/plugin-docker.png) | ![AI Agent 流式工作台与 Markdown 巡检报告](docs/screenshots/ai-agent.png) |
+
+| 四页签实时资源监控（CPU / 内存 / 全分区磁盘 / 网卡与磁盘 I/O） |
+| --- |
+| ![实时资源监控面板](docs/screenshots/monitor-overview.png) |
 
 ## 环境要求
 
