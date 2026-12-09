@@ -3076,6 +3076,357 @@ pub extern "C" fn orbit_import_config(
     0
 }
 
+fn write_json_out<T: serde::Serialize>(out_json: *mut *mut c_char, value: &T) -> i32 {
+    match serde_json::to_string(value).ok().and_then(|s| CString::new(s).ok()) {
+        Some(cstr) => {
+            unsafe { *out_json = cstr.into_raw() };
+            0
+        }
+        None => -1,
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn orbit_plugins_list(
+    app: *mut OrbitApp,
+    out_json: *mut *mut c_char,
+) -> i32 {
+    if app.is_null() || out_json.is_null() {
+        return -1;
+    }
+    let app = unsafe { &*app };
+    app.clear_error();
+    match app.plugins.list_catalog(&app.db) {
+        Ok(catalog) => write_json_out(out_json, &catalog),
+        Err(err) => {
+            app.set_error(err.to_string());
+            -1
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn orbit_plugins_set_state(
+    app: *mut OrbitApp,
+    plugin_id: *const c_char,
+    enabled: bool,
+    pinned: bool,
+    out_json: *mut *mut c_char,
+) -> i32 {
+    if app.is_null() || plugin_id.is_null() || out_json.is_null() {
+        return -1;
+    }
+    let app = unsafe { &*app };
+    app.clear_error();
+    let Ok(pid) = cstr_to_str(plugin_id, "plugin_id") else {
+        app.set_error("无效的 plugin_id");
+        return -1;
+    };
+    match app.plugins.set_state(&app.db, pid, enabled, pinned) {
+        Ok(catalog) => write_json_out(out_json, &catalog),
+        Err(err) => {
+            app.set_error(err.to_string());
+            -1
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn orbit_plugins_save_config(
+    app: *mut OrbitApp,
+    plugin_id: *const c_char,
+    config_json: *const c_char,
+    secrets_json: *const c_char,
+    out_json: *mut *mut c_char,
+) -> i32 {
+    if app.is_null() || plugin_id.is_null() || config_json.is_null() || secrets_json.is_null() || out_json.is_null() {
+        return -1;
+    }
+    let app = unsafe { &*app };
+    app.clear_error();
+    let Ok(pid) = cstr_to_str(plugin_id, "plugin_id") else {
+        app.set_error("无效的 plugin_id");
+        return -1;
+    };
+    let config: serde_json::Value = match parse_json_input_with_error(config_json) {
+        Ok(v) => v,
+        Err(e) => {
+            app.set_error(e);
+            return -1;
+        }
+    };
+    let secrets: std::collections::HashMap<String, String> = match parse_json_input_with_error(secrets_json) {
+        Ok(v) => v,
+        Err(e) => {
+            app.set_error(e);
+            return -1;
+        }
+    };
+    match app.plugins.save_config(&app.db, pid, &config, &secrets) {
+        Ok(catalog) => write_json_out(out_json, &catalog),
+        Err(err) => {
+            app.set_error(err.to_string());
+            -1
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn orbit_plugins_install_template(
+    app: *mut OrbitApp,
+    template_id: *const c_char,
+    out_json: *mut *mut c_char,
+) -> i32 {
+    if app.is_null() || template_id.is_null() || out_json.is_null() {
+        return -1;
+    }
+    let app = unsafe { &*app };
+    app.clear_error();
+    let Ok(tid) = cstr_to_str(template_id, "template_id") else {
+        app.set_error("无效的 template_id");
+        return -1;
+    };
+    match app.plugins.install_template(&app.db, tid) {
+        Ok(catalog) => write_json_out(out_json, &catalog),
+        Err(err) => {
+            app.set_error(err.to_string());
+            -1
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn orbit_plugins_uninstall(
+    app: *mut OrbitApp,
+    plugin_id: *const c_char,
+    out_json: *mut *mut c_char,
+) -> i32 {
+    if app.is_null() || plugin_id.is_null() || out_json.is_null() {
+        return -1;
+    }
+    let app = unsafe { &*app };
+    app.clear_error();
+    let Ok(pid) = cstr_to_str(plugin_id, "plugin_id") else {
+        app.set_error("无效的 plugin_id");
+        return -1;
+    };
+    match app.plugins.uninstall(&app.db, pid) {
+        Ok(catalog) => write_json_out(out_json, &catalog),
+        Err(err) => {
+            app.set_error(err.to_string());
+            -1
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn orbit_plugins_call(
+    app: *mut OrbitApp,
+    plugin_id: *const c_char,
+    method: *const c_char,
+    params_json: *const c_char,
+    out_json: *mut *mut c_char,
+) -> i32 {
+    if app.is_null() || plugin_id.is_null() || method.is_null() || params_json.is_null() || out_json.is_null() {
+        return -1;
+    }
+    let app = unsafe { &*app };
+    app.clear_error();
+    let Ok(pid) = cstr_to_str(plugin_id, "plugin_id") else {
+        app.set_error("无效的 plugin_id");
+        return -1;
+    };
+    let Ok(m) = cstr_to_str(method, "method") else {
+        app.set_error("无效的 method");
+        return -1;
+    };
+    let params: serde_json::Value = match parse_json_input_with_error(params_json) {
+        Ok(v) => v,
+        Err(e) => {
+            app.set_error(e);
+            return -1;
+        }
+    };
+    let redact = app.agent_redact_secrets.load(std::sync::atomic::Ordering::Relaxed);
+    match app.plugins.call_plugin(&app.db, &app.pool, redact, pid, m, params) {
+        Ok(outcome) => write_json_out(out_json, &outcome),
+        Err(err) => {
+            app.set_error(err.to_string());
+            -1
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn orbit_plugins_sync_inventory(
+    app: *mut OrbitApp,
+    plugin_id: *const c_char,
+    out_json: *mut *mut c_char,
+) -> i32 {
+    if app.is_null() || plugin_id.is_null() || out_json.is_null() {
+        return -1;
+    }
+    let app = unsafe { &*app };
+    app.clear_error();
+    let Ok(pid) = cstr_to_str(plugin_id, "plugin_id") else {
+        app.set_error("无效的 plugin_id");
+        return -1;
+    };
+    let redact = app.agent_redact_secrets.load(std::sync::atomic::Ordering::Relaxed);
+    match app.plugins.sync_inventory(&app.db, &app.pool, redact, pid) {
+        Ok(summary) => write_json_out(out_json, &summary),
+        Err(err) => {
+            app.set_error(err.to_string());
+            -1
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn orbit_plugins_logs(
+    app: *mut OrbitApp,
+    plugin_id: *const c_char,
+    out_json: *mut *mut c_char,
+) -> i32 {
+    if app.is_null() || plugin_id.is_null() || out_json.is_null() {
+        return -1;
+    }
+    let app = unsafe { &*app };
+    app.clear_error();
+    let Ok(pid) = cstr_to_str(plugin_id, "plugin_id") else {
+        app.set_error("无效的 plugin_id");
+        return -1;
+    };
+    let logs = app.plugins.get_logs(pid);
+    write_json_out(out_json, &logs)
+}
+
+#[no_mangle]
+pub extern "C" fn orbit_plugins_fetch_registry(
+    app: *mut OrbitApp,
+    out_json: *mut *mut c_char,
+) -> i32 {
+    if app.is_null() || out_json.is_null() {
+        return -1;
+    }
+    let app = unsafe { &*app };
+    app.clear_error();
+    match app.plugins.fetch_registry(&app.db) {
+        Ok(reg) => write_json_out(out_json, &reg),
+        Err(err) => {
+            app.set_error(err.to_string());
+            -1
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn orbit_plugins_install_remote(
+    app: *mut OrbitApp,
+    url: *const c_char,
+    sha256: *const c_char,
+    out_json: *mut *mut c_char,
+) -> i32 {
+    if app.is_null() || url.is_null() || out_json.is_null() {
+        return -1;
+    }
+    let app = unsafe { &*app };
+    app.clear_error();
+    let Ok(u) = cstr_to_str(url, "url") else {
+        app.set_error("无效的 url");
+        return -1;
+    };
+    let expected_sha = if sha256.is_null() {
+        None
+    } else {
+        cstr_to_str(sha256, "sha256").ok().filter(|s| !s.trim().is_empty())
+    };
+    match app.plugins.install_from_url(&app.db, u, expected_sha) {
+        Ok(catalog) => write_json_out(out_json, &catalog),
+        Err(err) => {
+            app.set_error(err.to_string());
+            -1
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn orbit_plugins_install_local(
+    app: *mut OrbitApp,
+    path: *const c_char,
+    out_json: *mut *mut c_char,
+) -> i32 {
+    if app.is_null() || path.is_null() || out_json.is_null() {
+        return -1;
+    }
+    let app = unsafe { &*app };
+    app.clear_error();
+    let Ok(p) = cstr_to_str(path, "path") else {
+        app.set_error("无效的 path");
+        return -1;
+    };
+    match app.plugins.install_from_local(&app.db, p) {
+        Ok(catalog) => write_json_out(out_json, &catalog),
+        Err(err) => {
+            app.set_error(err.to_string());
+            -1
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn orbit_plugins_add_registry(
+    app: *mut OrbitApp,
+    name: *const c_char,
+    url: *const c_char,
+    out_json: *mut *mut c_char,
+) -> i32 {
+    if app.is_null() || name.is_null() || url.is_null() || out_json.is_null() {
+        return -1;
+    }
+    let app = unsafe { &*app };
+    app.clear_error();
+    let Ok(n) = cstr_to_str(name, "name") else {
+        app.set_error("无效的 name");
+        return -1;
+    };
+    let Ok(u) = cstr_to_str(url, "url") else {
+        app.set_error("无效的 url");
+        return -1;
+    };
+    match app.plugins.add_registry_source(&app.db, n, u) {
+        Ok(sources) => write_json_out(out_json, &sources),
+        Err(err) => {
+            app.set_error(err.to_string());
+            -1
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn orbit_plugins_remove_registry(
+    app: *mut OrbitApp,
+    url: *const c_char,
+    out_json: *mut *mut c_char,
+) -> i32 {
+    if app.is_null() || url.is_null() || out_json.is_null() {
+        return -1;
+    }
+    let app = unsafe { &*app };
+    app.clear_error();
+    let Ok(u) = cstr_to_str(url, "url") else {
+        app.set_error("无效的 url");
+        return -1;
+    };
+    match app.plugins.remove_registry_source(&app.db, u) {
+        Ok(sources) => write_json_out(out_json, &sources),
+        Err(err) => {
+            app.set_error(err.to_string());
+            -1
+        }
+    }
+}
+
 #[no_mangle]
 pub extern "C" fn orbit_free_string(s: *mut c_char) {
     if !s.is_null() {

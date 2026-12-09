@@ -1,0 +1,186 @@
+# Orbit Plugin Protocol (OPP v1.0) & External Integration Standard
+
+Orbit provides a cross-platform, Rust-hosted plugin architecture (`orbit-rs/src/plugins`) shared identically by **macOS (SwiftUI)** and **Windows (Tauri/React)**. Plugins are written once in any language (or declaratively in YAML/JSON) and run with process isolation, least-privilege permissions, and namespace-isolated encrypted secret storage.
+
+## 1. Architecture Overview
+
+Orbit supports three progressive extension layers:
+
+1. **Layer 1 (Declarative Extensions)**: Zero-code packages (`manifest.yaml` or `manifest.json`) contributing themes, snippet packs, terminal keyword highlights, and output triggers.
+2. **Layer 2 (Out-of-Process JSON-RPC 2.0 Plugins)**: Any executable or script (Python, Node.js, Go, Rust, Shell) communicating with `orbit-rs` over stdio NDJSON (`\n`-delimited JSON-RPC 2.0). Logs go to `stderr`.
+3. **Layer 3 (Declarative UI Schema)**: Plugins return a platform-neutral JSON UI tree (`stats_row`, `table`, `key_value`, `form`, `action_bar`, `markdown`, `code_block`, `section`, `badge`, `empty_state`), rendered natively in SwiftUI on macOS and React on Windows.
+
+## 2. Plugin Directory Layout
+
+Plugins live under the Orbit application data directory:
+- macOS: `~/Library/Application Support/orbit/plugins/<plugin-id>/`
+- Windows: `%APPDATA%\orbit\plugins\<plugin-id>\`
+
+```text
+com.example.my-plugin/
+├── manifest.yaml        # or manifest.json (required)
+├── bin/
+│   └── main.py          # executable/script for runtime.type = process
+└── README.md
+```
+
+## 3. Manifest Specification (`manifest.yaml` / `manifest.json`)
+
+```yaml
+apiVersion: orbit.plugin/v1
+id: com.orbit.aliyun
+name: 阿里云 ECS 与安全组
+version: 1.0.0
+minOrbitVersion: 0.1.10
+author: Orbit Official
+description: 同步阿里云 ECS 实例到左侧资产树，并在右侧面板管理实例与安全组放行
+runtime:
+  type: process           # declarative | process
+  command: python3
+  args: ["bin/main.py"]
+  timeoutMs: 15000
+configSchema:
+  - key: authMode
+    label: 认证方式
+    type: select          # text | select | boolean | number
+    default: access_key
+    options:
+      - label: Orbit Vault AccessKey
+        value: access_key
+      - label: 本机 ~/.aliyun/config.json
+        value: cli_profile
+  - key: regions
+    label: 同步地域（逗号分隔）
+    type: text
+    default: cn-hangzhou,cn-shanghai
+secrets:
+  - key: accessKeyId
+    label: AccessKey ID
+  - key: accessKeySecret
+    label: AccessKey Secret
+permissions:
+  - inventory.provide
+  - panel.render
+  - ai.tool
+  - network
+contributes:
+  inventoryProvider:
+    id: aliyun-ecs
+    title: 阿里云 ECS
+    icon: cloud
+  panels:
+    - id: aliyun-inspector
+      title: 阿里云管理
+      icon: cloud
+      location: right_dock
+      scope: any          # any | ssh_session
+  commands:
+    - id: aliyun.allowMyIp
+      title: 阿里云：一键放行本机公网 IP 到安全组
+      risk: write         # read | write | high_risk
+  aiTools:
+    - id: aliyun.describeInstance
+      description: 查询当前主机在阿里云的规格、状态与安全组规则
+      mode: read
+  highlights:
+    - id: aliyun-err
+      pattern: "InvalidAccessKeyId|Throttling"
+      colorHex: "#FF5252"
+  snippets:
+    - name: 查看阿里云实例元数据
+      command: curl -s http://100.100.100.200/latest/meta-data/instance-id
+      tags: ["aliyun", "metadata"]
+```
+
+## 4. JSON-RPC 2.0 Wire Protocol (stdio NDJSON)
+
+Every message is a single UTF-8 JSON line terminated by `\n`.
+
+### 4.1 Handshake
+
+Host sends `initialize` after spawning the plugin process:
+
+```json
+{"jsonrpc":"2.0","id":"init","method":"initialize","params":{"protocolVersion":"1.0","pluginId":"com.orbit.aliyun","config":{"regions":"cn-hangzhou"}}}
+```
+
+Plugin responds:
+
+```json
+{"jsonrpc":"2.0","id":"init","result":{"ok":true}}
+```
+
+### 4.2 Host -> Plugin Methods
+
+- `inventory.sync`: Returns `{ "folders": [...], "servers": [...] }`. Orbit upserts external assets under the provider namespace while preserving local user bindings (`credential_group_id`, `jump_server_id`, proxy overrides).
+- `connection.resolve`: Given `{ "externalId", "metadata" }`, resolves dynamic host/port/jump/ephemeral credential or local tunnel endpoint.
+- `panel.render`: Given `{ "panelId", "sessionContext" }`, returns a Layer 3 UI document `{ "title", "subtitle?", "refreshAction?", "blocks": [...] }`.
+- `panel.action`: Given `{ "panelId", "actionId", "payload", "sessionContext" }`, executes the action and returns `{ "toast"?: {...}, "panel"?: {...}, "insertCommand"?: "..." }`.
+- `command.execute`: Invoked from the command palette (`Cmd+K`).
+- `sftp.action`: Invoked from SFTP context actions.
+- `ai.invokeTool`: Invoked by Orbit AI Agent for read-only cloud/platform diagnostics.
+
+### 4.3 Plugin -> Host Callbacks
+
+While handling any request, a plugin may send JSON-RPC requests back to the host on `stdout` and read the host response on `stdin`:
+
+- `host.secrets.get`: `{ "key": "accessKeySecret" }` — returns `{ "value": "..." }` strictly scoped to this plugin's encrypted Vault namespace.
+- `host.storage.get` / `host.storage.set`: Plugin-scoped KV persistence.
+- `host.ssh.exec`: `{ "serverId": "...", "command": "..." }` — requires `ssh.exec` permission; executes via `orbit-rs` isolated `agentExec` with automatic secret redaction.
+- `host.ui.toast`: `{ "level": "info|success|warning|error", "message": "..." }`.
+
+## 5. Layer 3 Declarative UI Schema
+
+Supported block types in `panel.blocks`:
+
+- `stats_row`: `{ "type": "stats_row", "items": [{ "label", "value", "tone"?: "default|success|warning|danger" }] }`
+- `action_bar`: `{ "type": "action_bar", "actions": [{ "id", "label", "style"?: "primary|secondary|danger", "payload"?: {}, "confirm"?: { "title", "message" } }] }`
+- `table`: `{ "type": "table", "title"?, "searchable"?: true, "columns": [{ "key", "title" }], "rows": [{ "id", "cells": {...}, "rowActions"?: [...] }] }`
+- `key_value`: `{ "type": "key_value", "title"?, "items": [{ "key", "value", "mono"?: true }] }`
+- `markdown`: `{ "type": "markdown", "content": "..." }`
+- `code_block`: `{ "type": "code_block", "title"?, "language": "bash", "code": "..." }`
+- `table`: `{ "type": "table", "title"?, "searchable"?: true, "columns": [{ "key", "title" }], "bulkActions"?: [{ "id", "label", "style"?, "confirm"?: { "title", "message" } }], "rows": [{ "id", "cells": {...}, "rowActions"?: [...], "selectable"?: true }] }`
+  - When `bulkActions` is non-empty, hosts render header select-all and per-row checkboxes (respecting `selectable: false`), display a contextual bulk action bar when `>= 1` rows are checked, substitute `{{count}}` in `confirm` prompts, and pass `{"ids": [...], "count": N}` in `panel.action` payload.
+- `form`: `{ "type": "form", "title"?, "submitAction": "...", "submitLabel": "提交", "fields": [{ "key", "label", "type": "text|select|boolean", "default"?, "placeholder"?, "options"?: [...] }] }`
+- `empty_state`: `{ "type": "empty_state", "title", "message", "action"?: {...} }`
+
+## 6. Online Plugin Registry (`registry.json`) & Installation Security
+
+1. **Default Official Registry**: `https://raw.githubusercontent.com/ibreez3/orbit-plugins/main/registry.json` (source repo: `https://github.com/ibreez3/orbit-plugins`). Users and enterprise teams can register additional custom `registry.json` URLs or install directly from GitHub repo links, `.tar.gz`/`.zip` URLs, or local folders.
+2. **Registry Entry Schema**:
+   ```json
+   {
+     "schemaVersion": 1,
+     "registryName": "Orbit Official Plugins",
+     "updatedAt": "2026-12-09T00:00:00Z",
+     "plugins": [
+       {
+         "id": "com.orbit.docker",
+         "name": "Docker 容器管理",
+         "version": "1.1.1",
+         "minOrbitVersion": "0.1.10",
+         "author": "Orbit Official",
+         "category": "容器与运维",
+         "runtimeType": "process",
+         "description": "...",
+         "icon": "shippingbox",
+         "homepage": "https://github.com/ibreez3/orbit-plugins/tree/main/plugins/com.orbit.docker",
+         "permissions": ["ssh.exec", "panel.render", "ai.tool"],
+         "downloadUrl": "https://raw.githubusercontent.com/ibreez3/orbit-plugins/main/dist/com.orbit.docker-1.1.1.tar.gz",
+         "sha256": "<64-char-hex>",
+         "size": 7800,
+         "official": true
+       }
+     ]
+   }
+   ```
+3. **Host Verification Pipeline**: Every remote archive installation enforces size caps (50 MB), mandatory SHA-256 verification when provided by a registry, pre-extraction Zip-Slip / absolute-path rejection, post-extraction recursive symlink rejection, `manifest.yaml` validation, and atomic swap preserving existing user config and encrypted Vault secrets.
+
+## 7. External Platform Integration Standards
+
+1. **Cloud Compute (Aliyun ECS / Tencent CVM / AWS EC2)**: Implement `inventory.sync` to map `Region -> Folder`, cloud tags -> Orbit `Tag`, and instance metadata -> `ExternalAsset`; implement `panel.render` + `panel.action` for one-click security group IP allowlisting and instance lifecycle actions.
+2. **Cloud-Native Access & Bastions (SSM / TAT / OOS / JumpServer / Tailscale)**: Implement `connection.resolve` to supply ephemeral SSH keys, local forwarded tunnels, or bastion targets without static passwords.
+3. **Cloud Object Storage (OSS / COS / S3)**: Implement `sftp.action` to accelerate large-file relay through cloud intranet URLs.
+4. **Containers & AI Joint Diagnostics (Docker / Kubernetes / CloudMonitor)**: Implement `panel.render` using `host.ssh.exec` and expose read-only `aiTools` so Orbit AI Agent correlates OS metrics with cloud infrastructure state.
+
+For a practical step-by-step tutorial, see [docs/plugin-guide.md](plugin-guide.md).
