@@ -89,19 +89,38 @@ See [docs/agent-mcp-setup.md](docs/agent-mcp-setup.md) for the full setup and se
 
 ## Screenshots
 
-### SSH Workspace & Dockable SFTP
+### Native SSH Workspace & SFTP Drawer
 
-![Hostwren SSH workspace with bottom-docked SFTP](docs/screenshots/workspace-sftp.png)
+![Hostwren native SSH workspace with SFTP drawer](docs/screenshots/workspace-sftp.png)
 
-### Plugin Workbench, AI Agent & Live Resource Monitoring
+### Core Workbenches
 
-| Docker Plugin Workbench (Multi-Select & Bulk Actions) | Streaming AI Agent (3-Tier Policy & Markdown Cards) |
+| AI Agent Operations Workbench | Docker Plugin Workbench (OPP v1.0) |
 | --- | --- |
-| ![Docker plugin workbench with multi-select bulk actions](docs/screenshots/plugin-docker.png) | ![AI Agent streaming workbench with Markdown inspection report](docs/screenshots/ai-agent.png) |
+| ![AI Agent operations workbench](docs/screenshots/ai-agent.jpg) | ![Docker plugin workbench with multi-select](docs/screenshots/plugin-docker.jpg) |
 
-| Real-Time 4-Tab Resource Monitoring |
-| --- |
-| ![Live CPU, memory, disk, and network I/O resource monitor](docs/screenshots/monitor-overview.png) |
+| Full-Tab SFTP File Manager | Command Snippets & Quick Actions |
+| --- | --- |
+| ![Full-tab SFTP file manager](docs/screenshots/sftp-tab.png) | ![Terminal with command snippets popover](docs/screenshots/snippets-terminal.jpg) |
+
+<details>
+<summary><strong>More screenshots: Resource Monitoring, Themes & Terminal Settings</strong></summary>
+
+#### Resource Monitoring (Overview · Listening Ports · Network Diagnostics)
+
+![Resource monitor overview and disk partitions](docs/screenshots/monitor-overview.png)
+
+| Listening Ports | Network Diagnostics (Ping / Traceroute) |
+| --- | --- |
+| ![Listening ports monitor](docs/screenshots/monitor-ports.png) | ![Network ping diagnostics](docs/screenshots/monitor-network.png) |
+
+#### Themes, Font Ligatures & Keyword Highlighting
+
+| Built-in Themes & Ghostty/iTerm2 Import | Terminal Rendering & Ligatures | Keyword Highlighting |
+| --- | --- | --- |
+| ![Themes and Ghostty/iTerm2 import](docs/screenshots/settings-themes.jpg) | ![Terminal font and ligatures settings](docs/screenshots/settings-terminal.jpg) | ![Regex keyword highlighting settings](docs/screenshots/settings-highlights.jpg) |
+
+</details>
 
 ## Requirements
 
