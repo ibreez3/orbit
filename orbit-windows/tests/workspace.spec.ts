@@ -656,3 +656,45 @@ test('SFTP supports bottom dock, packed folder transfer, dynamic snippets, proxy
   await page.locator('.assist-strip').getByRole('button', { name: /projects/ }).click();
   await expect(page.getByLabel('群发命令输入')).toHaveValue('ls /home/dev/projects ');
 });
+
+test('AI Agent supports 3-tier execution policies, auto-approved read-only steps, and formatted Markdown', async ({ page }) => {
+  await page.evaluate(() => {
+    const internals = (window as any).__TAURI_INTERNALS__, original = internals.invoke;
+    let aiTurn = 0;
+    internals.invoke = async (command: string, args: any, options: unknown) => {
+      if (command === 'ai_chat') {
+        aiTurn += 1;
+        if (aiTurn === 1) {
+          return '先采集只读系统指标：\n```execute\nuptime\nfree -h\n```';
+        }
+        return [
+          '## 141 环境压力评估',
+          '',
+          '| 指标 | 数值 | 判断 |',
+          '| --- | --- | --- |',
+          '| 负载 | 2.60 | 5~15 分钟回落 |',
+          '',
+          '```bash',
+          '# 排查磁盘 IO',
+          'pidstat -d 5 3 | head -n 20',
+          '```'
+        ].join('\n');
+      }
+      return original(command, args, options);
+    };
+  });
+
+  await page.getByRole('button', { name: 'AI', exact: true }).click();
+  await page.getByLabel('AI 服务器上下文').selectOption('server-1');
+  await page.getByLabel('Agent 模式（执行前确认）').check();
+  await page.getByLabel('AI 执行权限').selectOption('auto_approve_safe');
+  await page.getByLabel('AI 消息').fill('检查机器压力');
+  await page.getByRole('button', { name: '发送', exact: true }).click();
+
+  await expect(page.locator('.ai-step-card.status-succeeded')).toBeVisible();
+  await expect(page.locator('.ai-step-auto')).toHaveText('自动审批');
+  await expect(page.locator('.md-table th')).toHaveText(['指标', '数值', '判断']);
+  await expect(page.locator('.md-table td').nth(2)).toHaveText('5~15 分钟回落');
+  await expect(page.locator('.ai-code-card pre code')).toContainText('pidstat -d 5 3 | head -n 20');
+  await expect(page.locator('.ai-panel del')).toHaveCount(0);
+});
