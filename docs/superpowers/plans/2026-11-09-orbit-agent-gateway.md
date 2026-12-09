@@ -513,7 +513,7 @@ final class AgentProtocolTests: XCTestCase {
     func testAgentRequestRoundTripsThroughJSON() throws {
         let request = AgentRequest(id: "1", op: .call, sessionId: "s", token: "t",
                                    tool: AgentToolName.listServers,
-                                   args: .object(["server": .string("10.1.101.132")]))
+                                   args: .object(["server": .string("192.0.2.10")]))
         let data = try JSONEncoder().encode(request)
         XCTAssertEqual(try JSONDecoder().decode(AgentRequest.self, from: data), request)
     }
@@ -1300,7 +1300,7 @@ APP=/tmp/orbit-agent-dd/Build/Products/Debug/Orbit.app
 open "$APP"
 "$APP/Contents/MacOS/orbit-cli" auth --client "Manual Check"
 "$APP/Contents/MacOS/orbit-cli" servers --session <sessionId>
-"$APP/Contents/MacOS/orbit-cli" exec --session <sessionId> --server 10.1.101.132 --mode read -- "docker ps"
+"$APP/Contents/MacOS/orbit-cli" exec --session <sessionId> --server 192.0.2.10 --mode read -- "docker ps"
 ```
 
 Approve the admission in Orbit when prompted. Expected: `servers` lists the exposed server; `exec` returns `docker ps` output. Then run `orbit_exec` for `docker logs --tail 20 <container>` and verify the result. Configure Claude Code with `claude mcp add orbit -- "$APP/Contents/MacOS/orbit-mcp"` and verify `tools/list` includes only `orbit_list_servers` and `orbit_exec`.

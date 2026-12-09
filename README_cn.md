@@ -4,20 +4,21 @@
 
 # Hostwren
 
-原生 macOS SSH 工作台，面向开发者与运维人员。
+原生跨平台 SSH 工作台（macOS & Windows），面向开发者与运维人员。
 
 [![Release](https://img.shields.io/github/v/release/ibreez3/orbit?include_prereleases&label=release)](https://github.com/ibreez3/orbit/releases)
+[![CI](https://github.com/ibreez3/orbit/actions/workflows/ci.yml/badge.svg)](https://github.com/ibreez3/orbit/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Platform](https://img.shields.io/badge/platform-macOS%2013%2B-blue)](#环境要求)
-[![Apple Silicon](https://img.shields.io/badge/Apple%20Silicon-arm64-black)](#从源码构建)
+[![Platforms](https://img.shields.io/badge/platform-macOS%2013%2B%20%7C%20Windows%2010%2F11-blue)](#环境要求)
+[![Plugins](https://img.shields.io/badge/plugins-orbit--plugins-0ea5e9)](https://github.com/ibreez3/orbit-plugins)
 
-[English](README.md)
+[English](README.md) · [插件手册](docs/plugin-guide.md) · [贡献指南](CONTRIBUTING.md) · [安全策略](SECURITY.md) · [社区讨论](https://github.com/ibreez3/orbit/discussions)
 
 </div>
 
 ---
 
-Hostwren 把日常管理 Linux 服务器所需的工具集中到一个原生 macOS 应用里：SSH 终端、SFTP、远程编辑、资源监控、数据库、批量执行和 AI 辅助运维。界面基于 SwiftUI 与 AppKit，SSH、SFTP、存储和 AI Agent 网关由 Rust 核心实现，并以静态库方式链接进 App。
+Hostwren 把日常管理 Linux 服务器所需的工具集中到一个专注的原生桌面工作台里（macOS 基于 SwiftUI 与 AppKit，Windows 基于 Tauri + React）：SSH 终端、SFTP、远程编辑、资源监控、数据库、批量执行、可扩展在线插件生态和 AI 辅助运维。SSH、SFTP、存储、插件宿主和 AI 核心由同一套 Rust 引擎驱动。
 
 Hostwren 面向每天需要操作多台服务器的开发者与运维人员：与其在终端、文件浏览器、监控面板和聊天窗口之间来回切换，不如把工作集中在一个专注的桌面应用里。
 
@@ -94,16 +95,15 @@ Hostwren 可以把指定服务器开放给本机 AI Agent，例如 Claude Code�
 
 使用应用：
 
-- macOS 13.0 或更高版本
-- Apple Silicon Mac（主要支持目标）
-- 资源监控功能面向 Linux 服务器
+- **macOS**：macOS 13.0 或更高版本（Apple Silicon arm64）
+- **Windows**：Windows 10 / 11（x64）
+- 资源监控与 Docker 插件主要面向 Linux 服务器
 
 开发环境：
 
-- macOS 13.0 或更高版本
-- Xcode 27.2 或更高版本
-- Rust 1.77 或更高版本，并安装 `aarch64-apple-darwin` target
-- XcodeGen（`brew install xcodegen`）
+- **共享 Rust 核心**：Rust 1.77 或更高版本（macOS 构建需 `aarch64-apple-darwin` target）
+- **macOS 客户端**：macOS 13.0+、Xcode 27.2+、XcodeGen（`brew install xcodegen`）
+- **Windows 客户端**：Node.js 20+、npm、Rust Windows 工具链
 
 ## 安装
 
@@ -113,7 +113,8 @@ Hostwren 原名 Orbit。如需更新 macOS 搜索中显示的名称，请退出�
 
 | 文件 | 说明 |
 | --- | --- |
-| `Orbit-v*-AppleSilicon.dmg` | 推荐的 Apple Silicon 安装包 |
+| `Orbit-v*-AppleSilicon.dmg` | 推荐的 Apple Silicon Mac 安装包 |
+| `Orbit-v*-Windows-x64-setup.exe` | Windows 10/11（x64）签名 NSIS 安装包 |
 | `Orbit*.zip` | 可用时提供的压缩包 |
 
 发布版本使用临时签名（ad-hoc），暂未 Apple 公证。首次打开时，请右键点击 `Hostwren.app`，选择「打开」，然后确认。也可以在终端执行：
@@ -231,15 +232,15 @@ orbit/
 
 ## 贡献
 
-欢迎提交 Issue 和 Pull Request。
+欢迎提交 Issue、参与 Discussions 讨论、贡献插件或发起 Pull Request！
 
-1. Fork 本仓库。
-2. 创建功能分支：`git checkout -b feature/my-feature`。
-3. 保持改动聚焦，并以 `project.yml` 作为 Xcode 配置的唯一源码。
-4. 运行相关构建和测试命令。
+1. 阅读 [贡献指南（CONTRIBUTING.md）](CONTRIBUTING.md) 与 [行为准则（CODE_OF_CONDUCT.md）](CODE_OF_CONDUCT.md)。
+2. Fork 本仓库并从 `develop` 创建功能分支：`git checkout -b feat/my-feature origin/develop`。
+3. 保持改动聚焦，并以 `orbit-app/project.yml` 作为 Xcode 配置的唯一源码。
+4. 运行相关 Rust、Python、macOS 与 Windows 构建测试命令。
 5. 向 `develop` 分支提交 Pull Request。
 
-架构说明、FFI 规范、构建命令和开发约定请参考 [AGENTS.md](AGENTS.md)。
+架构说明、FFI 规范和开发约定请参考 [AGENTS.md](AGENTS.md)；安全漏洞请通过 [SECURITY.md](SECURITY.md) 私下披露；插件投稿请前往 [ibreez3/orbit-plugins](https://github.com/ibreez3/orbit-plugins)。
 
 ## 许可证
 

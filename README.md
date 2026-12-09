@@ -4,20 +4,21 @@
 
 # Hostwren
 
-A native macOS SSH workspace for developers and operators.
+A native cross-platform SSH workspace for developers and operators (macOS & Windows).
 
 [![Release](https://img.shields.io/github/v/release/ibreez3/orbit?include_prereleases&label=release)](https://github.com/ibreez3/orbit/releases)
+[![CI](https://github.com/ibreez3/orbit/actions/workflows/ci.yml/badge.svg)](https://github.com/ibreez3/orbit/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Platform](https://img.shields.io/badge/platform-macOS%2013%2B-blue)](#requirements)
-[![Apple Silicon](https://img.shields.io/badge/Apple%20Silicon-arm64-black)](#build-from-source)
+[![Platforms](https://img.shields.io/badge/platform-macOS%2013%2B%20%7C%20Windows%2010%2F11-blue)](#requirements)
+[![Plugins](https://img.shields.io/badge/plugins-orbit--plugins-0ea5e9)](https://github.com/ibreez3/orbit-plugins)
 
-[中文文档](README_cn.md)
+[中文文档](README_cn.md) · [Plugin Guide](docs/plugin-guide.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Discussions](https://github.com/ibreez3/orbit/discussions)
 
 </div>
 
 ---
 
-Hostwren brings the tools you use to run Linux servers into a single native macOS app: SSH terminals, SFTP, remote editing, resource monitoring, databases, batch execution, and AI-assisted operations. The UI is built with SwiftUI and AppKit; SSH, SFTP, storage, and the AI agent gateway run in a Rust core linked as a static library.
+Hostwren brings the tools you use to run Linux servers into a focused, native desktop workbench (SwiftUI/AppKit on macOS, Tauri + React on Windows): SSH terminals, SFTP, remote editing, resource monitoring, databases, batch execution, an extensible online plugin ecosystem, and AI-assisted operations. SSH, SFTP, storage, plugins, and the AI agent core run in a shared Rust engine.
 
 Hostwren is designed for developers and operators who work with many servers every day and would rather keep one focused workspace open than juggle a terminal, a file browser, a monitor, and a chat window.
 
@@ -94,16 +95,15 @@ Layout guide, not a screenshot: open a recent connection from Home and split its
 
 Using the app:
 
-- macOS 13.0 or later
-- Apple Silicon Mac (primary supported target)
-- Linux servers for monitoring features
+- **macOS**: macOS 13.0+ on Apple Silicon (arm64)
+- **Windows**: Windows 10 / 11 (x64)
+- Linux servers for resource monitoring and Docker plugin features
 
 Development:
 
-- macOS 13.0 or later
-- Xcode 27.2 or later
-- Rust 1.77 or later with the `aarch64-apple-darwin` target
-- XcodeGen (`brew install xcodegen`)
+- **Shared Rust Core**: Rust 1.77+ (`aarch64-apple-darwin` target for macOS builds)
+- **macOS Client**: macOS 13.0+, Xcode 27.2+, XcodeGen (`brew install xcodegen`)
+- **Windows Client**: Node.js 20+, npm, Rust Windows toolchain
 
 ## Install
 
@@ -114,6 +114,7 @@ Download the latest release from [GitHub Releases](https://github.com/ibreez3/or
 | Asset | Description |
 | --- | --- |
 | `Orbit-v*-AppleSilicon.dmg` | Recommended installer for Apple Silicon Macs |
+| `Orbit-v*-Windows-x64-setup.exe` | Signed NSIS installer for Windows 10/11 (x64) |
 | `Orbit*.zip` | Archive build when available |
 
 Release builds are ad-hoc signed but not Apple-notarized yet. On first launch, right-click `Hostwren.app`, choose **Open**, then confirm. You can also clear quarantine from Terminal:
@@ -231,15 +232,15 @@ orbit/
 
 ## Contributing
 
-Issues and pull requests are welcome.
+Issues, discussions, plugins, and pull requests are welcome!
 
-1. Fork the repository.
-2. Create a feature branch: `git checkout -b feature/my-feature`.
-3. Keep changes focused and treat `project.yml` as the source of truth for Xcode settings.
-4. Run the relevant build and test commands.
+1. Read [CONTRIBUTING.md](CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
+2. Fork the repository and branch from `develop`: `git checkout -b feat/my-feature origin/develop`.
+3. Keep changes focused and treat `orbit-app/project.yml` as the source of truth for Xcode settings.
+4. Run the relevant Rust, Python, macOS, and Windows test commands.
 5. Open a pull request against `develop`.
 
-See [AGENTS.md](AGENTS.md) for architecture notes, FFI conventions, build commands, and development guidelines.
+For architecture notes and FFI conventions, see [AGENTS.md](AGENTS.md). To report security issues privately, see [SECURITY.md](SECURITY.md). To publish plugins, see [ibreez3/orbit-plugins](https://github.com/ibreez3/orbit-plugins).
 
 ## License
 

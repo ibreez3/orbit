@@ -9,7 +9,7 @@ final class AgentProtocolTests: XCTestCase {
             sessionId: "s",
             token: "t",
             tool: AgentToolName.listServers,
-            args: .object(["server": .string("10.1.101.132")])
+            args: .object(["server": .string("192.0.2.10")])
         )
         let data = try JSONEncoder().encode(request)
         XCTAssertEqual(try JSONDecoder().decode(AgentRequest.self, from: data), request)

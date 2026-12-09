@@ -1,0 +1,72 @@
+name: CI
+
+on:
+  pull_request:
+    branches: ["main", "develop"]
+  push:
+    branches: ["main", "develop"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust-core:
+    name: Rust Core Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: orbit-rs -> target
+      - name: Run orbit-rs unit tests
+        run: cargo test --manifest-path orbit-rs/Cargo.toml --lib
+
+  scripts-tests:
+    name: Release & Script Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run Python script tests
+        run: python3 -m unittest discover -s scripts/tests -v
+
+  windows-frontend:
+    name: Windows UI Build & E2E
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: orbit-windows
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: orbit-windows/package-lock.json
+      - name: Install dependencies
+        run: npm ci
+      - name: Build frontend
+        run: npm run build
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Run Playwright tests
+        run: npm test
+
+  windows-tauri-check:
+    name: Windows Tauri Cargo Check
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: orbit-windows/src-tauri -> target
+      - name: Check Tauri Rust crate
+        run: cargo check --manifest-path orbit-windows/src-tauri/Cargo.toml

@@ -35,14 +35,14 @@ Orbit 承担三件事：
 
 ## 4. 角色和典型场景
 
-用户在 `10.1.101.132` 上有一套 Docker 测试服务。用户在 Orbit 里保存了该服务器。Claude Code 需要排查容器问题：
+用户在 `192.0.2.10` 上有一套 Docker 测试服务。用户在 Orbit 里保存了该服务器。Claude Code 需要排查容器问题：
 
 1. Claude Code 启动时加载 `orbit-mcp`。
 2. 第一次调用工具前，Orbit 弹窗让用户确认“Claude Code 请求接入 Orbit”。
 3. 用户批准，bridge 拿到只存在于内存中的准入 token。
-4. AI 调用 `orbit_list_servers`，看到 `10.1.101.132`。
+4. AI 调用 `orbit_list_servers`，看到 `192.0.2.10`。
 5. AI 调用 `orbit_exec` 执行 `docker ps`、`docker logs --tail 200 <container>` 查看容器和日志，不需要额外确认。
-6. AI 判断需要重启容器或进入容器。第一次写调用时，Orbit 弹窗“允许本会话在 10.1.101.132 上的写操作”。用户批准。
+6. AI 判断需要重启容器或进入容器。第一次写调用时，Orbit 弹窗“允许本会话在 192.0.2.10 上的写操作”。用户批准。
 7. 后续同一会话对该服务器的写操作不再询问，直到 MCP 会话断开、空闲超时或用户在 Orbit 里撤销。
 8. 所有接入、命令、回执摘要进入 Orbit 的 AI 审计面板。
 
@@ -297,9 +297,9 @@ Docker/容器操作不单独封装：AI 通过 `orbit_exec` 执行 `docker ps`�
   - `orbit-cli auth --client "Claude Code"`（创建新会话，输出 sessionId 和 `export ORBIT_AGENT_SESSION=...`）
   - `orbit-cli sessions` / `orbit-cli revoke <sessionId>`
   - `orbit-cli servers`
-  - `orbit-cli exec --server 10.1.101.132 --mode read -- "docker ps -a"`
-  - `orbit-cli exec --server 10.1.101.132 --mode read -- "docker logs --tail 200 api"`
-  - `orbit-cli exec --server 10.1.101.132 --mode read -- "grep ERROR /var/log/api.log"`
+  - `orbit-cli exec --server 192.0.2.10 --mode read -- "docker ps -a"`
+  - `orbit-cli exec --server 192.0.2.10 --mode read -- "docker logs --tail 200 api"`
+  - `orbit-cli exec --server 192.0.2.10 --mode read -- "grep ERROR /var/log/api.log"`
   - `orbit-cli job status <jobId>` / `orbit-cli job output <jobId> [--cursor N]` / `orbit-cli job cancel <jobId>`
 - `--session <id>` 或 `ORBIT_AGENT_SESSION` 选择会话；未指定时使用该 client 最近一次未过期会话，但每个 `auth` 仍是独立会话，写授权不会跨会话共享。
 - 写命令支持 `--idempotency-key`；长命令返回 `status: running` + `jobId`，由 CLI 继续轮询或交给 Agent 轮询。

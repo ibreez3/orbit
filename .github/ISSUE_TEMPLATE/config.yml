@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: GitHub Discussions (Q&A & Showcase)
+    url: https://github.com/ibreez3/orbit/discussions
+    about: Ask questions, share themes/workflows, or discuss ideas with the community.
+  - name: Official Plugin Marketplace (ibreez3/orbit-plugins)
+    url: https://github.com/ibreez3/orbit-plugins
+    about: Browse, contribute, or report issues for official and community plugins.
+  - name: Security Vulnerability Report
+    url: https://github.com/ibreez3/orbit/security/advisories/new
+    about: Privately report security vulnerabilities instead of opening a public issue.

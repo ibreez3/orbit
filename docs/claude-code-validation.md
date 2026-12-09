@@ -47,12 +47,12 @@
 
 ## 建议独立验证命令
 
-Rust 可执行文件目录：/Users/sunyang/.cargo/bin。网络集成测试需要本机监听权限。不要直接运行所有 ignored 测试。
+Rust 可执行文件目录：~/.cargo/bin。网络集成测试需要本机监听权限。不要直接运行所有 ignored 测试。
 
 ```sh
-/Users/sunyang/.cargo/bin/cargo test --manifest-path orbit-rs/Cargo.toml --lib
-/Users/sunyang/.cargo/bin/cargo test --manifest-path orbit-rs/Cargo.toml host_key::sshd_tests -- --ignored
-/Users/sunyang/.cargo/bin/cargo test --manifest-path orbit-rs/Cargo.toml native_keychain_roundtrip -- --ignored
+~/.cargo/bin/cargo test --manifest-path orbit-rs/Cargo.toml --lib
+~/.cargo/bin/cargo test --manifest-path orbit-rs/Cargo.toml host_key::sshd_tests -- --ignored
+~/.cargo/bin/cargo test --manifest-path orbit-rs/Cargo.toml native_keychain_roundtrip -- --ignored
 xcodebuild -project orbit-app/Orbit.xcodeproj -scheme Orbit -configuration Debug -skipPackagePluginValidation -destination 'platform=macOS' -derivedDataPath /tmp/orbit-next-derived -only-testing:OrbitTests/SftpTransferQueueTests test
 python3 -m unittest discover -s scripts/tests -v
 git diff --check
