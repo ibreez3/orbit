@@ -89,19 +89,38 @@ Hostwren 可以把指定服务器开放给本机 AI Agent，例如 Claude Code�
 
 ## 界面预览
 
-### SSH 工作台与可停靠 SFTP 文件管理
+### 原生 SSH 工作台与 SFTP 侧栏抽屉
 
-![Hostwren SSH 工作台与底部停靠 SFTP](docs/screenshots/workspace-sftp.png)
+![Hostwren 原生 SSH 工作台与 SFTP 抽屉](docs/screenshots/workspace-sftp.png)
 
-### 插件工作台、AI Agent 与实时资源监控
+### 核心运维工作台
 
-| Docker 运维插件（多选与批量操作） | 流式 AI Agent（三档权限与结构化巡检报告） |
+| AI Agent 运维工作台（三档执行权限） | Docker 插件工作台（OPP v1.0 多选管理） |
 | --- | --- |
-| ![Docker 插件工作台与批量操作](docs/screenshots/plugin-docker.png) | ![AI Agent 流式工作台与 Markdown 巡检报告](docs/screenshots/ai-agent.png) |
+| ![AI Agent 运维工作台](docs/screenshots/ai-agent.jpg) | ![Docker 插件工作台](docs/screenshots/plugin-docker.jpg) |
 
-| 四页签实时资源监控（CPU / 内存 / 全分区磁盘 / 网卡与磁盘 I/O） |
-| --- |
-| ![实时资源监控面板](docs/screenshots/monitor-overview.png) |
+| 独立标签页 SFTP 文件管理 | 快捷命令片段浮层 |
+| --- | --- |
+| ![独立标签页 SFTP 文件管理](docs/screenshots/sftp-tab.png) | ![终端与快捷命令片段浮层](docs/screenshots/snippets-terminal.jpg) |
+
+<details>
+<summary><strong>展开更多截图：资源监控、主题配色、字体连字与关键词高亮</strong></summary>
+
+#### 资源监控（概览与全分区磁盘 · 端口监听 · 网络诊断）
+
+![资源监控概览与全分区磁盘](docs/screenshots/monitor-overview.png)
+
+| 端口监听 | 网络诊断（Ping / Traceroute） |
+| --- | --- |
+| ![端口监听列表](docs/screenshots/monitor-ports.png) | ![网络诊断面板](docs/screenshots/monitor-network.png) |
+
+#### 外观主题、终端渲染与关键词高亮
+
+| 8 套主题与 Ghostty / iTerm2 导入 | 终端字体连字与交互设置 | 终端关键词正则高亮 |
+| --- | --- | --- |
+| ![外观与主题设置](docs/screenshots/settings-themes.jpg) | ![终端字体与渲染设置](docs/screenshots/settings-terminal.jpg) | ![关键词正则高亮设置](docs/screenshots/settings-highlights.jpg) |
+
+</details>
 
 ## 环境要求
 
