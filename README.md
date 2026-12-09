@@ -23,10 +23,11 @@ Hostwren is designed for developers and operators who work with many servers eve
 
 ## Highlights
 
-- **Native, not Electron** — a SwiftUI/AppKit app with a Rust core, packaged for Apple Silicon.
-- **One workspace for daily operations** — terminal tabs and split panes, SFTP, monitoring, database queries, batch execution, snippets, jump hosts, and port forwarding.
-- **AI under your control** — a built-in assistant for any OpenAI-compatible endpoint, plus an opt-in MCP/CLI gateway that lets local agents run commands through Hostwren's approval and audit layer.
-- **Credentials stay local** — passwords and private keys are encrypted with AES-256-GCM and are never handed to AI agents.
+- **Native, not Electron** — a SwiftUI/AppKit macOS app and Tauri Windows client sharing a unified Rust core.
+- **One workspace for daily operations** — terminal tabs and split panes, SFTP with directory cache & packed transfers, 4-tab monitoring, database queries, multi-session broadcast & batch execution, dynamic snippets, jump hosts, and `-L/-R/-D` port forwarding.
+- **Cross-platform plugin system & online marketplace (OPP v1.0)** — install verified plugins from [ibreez3/orbit-plugins](https://github.com/ibreez3/orbit-plugins) (Docker workbench, Aliyun ECS, Tencent CVM, Log Pack), import custom plugins from GitHub/URL/local folders, or connect private enterprise registries.
+- **AI under your control** — a streaming terminal AI Agent with 3-tier execution policies (`Ask` / `Auto-Approve Read-Only` / `Full Auto`), formatted Markdown/code cards, plus an opt-in MCP/CLI gateway through Hostwren's approval and audit layer.
+- **Credentials stay local** — passwords, private keys, and per-plugin Vault secrets are encrypted locally with AES-256-GCM and are never handed to AI agents.
 
 ## Features
 
@@ -58,9 +59,19 @@ Hostwren is designed for developers and operators who work with many servers eve
 
 ### AI assistant
 
-- A built-in AI panel that works with any OpenAI-compatible endpoint, including OpenAI, DeepSeek, Qwen, Kimi, and Ollama.
-- The assistant can propose shell commands in ```` ```execute ```` blocks; Hostwren asks for confirmation before running them.
+- A built-in streaming AI Agent workbench supporting any OpenAI-compatible endpoint (OpenAI, DeepSeek, Qwen, Kimi, Ollama) with collapsible command execution cards, reasoning-model disclosure, and native block-level Markdown/table/code rendering.
+- Three-tier execution permission policies (`Ask Every Time` / `Auto-Approve Safe` / `Full Auto`) backed by a multi-segment shell safety classifier and isolated SSH command execution.
 - AI activity is recorded in the per-session audit trail shown in the AI panel.
+
+### Plugin system & online marketplace (OPP v1.0)
+
+Hostwren includes a Rust-hosted cross-platform plugin engine (macOS & Windows) supporting both **L1 zero-code YAML declarative packs** and **L2 out-of-process JSON-RPC 2.0 plugins** rendered with native L3 declarative UI blocks (including multi-select tables and bulk actions).
+
+- **Online Marketplace** — connected to [ibreez3/orbit-plugins](https://github.com/ibreez3/orbit-plugins) with automatic version update detection, SHA-256 integrity checks, Zip-Slip/symlink protection, and offline cache fallback.
+- **Official Plugins** — **Docker Workbench** (containers, images, Compose, volumes/networks, system disk cleanup & batch operations), **Aliyun ECS & Security Group**, **Tencent Cloud CVM**, and **Log Highlight & Snippet Pack**.
+- **Custom Plugins & Private Sources** — install directly from any GitHub repo URL, `.tar.gz`/`.zip` link, local directory, or custom enterprise `registry.json` source; each plugin's secrets are isolated in Orbit's AES-256-GCM Vault.
+
+See the [Plugin Integration & Development Guide](docs/plugin-guide.md) and [OPP v1.0 Protocol Specification](docs/plugin-protocol.md) to get started.
 
 ### AI Agent gateway (MCP + CLI)
 
@@ -190,11 +201,13 @@ orbit/
 │   ├── src/ssh.rs             # SSH session and terminal channel manager
 │   ├── src/sftp.rs            # SFTP operations
 │   ├── src/transport.rs       # direct and jump-host transports
+│   ├── src/plugins/           # OPP v1.0 plugin host, JSON-RPC runner, online registry
 │   ├── src/database/          # database query, backup, and import support
 │   ├── src/db.rs              # SQLite storage
 │   └── include/orbit.h        # generated C header
+├── orbit-windows/             # Tauri + React Windows desktop client
 ├── scripts/                   # build and verification scripts
-└── docs/                      # appcast, agent setup, and design documents
+└── docs/                      # appcast, agent setup, plugin guide/protocol, and design docs
 ```
 
 ## Security notes

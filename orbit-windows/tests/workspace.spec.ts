@@ -698,3 +698,338 @@ test('AI Agent supports 3-tier execution policies, auto-approved read-only steps
   await expect(page.locator('.ai-code-card pre code')).toContainText('pidstat -d 5 3 | head -n 20');
   await expect(page.locator('.ai-panel del')).toHaveCount(0);
 });
+
+test('Plugin system installs official templates, pins to right dock, and renders declarative L3 UI panels', async ({ page }) => {
+  await page.evaluate(() => {
+    const internals = (window as any).__TAURI_INTERNALS__, original = internals.invoke;
+    let installed: any[] = [];
+    const catalog = () => ({
+      pluginsDir: 'C:\\Users\\dev\\AppData\\Roaming\\orbit\\plugins',
+      installed,
+      templates: [
+        { id: 'com.orbit.aliyun', name: '阿里云 ECS 与安全组', category: '云厂商对接', runtimeType: 'process', description: '同步阿里云 ECS', icon: 'cloud', installed: installed.some(p => p.id === 'com.orbit.aliyun') }
+      ]
+    });
+    internals.invoke = async (command: string, args: any, options: unknown) => {
+      if (command === 'request' && args?.action === 'plugins.list') return catalog();
+      if (command === 'request' && args?.action === 'plugins.install_template') {
+        installed = [{
+          id: 'com.orbit.aliyun',
+          path: 'C:\\plugins\\com.orbit.aliyun',
+          enabled: true,
+          pinned: true,
+          pinOrder: 0,
+          config: { regions: 'cn-hangzhou' },
+          configuredSecrets: ['accessKeyId'],
+          manifest: {
+            apiVersion: 'orbit.plugin/v1',
+            id: 'com.orbit.aliyun',
+            name: '阿里云 ECS 与安全组',
+            version: '1.0.0',
+            author: 'Orbit',
+            description: '同步阿里云 ECS 实例',
+            runtime: { type: 'process', command: 'python3', args: ['bin/main.py'], timeoutMs: 15000 },
+            configSchema: [],
+            secrets: [],
+            permissions: ['inventory.provide', 'panel.render'],
+            contributes: {
+              inventoryProvider: { id: 'aliyun-ecs', title: '阿里云 ECS', icon: 'cloud', syncIntervalSec: 300 },
+              panels: [{ id: 'aliyun-ecs-panel', title: '阿里云 ECS', icon: 'cloud', location: 'right_dock', scope: 'any' }],
+              highlights: [],
+              snippets: []
+            }
+          }
+        }];
+        return catalog();
+      }
+      if (command === 'request' && args?.action === 'plugins.call' && args?.args?.method === 'panel.render') {
+        return {
+          toasts: [],
+          result: {
+            title: '阿里云 ECS 与安全组',
+            blocks: [
+              { type: 'stats_row', items: [{ label: 'ECS 总数', value: '2', tone: 'default' }, { label: '运行中', value: '2', tone: 'success' }] },
+              {
+                type: 'table',
+                title: 'ECS 实例列表',
+                searchable: true,
+                columns: [{ key: 'name', title: '实例名' }, { key: 'ip', title: 'IP' }],
+                rows: [{ id: 'i-1', cells: { name: 'prod-api-01', ip: '47.96.1.10' }, rowActions: [] }]
+              }
+            ]
+          }
+        };
+      }
+      if (command === 'request' && args?.action === 'plugins.sync_inventory') {
+        return { pluginId: 'com.orbit.aliyun', created: 2, updated: 0, total: 2 };
+      }
+      return original(command, args, options);
+    };
+  });
+
+  await page.getByRole('button', { name: '设置', exact: true }).click();
+  await page.getByRole('button', { name: '插件', exact: true }).click();
+  await page.getByRole('button', { name: '一键安装', exact: true }).click();
+  await expect(page.getByText('插件 com.orbit.aliyun 安装成功')).toBeVisible();
+  await page.getByRole('button', { name: '打开面板', exact: true }).click();
+
+  await expect(page.locator('.plugin-drawer-panel')).toBeVisible();
+  await expect(page.locator('.plugin-stat strong').first()).toHaveText('2');
+  await expect(page.locator('.plugin-drawer-panel .md-table td').first()).toHaveText('prod-api-01');
+  await page.getByRole('button', { name: '同步资产', exact: true }).click();
+  await expect(page.locator('.plugin-toast')).toContainText('新增 2 台');
+});
+
+test('Rapidly switching between plugins discards stale out-of-order panel responses', async ({ page }) => {
+  await page.evaluate(() => {
+    const internals = (window as any).__TAURI_INTERNALS__, original = internals.invoke;
+    const makePlugin = (id: string, name: string, panelId: string, title: string, icon: string, pinOrder: number) => ({
+      id,
+      path: `C:\\plugins\\${id}`,
+      enabled: true,
+      pinned: true,
+      pinOrder,
+      config: {},
+      configuredSecrets: [],
+      manifest: {
+        apiVersion: 'orbit.plugin/v1',
+        id,
+        name,
+        version: '1.0.0',
+        author: 'Orbit',
+        description: name,
+        runtime: { type: 'process', command: 'python3', args: ['bin/main.py'], timeoutMs: 15000 },
+        configSchema: [],
+        secrets: [],
+        permissions: ['panel.render'],
+        contributes: {
+          panels: [{ id: panelId, title, icon, location: 'right_dock', scope: 'any' }],
+          highlights: [],
+          snippets: []
+        }
+      }
+    });
+    const catalog = {
+      pluginsDir: 'C:\\plugins',
+      installed: [
+        makePlugin('com.orbit.tencent', '腾讯云 CVM', 'tencent-cvm-panel', '腾讯云 CVM', 'cloud.bolt', 0),
+        makePlugin('com.orbit.docker', 'Docker 容器', 'docker-containers', 'Docker 容器', 'shippingbox', 1)
+      ],
+      templates: []
+    };
+    internals.invoke = async (command: string, args: any, options: unknown) => {
+      if (command === 'request' && args?.action === 'plugins.list') return catalog;
+      if (command === 'request' && args?.action === 'plugins.call' && args?.args?.method === 'panel.render') {
+        const pluginId = args?.args?.plugin_id;
+        if (pluginId === 'com.orbit.tencent') {
+          await new Promise(resolve => setTimeout(resolve, 220));
+          return {
+            toasts: [],
+            result: {
+              title: '腾讯云 CVM 与安全组',
+              blocks: [{ type: 'empty_state', title: '腾讯云插件待配置', message: '尚未配置腾讯云 SecretId' }]
+            }
+          };
+        }
+        await new Promise(resolve => setTimeout(resolve, 15));
+        return {
+          toasts: [],
+          result: {
+            title: 'Docker 容器管理',
+            blocks: [{ type: 'empty_state', title: '未连接服务器', message: '请先连接 SSH 服务器查看 Docker 容器' }]
+          }
+        };
+      }
+      return original(command, args, options);
+    };
+  });
+
+  await page.getByRole('button', { name: '设置', exact: true }).click();
+  await page.getByRole('button', { name: '插件', exact: true }).click();
+  await page.getByRole('button', { name: '重新扫描', exact: true }).click();
+  await page.getByRole('button', { name: '关闭', exact: true }).click();
+
+  await page.getByRole('button', { name: '腾讯云 CVM', exact: true }).click();
+  await page.getByRole('button', { name: 'Docker 容器', exact: true }).click();
+
+  await expect(page.locator('.plugin-drawer-panel h2')).toHaveText('Docker 容器管理');
+  await expect(page.locator('.plugin-drawer-panel')).toContainText('未连接服务器');
+
+  await page.waitForTimeout(300);
+
+  await expect(page.locator('.plugin-drawer-panel h2')).toHaveText('Docker 容器管理');
+  await expect(page.locator('.plugin-drawer-panel')).not.toContainText('腾讯云插件待配置');
+});
+
+test('Online plugin marketplace installs verified plugins, supports upgrades, and allows custom GitHub URLs', async ({ page }) => {
+  await page.evaluate(() => {
+    const internals = (window as any).__TAURI_INTERNALS__, original = internals.invoke;
+    let installed: any[] = [];
+    const sources: any[] = [
+      { name: 'Orbit Official Plugins', url: 'https://raw.githubusercontent.com/ibreez3/orbit-plugins/main/registry.json', builtin: true }
+    ];
+    const catalog = () => ({ pluginsDir: 'C:\\plugins', installed, templates: [] });
+    const registry = () => ({
+      sources,
+      errors: [],
+      fetchedAt: '2026-12-09T00:00:00Z',
+      plugins: [{
+        id: 'com.orbit.docker',
+        name: 'Docker 容器管理',
+        version: '1.1.0',
+        author: 'Orbit Official',
+        category: '容器与运维',
+        runtimeType: 'process',
+        description: '远程 Docker 管理工作台',
+        icon: 'shippingbox',
+        permissions: ['ssh.exec', 'panel.render'],
+        downloadUrl: 'https://raw.githubusercontent.com/ibreez3/orbit-plugins/main/dist/com.orbit.docker-1.1.0.tar.gz',
+        sha256: 'abc123',
+        size: 8192,
+        official: true,
+        sourceName: 'Orbit Official Plugins',
+        sourceUrl: sources[0].url,
+        installed: installed.some(p => p.id === 'com.orbit.docker'),
+        installedVersion: installed.find(p => p.id === 'com.orbit.docker')?.manifest.version,
+        updateAvailable: installed.some(p => p.id === 'com.orbit.docker' && p.manifest.version === '1.0.0')
+      }]
+    });
+    internals.invoke = async (command: string, args: any, options: unknown) => {
+      if (command === 'request' && args?.action === 'plugins.list') return catalog();
+      if (command === 'request' && args?.action === 'plugins.fetch_registry') return registry();
+      if (command === 'request' && args?.action === 'plugins.install_remote') {
+        const url = String(args?.args?.url || '');
+        const pid = url.includes('docker') ? 'com.orbit.docker' : 'com.community.k8s';
+        installed = installed.filter(p => p.id !== pid);
+        installed.push({
+          id: pid,
+          path: `C:\\plugins\\${pid}`,
+          enabled: true,
+          pinned: true,
+          pinOrder: 0,
+          config: {},
+          configuredSecrets: [],
+          manifest: {
+            apiVersion: 'orbit.plugin/v1',
+            id: pid,
+            name: pid === 'com.orbit.docker' ? 'Docker 容器管理' : 'K8s 社区插件',
+            version: '1.1.0',
+            author: 'Orbit',
+            description: 'Installed remotely',
+            runtime: { type: 'process', command: 'python3', args: ['bin/main.py'], timeoutMs: 15000 },
+            configSchema: [],
+            secrets: [],
+            permissions: ['panel.render'],
+            contributes: { panels: [], highlights: [], snippets: [] }
+          }
+        });
+        return catalog();
+      }
+      if (command === 'request' && args?.action === 'plugins.add_registry') {
+        sources.push({ name: args?.args?.name || '内网源', url: args?.args?.url, builtin: false });
+        return sources;
+      }
+      return original(command, args, options);
+    };
+  });
+
+  await page.getByRole('button', { name: '设置', exact: true }).click();
+  await page.getByRole('button', { name: '插件', exact: true }).click();
+  await expect(page.getByText('在线插件市场 (1)')).toBeVisible();
+  await page.getByRole('button', { name: '在线安装', exact: true }).click();
+  await expect(page.getByText('已安装 Docker 容器管理 v1.1.0')).toBeVisible();
+
+  await page.getByLabel('自定义插件 URL').fill('https://github.com/alice/orbit-plugin-k8s');
+  await page.getByRole('button', { name: '从 URL 安装', exact: true }).click();
+  await expect(page.getByText('自定义插件安装成功')).toBeVisible();
+  await expect(page.getByText('K8s 社区插件')).toBeVisible();
+
+  await page.getByLabel('插件源名称').fill('公司内网源');
+  await page.getByLabel('插件源 URL').fill('https://git.corp.local/orbit-plugins/registry.json');
+  await page.getByRole('button', { name: '添加源', exact: true }).click();
+  await expect(page.getByText('已添加自定义插件源并同步索引')).toBeVisible();
+});
+
+test('Plugin declarative tables support select-all checkboxes and bulk actions', async ({ page }) => {
+  await page.evaluate(() => {
+    const internals = (window as any).__TAURI_INTERNALS__, original = internals.invoke;
+    let lastBatchPayload: any = null;
+    const catalog = {
+      pluginsDir: 'C:\\plugins',
+      installed: [{
+        id: 'com.orbit.docker',
+        path: 'C:\\plugins\\com.orbit.docker',
+        enabled: true,
+        pinned: true,
+        pinOrder: 0,
+        config: {},
+        configuredSecrets: [],
+        manifest: {
+          apiVersion: 'orbit.plugin/v1',
+          id: 'com.orbit.docker',
+          name: 'Docker 容器管理',
+          version: '1.1.1',
+          author: 'Orbit Official',
+          description: 'Docker',
+          runtime: { type: 'process', command: 'python3', args: ['bin/main.py'], timeoutMs: 25000 },
+          configSchema: [],
+          secrets: [],
+          permissions: ['panel.render', 'ssh.exec'],
+          contributes: {
+            panels: [{ id: 'docker-containers', title: 'Docker 管理', icon: 'shippingbox', location: 'right_dock', scope: 'ssh_session' }],
+            highlights: [],
+            snippets: []
+          }
+        }
+      }],
+      templates: []
+    };
+    let rows = [
+      { id: 'c1', cells: { name: 'api-1', status: 'Exited (137)' }, rowActions: [] },
+      { id: 'c2', cells: { name: 'api-2', status: 'Exited (0)' }, rowActions: [] }
+    ];
+    const renderDoc = () => ({
+      title: 'Docker · 141环境',
+      blocks: [{
+        type: 'table',
+        title: '容器列表',
+        searchable: true,
+        columns: [{ key: 'name', title: '容器名' }, { key: 'status', title: '状态' }],
+        bulkActions: [{ id: 'batch_remove_containers', label: '批量删除', style: 'danger' }],
+        rows
+      }]
+    });
+    internals.invoke = async (command: string, args: any, options: unknown) => {
+      if (command === 'request' && args?.action === 'plugins.list') return catalog;
+      if (command === 'request' && args?.action === 'plugins.fetch_registry') return { sources: [], plugins: [], errors: [], fetchedAt: '' };
+      if (command === 'request' && args?.action === 'plugins.call' && args?.args?.method === 'panel.render') {
+        return { toasts: [], result: renderDoc() };
+      }
+      if (command === 'request' && args?.action === 'plugins.call' && args?.args?.method === 'panel.action') {
+        lastBatchPayload = args?.args?.params?.payload;
+        const removed = new Set(lastBatchPayload?.ids || []);
+        rows = rows.filter(r => !removed.has(r.id));
+        return {
+          toasts: [],
+          result: {
+            toast: { level: 'success', message: `已批量删除 ${removed.size} 个容器` },
+            panel: renderDoc()
+          }
+        };
+      }
+      return original(command, args, options);
+    };
+  });
+
+  await page.getByRole('button', { name: '设置', exact: true }).click();
+  await page.getByRole('button', { name: '插件', exact: true }).click();
+  await page.getByRole('button', { name: '重新扫描', exact: true }).click();
+  await page.getByRole('button', { name: '关闭', exact: true }).click();
+
+  await page.getByRole('button', { name: 'Docker 管理', exact: true }).click();
+  await expect(page.locator('.plugin-drawer-panel')).toBeVisible();
+  await page.getByLabel('全选 容器列表').check();
+  await expect(page.getByText('已选 2 项')).toBeVisible();
+  await page.getByRole('button', { name: '批量删除', exact: true }).click();
+  await expect(page.locator('.plugin-toast')).toContainText('已批量删除 2 个容器');
+});

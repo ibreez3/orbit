@@ -409,6 +409,92 @@ impl DesktopCore {
                     passphrase,
                 )?)?);
             }
+            "plugins.list" => {
+                return Ok(serde_json::to_value(self.app.plugins.list_catalog(&self.app.db)?)?);
+            }
+            "plugins.set_state" => {
+                let pid = text("plugin_id")?;
+                let enabled = args["enabled"].as_bool().unwrap_or(true);
+                let pinned = args["pinned"].as_bool().unwrap_or(false);
+                return Ok(serde_json::to_value(
+                    self.app.plugins.set_state(&self.app.db, pid, enabled, pinned)?,
+                )?);
+            }
+            "plugins.save_config" => {
+                let pid = text("plugin_id")?;
+                let config = args.get("config").cloned().unwrap_or_else(|| json!({}));
+                let secrets: std::collections::HashMap<String, String> = args
+                    .get("secrets")
+                    .cloned()
+                    .and_then(|v| serde_json::from_value(v).ok())
+                    .unwrap_or_default();
+                return Ok(serde_json::to_value(
+                    self.app.plugins.save_config(&self.app.db, pid, &config, &secrets)?,
+                )?);
+            }
+            "plugins.install_template" => {
+                let tid = text("template_id")?;
+                return Ok(serde_json::to_value(
+                    self.app.plugins.install_template(&self.app.db, tid)?,
+                )?);
+            }
+            "plugins.uninstall" => {
+                let pid = text("plugin_id")?;
+                return Ok(serde_json::to_value(
+                    self.app.plugins.uninstall(&self.app.db, pid)?,
+                )?);
+            }
+            "plugins.call" => {
+                let pid = text("plugin_id")?;
+                let method = text("method")?;
+                let params = args.get("params").cloned().unwrap_or_else(|| json!({}));
+                let redact = self.agent_redact_secrets();
+                return Ok(serde_json::to_value(
+                    self.app.plugins.call_plugin(&self.app.db, &self.app.pool, redact, pid, method, params)?,
+                )?);
+            }
+            "plugins.sync_inventory" => {
+                let pid = text("plugin_id")?;
+                let redact = self.agent_redact_secrets();
+                return Ok(serde_json::to_value(
+                    self.app.plugins.sync_inventory(&self.app.db, &self.app.pool, redact, pid)?,
+                )?);
+            }
+            "plugins.logs" => {
+                let pid = text("plugin_id")?;
+                return Ok(serde_json::to_value(self.app.plugins.get_logs(pid))?);
+            }
+            "plugins.fetch_registry" => {
+                return Ok(serde_json::to_value(
+                    self.app.plugins.fetch_registry(&self.app.db)?,
+                )?);
+            }
+            "plugins.install_remote" => {
+                let url = text("url")?;
+                let sha = args.get("sha256").and_then(Value::as_str);
+                return Ok(serde_json::to_value(
+                    self.app.plugins.install_from_url(&self.app.db, url, sha)?,
+                )?);
+            }
+            "plugins.install_local" => {
+                let path = text("path")?;
+                return Ok(serde_json::to_value(
+                    self.app.plugins.install_from_local(&self.app.db, path)?,
+                )?);
+            }
+            "plugins.add_registry" => {
+                let name = args.get("name").and_then(Value::as_str).unwrap_or("");
+                let url = text("url")?;
+                return Ok(serde_json::to_value(
+                    self.app.plugins.add_registry_source(&self.app.db, name, url)?,
+                )?);
+            }
+            "plugins.remove_registry" => {
+                let url = text("url")?;
+                return Ok(serde_json::to_value(
+                    self.app.plugins.remove_registry_source(&self.app.db, url)?,
+                )?);
+            }
             "sync.prepare_pull" => {
                 let cfg: crate::sync::providers::SyncEndpointConfig =
                     serde_json::from_value(args["config"].clone())?;

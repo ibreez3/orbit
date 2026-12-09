@@ -23,10 +23,11 @@ Hostwren 面向每天需要操作多台服务器的开发者与运维人员：�
 
 ## 核心亮点
 
-- **原生实现，不是 Electron** —— SwiftUI/AppKit 界面 + Rust 核心，面向 Apple Silicon 打包。
-- **一个工作台覆盖日常运维** —— 终端标签页与分屏、SFTP、资源监控、数据库查询、批量执行、命令片段、跳板机和端口转发。
-- **AI 能力可控** —— 内置兼容 OpenAI 接口的 AI 助手；可选开启 MCP/CLI 网关，让本机 AI Agent 经过 Hostwren 的授权与审计层执行命令。
-- **凭据留在本地** —— 密码和私钥使用 AES-256-GCM 加密，不会交给 AI Agent。
+- **原生实现，不是 Electron** —— macOS 采用 SwiftUI/AppKit、Windows 采用 Tauri + React，双端共享同一套 Rust 核心。
+- **一个工作台覆盖日常运维** —— 终端标签页与分屏、SFTP（右侧/底部切换、打包传输、目录缓存）、四页签资源监控、数据库查询、多会话广播与批量执行、动态参数命令片段、跳板机和 `-L/-R/-D` 端口转发。
+- **跨平台插件体系与在线市场（OPP v1.0）** —— 内接 [ibreez3/orbit-plugins](https://github.com/ibreez3/orbit-plugins) 官方插件集合（Docker 运维工作台、阿里云 ECS、腾讯云 CVM、日志增强包），支持在线安装与热更新、GitHub/URL 直装、本地目录导入及企业内网私有源。
+- **AI 能力可控** —— 内置流式 AI Agent 工作台（支持每次询问 / 自动审批只读 / 完全执行三档权限与原生 Markdown/代码卡片），并可选开启 MCP/CLI 网关经过授权与审计层执行命令。
+- **凭据留在本地** —— 密码、私钥和每个插件独立的 Vault 密钥全部使用 AES-256-GCM 本地加密，绝不交给 AI Agent。
 
 ## 功能特性
 
@@ -58,9 +59,19 @@ Hostwren 面向每天需要操作多台服务器的开发者与运维人员：�
 
 ### AI 助手
 
-- 内置 AI 面板，可接入任意兼容 OpenAI 的接口，包括 OpenAI、DeepSeek、Qwen、Kimi 和 Ollama。
-- AI 可以在 ```` ```execute ```` 代码块中给出命令建议；Hostwren 会在执行前请求确认。
+- 内置流式 AI Agent 工作台，可接入任意兼容 OpenAI 的接口（OpenAI、DeepSeek、Qwen、Kimi、Ollama 等），支持可折叠命令执行步骤卡、思考过程折叠以及原生块级 Markdown / 表格 / 语法高亮代码卡片。
+- 提供三档执行权限策略（`每次询问` / `自动审批` / `完全执行`），通过多段 Shell 安全分类器与隔离 SSH 通道安全执行命令。
 - AI 活动会写入会话审计记录，并在 AI 面板中显示。
+
+### 插件体系与在线市场（OPP v1.0）
+
+Hostwren 内置跨平台 Rust 插件宿主（macOS 与 Windows 同步支持），覆盖 **L1 零代码 YAML 声明式扩展** 与 **L2 进程外 JSON-RPC 2.0 插件**，并通过 L3 声明式 UI 块（支持表格多选、批量操作与响应式列宽）原生渲染交互面板。
+
+- **在线插件市场** —— 默认对接 [ibreez3/orbit-plugins](https://github.com/ibreez3/orbit-plugins)，支持版本更新检测、一键热更新、SHA-256 完整性校验、防路径穿越/符号链接安全检查与离线缓存兜底。
+- **官方标杆插件** —— **Docker 运维工作台**（容器/镜像/Compose/卷与网络/系统磁盘清理与全模块批量操作）、**阿里云 ECS 与安全组**、**腾讯云 CVM**、**日志高亮与排查片段包**。
+- **自定义插件与企业私有源** —— 支持粘贴 GitHub 仓库链接、`.tar.gz`/`.zip` 直链、导入本地插件目录，或添加企业内网 `registry.json` 私有源；插件凭据按命名空间独立加密存储在 Orbit Vault。
+
+完整接入与开发流程请参阅：[插件接入与开发手册](docs/plugin-guide.md)｜[OPP v1.0 协议规范](docs/plugin-protocol.md)。
 
 ### AI Agent 网关（MCP + CLI）
 
@@ -190,11 +201,13 @@ orbit/
 │   ├── src/ssh.rs             # SSH 会话和终端 channel 管理
 │   ├── src/sftp.rs            # SFTP 操作
 │   ├── src/transport.rs       # 直连和跳板机传输层
+│   ├── src/plugins/           # OPP v1.0 插件宿主、JSON-RPC 运行时与在线市场引擎
 │   ├── src/database/          # 数据库查询、备份和导入
 │   ├── src/db.rs              # SQLite 存储
 │   └── include/orbit.h        # 生成的 C 头文件
+├── orbit-windows/             # Tauri + React Windows 桌面端
 ├── scripts/                   # 构建和验证脚本
-└── docs/                      # appcast、Agent 接入和设计文档
+└── docs/                      # appcast、Agent 接入、插件手册/协议与设计文档
 ```
 
 ## 安全说明
