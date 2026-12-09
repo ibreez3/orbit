@@ -1,0 +1,35 @@
+name: Plugin Idea / Integration Request
+description: Suggest a plugin for the official marketplace or an OPP protocol capability
+title: "[Plugin]: "
+labels: ["plugins", "enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Ready to publish a plugin directly? Open a PR in [ibreez3/orbit-plugins](https://github.com/ibreez3/orbit-plugins)!
+        Use this form to propose a new official plugin or an OPP v1.0 protocol capability.
+  - type: input
+    id: plugin_name
+    attributes:
+      label: Plugin or capability name
+      placeholder: "e.g., Kubernetes Pods / Redis Workbench / connection.resolve for AWS SSM"
+    validations:
+      required: true
+  - type: dropdown
+    id: tier
+    attributes:
+      label: Expected plugin level
+      options:
+        - L1 Declarative YAML pack (snippets / highlights / quick actions)
+        - L2 JSON-RPC interactive plugin (custom panel / remote API / SSH exec)
+        - Core OPP protocol extension
+        - Not sure yet
+    validations:
+      required: true
+  - type: textarea
+    id: workflow
+    attributes:
+      label: Target workflow & key operations
+      description: List the views, actions, or cloud/service APIs this plugin should support.
+    validations:
+      required: true

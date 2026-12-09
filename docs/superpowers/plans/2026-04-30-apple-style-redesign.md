@@ -70,7 +70,7 @@ enum TabType: String, CaseIterable {
 
 - [ ] **Step 2: Build to verify**
 
-Run: `cd /Users/sunyang/workspace/orbit/orbit/orbit-app && xcodegen generate && cd .. && xcodebuild -project orbit-app/Orbit.xcodeproj -scheme Orbit -configuration Debug build 2>&1 | tail -5`
+Run: `cd <repo>/orbit-app && xcodegen generate && cd .. && xcodebuild -project orbit-app/Orbit.xcodeproj -scheme Orbit -configuration Debug build 2>&1 | tail -5`
 
 Expected: Build may fail on unused TabType cases in switch statements — that's expected, we'll fix in later tasks.
 
@@ -1116,18 +1116,18 @@ static let openSpotlight = Notification.Name("openSpotlight")
 
 - [ ] **Step 1: Run xcodegen**
 
-Run: `cd /Users/sunyang/workspace/orbit/orbit/orbit-app && xcodegen generate`
+Run: `cd <repo>/orbit-app && xcodegen generate`
 
 - [ ] **Step 2: Full build**
 
-Run: `cd /Users/sunyang/workspace/orbit/orbit && xcodebuild -project orbit-app/Orbit.xcodeproj -scheme Orbit -configuration Debug build 2>&1 | tail -20`
+Run: `cd <repo> && xcodebuild -project orbit-app/Orbit.xcodeproj -scheme Orbit -configuration Debug build 2>&1 | tail -20`
 
 Expected: BUILD SUCCEEDED
 
 - [ ] **Step 3: Commit all changes**
 
 ```bash
-cd /Users/sunyang/workspace/orbit/orbit
+cd <repo>
 git add -A
 git commit -m "feat: apple-style UI redesign — spotlight, sftp drawer, db panel, themes"
 ```
