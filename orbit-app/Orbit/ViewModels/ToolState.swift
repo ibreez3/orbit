@@ -9,4 +9,8 @@ final class ToolState: ObservableObject {
     @Published var activeSftpTransferTabIds: Set<String> = []
     @Published var databasePanelSnapshots: [String: DatabasePanelSnapshot] = [:]
     @Published var aiPanelOpen: Bool = false
+    @Published var pluginCatalog: PluginCatalogResponse?
+    @Published var pluginRegistry: PluginRegistryResponse?
+    @Published var activePluginPanel: ActivePluginPanel?
+    @Published var pluginPanelWidth: CGFloat = 430
 }

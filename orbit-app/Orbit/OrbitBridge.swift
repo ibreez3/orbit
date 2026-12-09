@@ -2100,6 +2100,195 @@ class OrbitBridge: SftpTransferClient {
     func stopPortForwardAsync(forwardingId: String) async throws {
         try await runOffThread { try self.stopPortForward(forwardingId: forwardingId) }
     }
+
+    private func pluginError(_ rc: Int32) -> OrbitError {
+        let msg = lastErrorMessage()
+        return .apiErrorWithMessage(rc, msg)
+    }
+
+    func listPlugins() async throws -> PluginCatalogResponse {
+        try await runOffThread {
+            try self.ensureInitialized()
+            var outJSON: UnsafeMutablePointer<CChar>?
+            let rc = orbit_plugins_list(self.app, &outJSON)
+            guard rc == 0, let outJSON else { throw self.pluginError(rc) }
+            defer { orbit_free_string(outJSON) }
+            return try JSONDecoder().decode(PluginCatalogResponse.self, from: Data(String(cString: outJSON).utf8))
+        }
+    }
+
+    func setPluginState(pluginId: String, enabled: Bool, pinned: Bool) async throws -> PluginCatalogResponse {
+        try await runOffThread {
+            try self.ensureInitialized()
+            var outJSON: UnsafeMutablePointer<CChar>?
+            let rc = pluginId.withCString { pidPtr in
+                orbit_plugins_set_state(self.app, pidPtr, enabled, pinned, &outJSON)
+            }
+            guard rc == 0, let outJSON else { throw self.pluginError(rc) }
+            defer { orbit_free_string(outJSON) }
+            return try JSONDecoder().decode(PluginCatalogResponse.self, from: Data(String(cString: outJSON).utf8))
+        }
+    }
+
+    func savePluginConfig(pluginId: String, config: JSONValue, secrets: [String: String]) async throws -> PluginCatalogResponse {
+        try await runOffThread {
+            try self.ensureInitialized()
+            let configStr = String(data: try JSONEncoder().encode(config), encoding: .utf8) ?? "{}"
+            let secretsStr = String(data: try JSONEncoder().encode(secrets), encoding: .utf8) ?? "{}"
+            var outJSON: UnsafeMutablePointer<CChar>?
+            let rc = pluginId.withCString { pidPtr in
+                configStr.withCString { cfgPtr in
+                    secretsStr.withCString { secPtr in
+                        orbit_plugins_save_config(self.app, pidPtr, cfgPtr, secPtr, &outJSON)
+                    }
+                }
+            }
+            guard rc == 0, let outJSON else { throw self.pluginError(rc) }
+            defer { orbit_free_string(outJSON) }
+            return try JSONDecoder().decode(PluginCatalogResponse.self, from: Data(String(cString: outJSON).utf8))
+        }
+    }
+
+    func installPluginTemplate(_ templateId: String) async throws -> PluginCatalogResponse {
+        try await runOffThread {
+            try self.ensureInitialized()
+            var outJSON: UnsafeMutablePointer<CChar>?
+            let rc = templateId.withCString { tidPtr in
+                orbit_plugins_install_template(self.app, tidPtr, &outJSON)
+            }
+            guard rc == 0, let outJSON else { throw self.pluginError(rc) }
+            defer { orbit_free_string(outJSON) }
+            return try JSONDecoder().decode(PluginCatalogResponse.self, from: Data(String(cString: outJSON).utf8))
+        }
+    }
+
+    func uninstallPlugin(_ pluginId: String) async throws -> PluginCatalogResponse {
+        try await runOffThread {
+            try self.ensureInitialized()
+            var outJSON: UnsafeMutablePointer<CChar>?
+            let rc = pluginId.withCString { pidPtr in
+                orbit_plugins_uninstall(self.app, pidPtr, &outJSON)
+            }
+            guard rc == 0, let outJSON else { throw self.pluginError(rc) }
+            defer { orbit_free_string(outJSON) }
+            return try JSONDecoder().decode(PluginCatalogResponse.self, from: Data(String(cString: outJSON).utf8))
+        }
+    }
+
+    func callPlugin(pluginId: String, method: String, params: [String: Any]) async throws -> PluginRpcOutcome {
+        let paramsData = try JSONSerialization.data(withJSONObject: params)
+        let paramsStr = String(data: paramsData, encoding: .utf8) ?? "{}"
+        return try await runOffThread {
+            try self.ensureInitialized()
+            var outJSON: UnsafeMutablePointer<CChar>?
+            let rc = pluginId.withCString { pidPtr in
+                method.withCString { methodPtr in
+                    paramsStr.withCString { paramsPtr in
+                        orbit_plugins_call(self.app, pidPtr, methodPtr, paramsPtr, &outJSON)
+                    }
+                }
+            }
+            guard rc == 0, let outJSON else { throw self.pluginError(rc) }
+            defer { orbit_free_string(outJSON) }
+            return try JSONDecoder().decode(PluginRpcOutcome.self, from: Data(String(cString: outJSON).utf8))
+        }
+    }
+
+    func syncPluginInventory(pluginId: String) async throws -> PluginInventorySyncSummary {
+        try await runOffThread {
+            try self.ensureInitialized()
+            var outJSON: UnsafeMutablePointer<CChar>?
+            let rc = pluginId.withCString { pidPtr in
+                orbit_plugins_sync_inventory(self.app, pidPtr, &outJSON)
+            }
+            guard rc == 0, let outJSON else { throw self.pluginError(rc) }
+            defer { orbit_free_string(outJSON) }
+            return try JSONDecoder().decode(PluginInventorySyncSummary.self, from: Data(String(cString: outJSON).utf8))
+        }
+    }
+
+    func pluginLogs(pluginId: String) async throws -> [String] {
+        try await runOffThread {
+            try self.ensureInitialized()
+            var outJSON: UnsafeMutablePointer<CChar>?
+            let rc = pluginId.withCString { pidPtr in
+                orbit_plugins_logs(self.app, pidPtr, &outJSON)
+            }
+            guard rc == 0, let outJSON else { throw self.pluginError(rc) }
+            defer { orbit_free_string(outJSON) }
+            return try JSONDecoder().decode([String].self, from: Data(String(cString: outJSON).utf8))
+        }
+    }
+
+    func fetchPluginRegistry() async throws -> PluginRegistryResponse {
+        try await runOffThread {
+            try self.ensureInitialized()
+            var outJSON: UnsafeMutablePointer<CChar>?
+            let rc = orbit_plugins_fetch_registry(self.app, &outJSON)
+            guard rc == 0, let outJSON else { throw self.pluginError(rc) }
+            defer { orbit_free_string(outJSON) }
+            return try JSONDecoder().decode(PluginRegistryResponse.self, from: Data(String(cString: outJSON).utf8))
+        }
+    }
+
+    func installRemotePlugin(url: String, sha256: String?) async throws -> PluginCatalogResponse {
+        try await runOffThread {
+            try self.ensureInitialized()
+            var outJSON: UnsafeMutablePointer<CChar>?
+            let rc: Int32 = url.withCString { urlPtr in
+                if let sha256, !sha256.isEmpty {
+                    return sha256.withCString { shaPtr in
+                        orbit_plugins_install_remote(self.app, urlPtr, shaPtr, &outJSON)
+                    }
+                }
+                return orbit_plugins_install_remote(self.app, urlPtr, nil, &outJSON)
+            }
+            guard rc == 0, let outJSON else { throw self.pluginError(rc) }
+            defer { orbit_free_string(outJSON) }
+            return try JSONDecoder().decode(PluginCatalogResponse.self, from: Data(String(cString: outJSON).utf8))
+        }
+    }
+
+    func installLocalPlugin(path: String) async throws -> PluginCatalogResponse {
+        try await runOffThread {
+            try self.ensureInitialized()
+            var outJSON: UnsafeMutablePointer<CChar>?
+            let rc = path.withCString { pathPtr in
+                orbit_plugins_install_local(self.app, pathPtr, &outJSON)
+            }
+            guard rc == 0, let outJSON else { throw self.pluginError(rc) }
+            defer { orbit_free_string(outJSON) }
+            return try JSONDecoder().decode(PluginCatalogResponse.self, from: Data(String(cString: outJSON).utf8))
+        }
+    }
+
+    func addPluginRegistrySource(name: String, url: String) async throws -> [PluginRegistrySource] {
+        try await runOffThread {
+            try self.ensureInitialized()
+            var outJSON: UnsafeMutablePointer<CChar>?
+            let rc = name.withCString { namePtr in
+                url.withCString { urlPtr in
+                    orbit_plugins_add_registry(self.app, namePtr, urlPtr, &outJSON)
+                }
+            }
+            guard rc == 0, let outJSON else { throw self.pluginError(rc) }
+            defer { orbit_free_string(outJSON) }
+            return try JSONDecoder().decode([PluginRegistrySource].self, from: Data(String(cString: outJSON).utf8))
+        }
+    }
+
+    func removePluginRegistrySource(url: String) async throws -> [PluginRegistrySource] {
+        try await runOffThread {
+            try self.ensureInitialized()
+            var outJSON: UnsafeMutablePointer<CChar>?
+            let rc = url.withCString { urlPtr in
+                orbit_plugins_remove_registry(self.app, urlPtr, &outJSON)
+            }
+            guard rc == 0, let outJSON else { throw self.pluginError(rc) }
+            defer { orbit_free_string(outJSON) }
+            return try JSONDecoder().decode([PluginRegistrySource].self, from: Data(String(cString: outJSON).utf8))
+        }
+    }
 }
 
 extension OrbitBridge: ServerWorkspaceBridge {}

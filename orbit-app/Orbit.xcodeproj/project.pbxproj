@@ -10,6 +10,7 @@
 		0027BEE3A266F37F81E83971 /* BroadcastState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A8B6213B1937E361227EE38 /* BroadcastState.swift */; };
 		05CDFED0C130DFFC11C7F46C /* WindowPositioningTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 55E33D50D22197F03851FDF0 /* WindowPositioningTests.swift */; };
 		05EC2E8D73384FC11FDD2CEE /* one-dark.orbit-theme in Resources */ = {isa = PBXBuildFile; fileRef = D44B6C49C38DE8221394B633 /* one-dark.orbit-theme */; };
+		0607EC5294012C1F4C132FF0 /* PluginModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = D659F9B63EA6BDFFC18EFF2D /* PluginModels.swift */; };
 		060E4A6D9872F5FCB813A6EA /* ReleaseNotesMarkdownTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5565E911D60ABE653C049179 /* ReleaseNotesMarkdownTests.swift */; };
 		060FE66BA0E797B7B1ECFA6E /* LocalShell.swift in Sources */ = {isa = PBXBuildFile; fileRef = D8EBC3EB6FD1B4896990A940 /* LocalShell.swift */; };
 		065EDAC135F08F98B3B4EC9D /* ServerTreeSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 34C28DD7D1E3FF0866DEC706 /* ServerTreeSection.swift */; };
@@ -110,6 +111,7 @@
 		87E0B5E52149ADF923FAEE93 /* DatabaseQueryPolicyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D52EE389BCD42153873ECFD0 /* DatabaseQueryPolicyTests.swift */; };
 		87FA850C0F8A0D03646DE898 /* BroadcastInputTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D15A3F3125E5C00AE9668E9E /* BroadcastInputTests.swift */; };
 		884B15192025FEC4EBBED2A5 /* AgentAuditStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9FF3420E48A469CAC55C0629 /* AgentAuditStore.swift */; };
+		88F75A663A5FBC1A608614AF /* PluginSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A44199AC430EE7F3B4EC957 /* PluginSettingsView.swift */; };
 		8996B0EECDEFB98DC5AF52C8 /* SshConfigImportSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC907FEC5ACCD0B953C52553 /* SshConfigImportSheet.swift */; };
 		89A6C1418D76248F48E469F3 /* SettingsWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 608C4CB2CE31E59855408F44 /* SettingsWindowController.swift */; };
 		8CC5BD2F7028843A2B71958E /* SftpDrawerState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1F98C58264A158A314F01DAC /* SftpDrawerState.swift */; };
@@ -126,6 +128,7 @@
 		9DF32B7798E75EC9D6C65195 /* TitlebarInteraction.swift in Sources */ = {isa = PBXBuildFile; fileRef = 69739963C8FD702843B08324 /* TitlebarInteraction.swift */; };
 		9E2B307605E80CF6DDFFEF8E /* TextEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A9069511C0713ABE4E1A1F7 /* TextEditorView.swift */; };
 		9F2EBD2119568790244A77C9 /* TerminalLinkPolicyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 76B2FA041FCF9DD15BF7C39B /* TerminalLinkPolicyTests.swift */; };
+		A0422048F136D7AE0D6E976A /* PluginPanelView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 81D6EFF8C83856E764C0C099 /* PluginPanelView.swift */; };
 		A0A99F545D27BA7FE04C3971 /* SyntaxCodeEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = BAC675EEA1100D373B155ACB /* SyntaxCodeEditor.swift */; };
 		A109EBCB2221F949146ED3DD /* AgentExposureStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7817C3A34BF04245FDD0A81E /* AgentExposureStoreTests.swift */; };
 		A397E134F5726742E4EA6B6E /* DatabaseImportMappingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 829C6E0E378F6105FD7D4738 /* DatabaseImportMappingView.swift */; };
@@ -351,10 +354,12 @@
 		76B2FA041FCF9DD15BF7C39B /* TerminalLinkPolicyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalLinkPolicyTests.swift; sourceTree = "<group>"; };
 		7817C3A34BF04245FDD0A81E /* AgentExposureStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentExposureStoreTests.swift; sourceTree = "<group>"; };
 		789A0B0E2677D4E2EB235F9A /* AgentShellManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentShellManager.swift; sourceTree = "<group>"; };
+		7A44199AC430EE7F3B4EC957 /* PluginSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PluginSettingsView.swift; sourceTree = "<group>"; };
 		7C802BBABBCE57924727BF98 /* UpdateStatusTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdateStatusTests.swift; sourceTree = "<group>"; };
 		7D44F33441C0C6E1F11E031E /* rose-pine.orbit-theme */ = {isa = PBXFileReference; path = "rose-pine.orbit-theme"; sourceTree = "<group>"; };
 		7F64644201EE76398FD410D3 /* AgentLifecycleTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentLifecycleTests.swift; sourceTree = "<group>"; };
 		80FE439164215EE9A977B605 /* AgentProtocolTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentProtocolTests.swift; sourceTree = "<group>"; };
+		81D6EFF8C83856E764C0C099 /* PluginPanelView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PluginPanelView.swift; sourceTree = "<group>"; };
 		829C6E0E378F6105FD7D4738 /* DatabaseImportMappingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DatabaseImportMappingView.swift; sourceTree = "<group>"; };
 		8669F925EB7059D2BC120C47 /* solarized-light.orbit-theme */ = {isa = PBXFileReference; path = "solarized-light.orbit-theme"; sourceTree = "<group>"; };
 		876A4155C011E08FEBBD1DE7 /* OrbitTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = OrbitTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -421,6 +426,7 @@
 		D52EE389BCD42153873ECFD0 /* DatabaseQueryPolicyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DatabaseQueryPolicyTests.swift; sourceTree = "<group>"; };
 		D5CB003D316B6FFFAA4385DC /* SessionToolOverlayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionToolOverlayView.swift; sourceTree = "<group>"; };
 		D64FE35F3FB241E61C772354 /* TerminalRenderPlanTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalRenderPlanTests.swift; sourceTree = "<group>"; };
+		D659F9B63EA6BDFFC18EFF2D /* PluginModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PluginModels.swift; sourceTree = "<group>"; };
 		D66D5B54DF7FF0E7FF9F8505 /* ThemeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThemeTests.swift; sourceTree = "<group>"; };
 		D6CD7E0F9A8ACF5E76C578F7 /* OrbitBridgeCallbackBufferTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OrbitBridgeCallbackBufferTests.swift; sourceTree = "<group>"; };
 		D6EC9D5B2F8990C4B5AFDFE4 /* TitlebarInteractionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TitlebarInteractionTests.swift; sourceTree = "<group>"; };
@@ -579,6 +585,7 @@
 				46605F10D644D3CD69AD1B42 /* OpenAIService.swift */,
 				07692D9E82A9DF921C55B64F /* OrbitConfig.swift */,
 				D184946987DD3202E8EE459C /* Osc7DirectoryParser.swift */,
+				D659F9B63EA6BDFFC18EFF2D /* PluginModels.swift */,
 				8882F1AB7F98E4C76E825567 /* ServerWorkspaceModels.swift */,
 				44983505ABB086EDCED856CC /* SnippetTemplate.swift */,
 				B3790DC4F3E09D1B032E273A /* SSHHostKeyVerification.swift */,
@@ -713,6 +720,8 @@
 				08F1ADE58D311170A9C63C4E /* MonitorView.swift */,
 				D737C550A80060CE98D4A0B0 /* NerdFontGlyphFallbackProvider.swift */,
 				3A329973670FE763965019E7 /* OrbitTerminalView.swift */,
+				81D6EFF8C83856E764C0C099 /* PluginPanelView.swift */,
+				7A44199AC430EE7F3B4EC957 /* PluginSettingsView.swift */,
 				57DD037D568D1130F776EA29 /* QuickTerminal.swift */,
 				C8D3062BC2E157D41B97644B /* RecentConnectionsView.swift */,
 				AA6719271A3CD8DF446ED1A1 /* ReleaseNotesView.swift */,
@@ -1101,6 +1110,9 @@
 				958A8F09DD43B7722C3A83E5 /* OrbitConfig.swift in Sources */,
 				F71C69B4875E03688CF85C57 /* OrbitTerminalView.swift in Sources */,
 				B32B09623BD99C0FCB435375 /* Osc7DirectoryParser.swift in Sources */,
+				0607EC5294012C1F4C132FF0 /* PluginModels.swift in Sources */,
+				A0422048F136D7AE0D6E976A /* PluginPanelView.swift in Sources */,
+				88F75A663A5FBC1A608614AF /* PluginSettingsView.swift in Sources */,
 				1062C1837AEDF5F4036823C8 /* QuickTerminal.swift in Sources */,
 				6AF16C19A7FFDB43DCC4421C /* RecentConnectionsView.swift in Sources */,
 				22AA858DBD40BA88975A8786 /* ReleaseNotesMarkdown.swift in Sources */,
@@ -1385,7 +1397,7 @@
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 26;
+				CURRENT_PROJECT_VERSION = 27;
 				ENABLE_BITCODE = NO;
 				HEADER_SEARCH_PATHS = (
 					"$(PROJECT_DIR)/../orbit-rs/include",
@@ -1395,7 +1407,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 0.1.10;
+				MARKETING_VERSION = 0.1.11;
 				ONLY_ACTIVE_ARCH = YES;
 				OTHER_LDFLAGS = (
 					"$(PROJECT_DIR)/../orbit-rs/target/apple-silicon-apple-darwin/release/liborbit_core.a",
@@ -1507,7 +1519,7 @@
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 26;
+				CURRENT_PROJECT_VERSION = 27;
 				ENABLE_BITCODE = NO;
 				HEADER_SEARCH_PATHS = (
 					"$(PROJECT_DIR)/../orbit-rs/include",
@@ -1517,7 +1529,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 0.1.10;
+				MARKETING_VERSION = 0.1.11;
 				ONLY_ACTIVE_ARCH = YES;
 				OTHER_LDFLAGS = (
 					"$(PROJECT_DIR)/../orbit-rs/target/apple-silicon-apple-darwin/release/liborbit_core.a",

@@ -19,7 +19,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .ai:
             return [.ai, .agent]
         case .tools:
-            return [.monitor, .database]
+            return [.monitor, .database, .plugins]
         case .system:
             return [.sync, .exportImport, .about]
         }
@@ -37,6 +37,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
     case agent = "AI Agent"
     case monitor = "监控"
     case database = "数据库"
+    case plugins = "插件"
     case sync = "备份与同步"
     case exportImport = "导入导出"
     case about = "关于"
@@ -55,6 +56,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
         case .agent:          return "cpu"
         case .monitor:        return "gauge.with.dots.needle.33percent"
         case .database:       return "cylinder"
+        case .plugins:        return "puzzlepiece.extension"
         case .sync:           return "icloud.and.arrow.up"
         case .exportImport:   return "arrow.triangle.pull"
         case .about:          return "info.circle"
@@ -138,6 +140,7 @@ struct SettingsView: View {
         case .agent:          AgentPane(appState: appState)
         case .monitor:        MonitorPane()
         case .database:       DatabasePane()
+        case .plugins:        PluginSettingsPane(appState: appState)
         case .sync:           SyncSettingsView(appState: appState)
         case .exportImport:   ExportImportPane(appState: appState)
         case .about:          AboutSettingsPane()

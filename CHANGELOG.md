@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+## [v0.1.11] - 2026-12-09
+
+### Added
+- **Cross-Platform Plugin System — OPP v1.0 (macOS & Windows)**: Built a shared Rust `PluginHost` supporting L1 zero-code YAML declarative packs (highlights & command snippets), L2 out-of-process NDJSON JSON-RPC 2.0 plugins with reverse host callbacks (`host.secrets.get`, `host.storage.get|set`, `host.ssh.exec` with secret redaction, `host.ui.toast`), per-plugin AES-256-GCM encrypted Vault namespaces, idempotent cloud inventory sync (`inventory.sync`), and native L3 declarative UI panels on macOS SwiftUI and Windows React.
+- **Online Plugin Marketplace & Custom Plugin Support (macOS & Windows)**: Connected Settings → Plugins to the official GitHub plugin registry (`https://github.com/ibreez3/orbit-plugins`) with live search, category filtering, version update badges, SHA-256 archive verification, pre-extraction Zip-Slip & symlink rejection, custom enterprise `registry.json` sources, direct GitHub/archive URL installation, and local folder/archive import.
+- **Native Table Multi-Select & Bulk Actions + Responsive Widths**: Extended L3 declarative tables with header select-all checkboxes, row-level `selectable` protection, contextual bulk action toolbars with `{{count}}` confirmation interpolation, dynamic proportional column widths eliminating empty right-side voids when resizing the plugin drawer, and `•••` overflow menus for dense row actions.
+- **Official Plugin Suite**: Shipped **Docker Workbench (`com.orbit.docker` v1.1.1)** covering containers (exec shell, logs, live log stream, inspect, stats, lifecycle & batch start/stop/restart/delete), images (pull, history, prune unused & batch delete), Compose v2/v1 projects, volumes/networks (batch delete with built-in network protection), and system disk usage/deep prune; plus **Aliyun ECS & Security Group**, **Tencent Cloud CVM**, and **Log Highlight & Snippet Pack**.
+- **Plugin Documentation**: Added the comprehensive [Plugin Integration & Development Guide](docs/plugin-guide.md) and [OPP v1.0 Protocol Specification](docs/plugin-protocol.md), and updated `README.md` / `README_cn.md`.
+
+### Fixed
+- **Plugin Panel Switching Race Conditions (macOS & Windows)**: Isolated plugin panel view identity by composite `pluginId::panelId` key, added monotonic request-sequence guards, in-flight task cancellation, and document ownership verification so rapidly switching between plugins never leaks stale views across panels.
+
 ## [v0.1.10] - 2026-12-09
 
 ### Added

@@ -312,6 +312,12 @@ struct MainView: View {
                 AIChatView(appState: appState)
             }
 
+            if let activePluginPanel = toolState.activePluginPanel {
+                Divider()
+                PluginPanelView(appState: appState, activePanel: activePluginPanel)
+                    .id(activePluginPanel.id)
+            }
+
             Divider()
             SessionToolDockView(appState: appState)
         }

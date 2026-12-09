@@ -7,6 +7,7 @@ mod ffi;
 mod host_key;
 pub mod models;
 mod monitor;
+pub mod plugins;
 pub mod redact;
 pub mod server_organization;
 mod sftp;
@@ -31,6 +32,7 @@ pub struct OrbitApp {
     pub pool: transport::SessionPool,
     pub agent_jobs: Mutex<agent::AgentJobRegistry>,
     pub tunnels: tunnel::TunnelRegistry,
+    pub plugins: plugins::PluginHost,
     pub agent_redact_secrets: AtomicBool,
     pub last_error: Mutex<Option<String>>,
 }
@@ -46,6 +48,7 @@ impl OrbitApp {
             pool: transport::SessionPool::new(),
             agent_jobs: Mutex::new(agent::AgentJobRegistry::new()),
             tunnels: tunnel::TunnelRegistry::new(),
+            plugins: plugins::PluginHost::for_db_path(db_path),
             agent_redact_secrets: AtomicBool::new(true),
             last_error: Mutex::new(None),
         })

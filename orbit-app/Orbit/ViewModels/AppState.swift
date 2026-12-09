@@ -378,6 +378,7 @@ class AppState: ObservableObject {
         loadAssetTreeWidth()
         loadRecentServers()
         loadPortForwardRules()
+        loadPlugins()
     }
 
     func loadServers() {
@@ -3621,6 +3622,152 @@ class AppState: ObservableObject {
         } catch {
             print("[Orbit] Failed to load recent servers: \(error)")
         }
+    }
+
+    func loadPlugins() {
+        Task {
+            if let catalog = try? await OrbitBridge.shared.listPlugins() {
+                await MainActor.run {
+                    self.toolState.pluginCatalog = catalog
+                    self.applyDeclarativePluginContributions(from: catalog)
+                }
+            }
+        }
+    }
+
+    func setPluginState(pluginId: String, enabled: Bool, pinned: Bool) async throws {
+        let catalog = try await OrbitBridge.shared.setPluginState(pluginId: pluginId, enabled: enabled, pinned: pinned)
+        await MainActor.run {
+            self.toolState.pluginCatalog = catalog
+            if !enabled && self.toolState.activePluginPanel?.pluginId == pluginId {
+                self.toolState.activePluginPanel = nil
+            }
+            self.applyDeclarativePluginContributions(from: catalog)
+        }
+    }
+
+    func savePluginConfig(pluginId: String, config: JSONValue, secrets: [String: String]) async throws {
+        let catalog = try await OrbitBridge.shared.savePluginConfig(pluginId: pluginId, config: config, secrets: secrets)
+        await MainActor.run {
+            self.toolState.pluginCatalog = catalog
+        }
+    }
+
+    func installPluginTemplate(_ templateId: String) async throws {
+        let catalog = try await OrbitBridge.shared.installPluginTemplate(templateId)
+        await MainActor.run {
+            self.toolState.pluginCatalog = catalog
+            self.applyDeclarativePluginContributions(from: catalog)
+        }
+    }
+
+    func refreshPluginRegistry() async throws -> PluginRegistryResponse {
+        let reg = try await OrbitBridge.shared.fetchPluginRegistry()
+        await MainActor.run {
+            self.toolState.pluginRegistry = reg
+        }
+        return reg
+    }
+
+    func installRemotePlugin(url: String, sha256: String?) async throws {
+        let catalog = try await OrbitBridge.shared.installRemotePlugin(url: url, sha256: sha256)
+        await MainActor.run {
+            self.toolState.pluginCatalog = catalog
+            self.applyDeclarativePluginContributions(from: catalog)
+        }
+        _ = try? await refreshPluginRegistry()
+    }
+
+    func installLocalPlugin(path: String) async throws {
+        let catalog = try await OrbitBridge.shared.installLocalPlugin(path: path)
+        await MainActor.run {
+            self.toolState.pluginCatalog = catalog
+            self.applyDeclarativePluginContributions(from: catalog)
+        }
+        _ = try? await refreshPluginRegistry()
+    }
+
+    func addPluginRegistrySource(name: String, url: String) async throws {
+        _ = try await OrbitBridge.shared.addPluginRegistrySource(name: name, url: url)
+        _ = try await refreshPluginRegistry()
+    }
+
+    func removePluginRegistrySource(url: String) async throws {
+        _ = try await OrbitBridge.shared.removePluginRegistrySource(url: url)
+        _ = try await refreshPluginRegistry()
+    }
+
+    func uninstallPlugin(_ pluginId: String) async throws {
+        let catalog = try await OrbitBridge.shared.uninstallPlugin(pluginId)
+        await MainActor.run {
+            self.toolState.pluginCatalog = catalog
+            if self.toolState.activePluginPanel?.pluginId == pluginId {
+                self.toolState.activePluginPanel = nil
+            }
+            self.applyDeclarativePluginContributions(from: catalog)
+        }
+    }
+
+    func syncPluginInventory(pluginId: String) async throws -> PluginInventorySyncSummary {
+        let summary = try await OrbitBridge.shared.syncPluginInventory(pluginId: pluginId)
+        await MainActor.run {
+            self.loadServers()
+            self.loadServerOrganization()
+        }
+        return summary
+    }
+
+    func openPluginPanel(pluginId: String, panelId: String, title: String, icon: String) {
+        let target = ActivePluginPanel(pluginId: pluginId, panelId: panelId, title: title, icon: icon)
+        if toolState.activePluginPanel == target {
+            toolState.activePluginPanel = nil
+        } else {
+            toolState.aiPanelOpen = false
+            toolState.activePluginPanel = target
+        }
+    }
+
+    func closePluginPanel() {
+        toolState.activePluginPanel = nil
+    }
+
+    private func applyDeclarativePluginContributions(from catalog: PluginCatalogResponse) {
+        let enabledPlugins = catalog.installed.filter { $0.enabled && $0.loadError == nil }
+        let pluginHighlightPrefix = "plugin:"
+        var currentHighlights = keywordHighlights.filter { !$0.id.hasPrefix(pluginHighlightPrefix) }
+        for plugin in enabledPlugins {
+            for rule in plugin.manifest.contributes.highlights {
+                currentHighlights.append(
+                    KeywordHighlight(
+                        id: "\(pluginHighlightPrefix)\(plugin.id):\(rule.id)",
+                        pattern: rule.pattern,
+                        colorHex: rule.colorHex,
+                        enabled: true
+                    )
+                )
+            }
+        }
+        keywordHighlights = currentHighlights
+
+        let pluginSnippetPrefix = "plugin:"
+        var currentSnippets = snippets.filter { !$0.id.hasPrefix(pluginSnippetPrefix) }
+        for plugin in enabledPlugins {
+            for (idx, item) in plugin.manifest.contributes.snippets.enumerated() {
+                currentSnippets.append(
+                    CommandSnippet(
+                        id: "\(pluginSnippetPrefix)\(plugin.id):\(idx)",
+                        name: "[\(plugin.manifest.name)] \(item.name)",
+                        command: item.command,
+                        description: item.description,
+                        tags: item.tags + ["plugin"],
+                        serverId: nil,
+                        createdAt: Date(),
+                        updatedAt: Date()
+                    )
+                )
+            }
+        }
+        snippets = currentSnippets
     }
 
     func loadPortForwardRules() {

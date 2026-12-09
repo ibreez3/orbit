@@ -84,6 +84,30 @@ impl Database {
                 status TEXT NOT NULL,
                 summary TEXT NOT NULL,
                 created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS plugin_states (
+                plugin_id TEXT PRIMARY KEY,
+                enabled INTEGER NOT NULL DEFAULT 1,
+                pinned INTEGER NOT NULL DEFAULT 0,
+                pin_order INTEGER NOT NULL DEFAULT 0,
+                config_json TEXT NOT NULL DEFAULT '{}',
+                storage_json TEXT NOT NULL DEFAULT '{}',
+                updated_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS plugin_secrets (
+                plugin_id TEXT NOT NULL,
+                secret_key TEXT NOT NULL,
+                encrypted_value TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY (plugin_id, secret_key)
+            );
+            CREATE TABLE IF NOT EXISTS plugin_external_assets (
+                provider_id TEXT NOT NULL,
+                external_id TEXT NOT NULL,
+                server_id TEXT NOT NULL REFERENCES servers(id) ON DELETE CASCADE,
+                metadata_json TEXT NOT NULL DEFAULT '{}',
+                last_synced_at TEXT NOT NULL,
+                PRIMARY KEY (provider_id, external_id)
             );",
         )?;
 
@@ -1258,6 +1282,175 @@ fn placeholders(count: usize) -> String {
         .take(count)
         .collect::<Vec<_>>()
         .join(",")
+}
+
+#[derive(Debug, Clone)]
+pub struct PluginStateRecord {
+    pub enabled: bool,
+    pub pinned: bool,
+    pub pin_order: i64,
+    pub config: serde_json::Value,
+}
+
+impl Database {
+    pub fn get_plugin_state(&self, plugin_id: &str) -> Result<PluginStateRecord> {
+        let conn = self.conn.lock().map_err(|_| anyhow!("DB lock poisoned"))?;
+        let row: Option<(i64, i64, i64, String)> = conn
+            .query_row(
+                "SELECT enabled, pinned, pin_order, config_json FROM plugin_states WHERE plugin_id = ?1",
+                [plugin_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .optional()?;
+        if let Some((enabled, pinned, pin_order, config_json)) = row {
+            let config = serde_json::from_str(&config_json).unwrap_or_else(|_| serde_json::json!({}));
+            Ok(PluginStateRecord {
+                enabled: enabled != 0,
+                pinned: pinned != 0,
+                pin_order,
+                config,
+            })
+        } else {
+            Ok(PluginStateRecord {
+                enabled: true,
+                pinned: false,
+                pin_order: 0,
+                config: serde_json::json!({}),
+            })
+        }
+    }
+
+    pub fn upsert_plugin_state(&self, plugin_id: &str, enabled: bool, pinned: bool) -> Result<()> {
+        let conn = self.conn.lock().map_err(|_| anyhow!("DB lock poisoned"))?;
+        let now = chrono::Utc::now().to_rfc3339();
+        conn.execute(
+            "INSERT INTO plugin_states (plugin_id, enabled, pinned, pin_order, config_json, storage_json, updated_at)
+             VALUES (?1, ?2, ?3, 0, '{}', '{}', ?4)
+             ON CONFLICT(plugin_id) DO UPDATE SET enabled = excluded.enabled, pinned = excluded.pinned, updated_at = excluded.updated_at",
+            rusqlite::params![plugin_id, if enabled { 1 } else { 0 }, if pinned { 1 } else { 0 }, now],
+        )?;
+        Ok(())
+    }
+
+    pub fn set_plugin_config(&self, plugin_id: &str, config: &serde_json::Value) -> Result<()> {
+        let conn = self.conn.lock().map_err(|_| anyhow!("DB lock poisoned"))?;
+        let now = chrono::Utc::now().to_rfc3339();
+        let config_json = serde_json::to_string(config)?;
+        conn.execute(
+            "INSERT INTO plugin_states (plugin_id, enabled, pinned, pin_order, config_json, storage_json, updated_at)
+             VALUES (?1, 1, 0, 0, ?2, '{}', ?3)
+             ON CONFLICT(plugin_id) DO UPDATE SET config_json = excluded.config_json, updated_at = excluded.updated_at",
+            rusqlite::params![plugin_id, config_json, now],
+        )?;
+        Ok(())
+    }
+
+    pub fn get_plugin_storage(&self, plugin_id: &str) -> Result<serde_json::Value> {
+        let conn = self.conn.lock().map_err(|_| anyhow!("DB lock poisoned"))?;
+        let raw: Option<String> = conn
+            .query_row(
+                "SELECT storage_json FROM plugin_states WHERE plugin_id = ?1",
+                [plugin_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(raw
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_else(|| serde_json::json!({})))
+    }
+
+    pub fn set_plugin_storage(&self, plugin_id: &str, storage: &serde_json::Value) -> Result<()> {
+        let conn = self.conn.lock().map_err(|_| anyhow!("DB lock poisoned"))?;
+        let now = chrono::Utc::now().to_rfc3339();
+        let storage_json = serde_json::to_string(storage)?;
+        conn.execute(
+            "INSERT INTO plugin_states (plugin_id, enabled, pinned, pin_order, config_json, storage_json, updated_at)
+             VALUES (?1, 1, 0, 0, '{}', ?2, ?3)
+             ON CONFLICT(plugin_id) DO UPDATE SET storage_json = excluded.storage_json, updated_at = excluded.updated_at",
+            rusqlite::params![plugin_id, storage_json, now],
+        )?;
+        Ok(())
+    }
+
+    pub fn set_plugin_secret(&self, plugin_id: &str, secret_key: &str, plaintext: &str) -> Result<()> {
+        let encrypted = self.cipher.encrypt(plaintext)?;
+        let conn = self.conn.lock().map_err(|_| anyhow!("DB lock poisoned"))?;
+        let now = chrono::Utc::now().to_rfc3339();
+        conn.execute(
+            "INSERT INTO plugin_secrets (plugin_id, secret_key, encrypted_value, updated_at)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(plugin_id, secret_key) DO UPDATE SET encrypted_value = excluded.encrypted_value, updated_at = excluded.updated_at",
+            rusqlite::params![plugin_id, secret_key, encrypted, now],
+        )?;
+        Ok(())
+    }
+
+    pub fn get_plugin_secret(&self, plugin_id: &str, secret_key: &str) -> Result<Option<String>> {
+        let conn = self.conn.lock().map_err(|_| anyhow!("DB lock poisoned"))?;
+        let encrypted: Option<String> = conn
+            .query_row(
+                "SELECT encrypted_value FROM plugin_secrets WHERE plugin_id = ?1 AND secret_key = ?2",
+                rusqlite::params![plugin_id, secret_key],
+                |r| r.get(0),
+            )
+            .optional()?;
+        match encrypted {
+            Some(enc) => Ok(Some(self.cipher.decrypt(&enc)?)),
+            None => Ok(None),
+        }
+    }
+
+    pub fn list_plugin_secret_keys(&self, plugin_id: &str) -> Result<Vec<String>> {
+        let conn = self.conn.lock().map_err(|_| anyhow!("DB lock poisoned"))?;
+        let mut stmt = conn.prepare(
+            "SELECT secret_key FROM plugin_secrets WHERE plugin_id = ?1 ORDER BY secret_key ASC",
+        )?;
+        let rows = stmt.query_map([plugin_id], |r| r.get::<_, String>(0))?;
+        let mut keys = Vec::new();
+        for row in rows {
+            keys.push(row?);
+        }
+        Ok(keys)
+    }
+
+    pub fn delete_plugin_data(&self, plugin_id: &str) -> Result<()> {
+        let conn = self.conn.lock().map_err(|_| anyhow!("DB lock poisoned"))?;
+        conn.execute("DELETE FROM plugin_secrets WHERE plugin_id = ?1", [plugin_id])?;
+        conn.execute("DELETE FROM plugin_states WHERE plugin_id = ?1", [plugin_id])?;
+        conn.execute("DELETE FROM plugin_external_assets WHERE provider_id = ?1", [plugin_id])?;
+        Ok(())
+    }
+
+    pub fn find_plugin_external_server(&self, provider_id: &str, external_id: &str) -> Result<Option<String>> {
+        let conn = self.conn.lock().map_err(|_| anyhow!("DB lock poisoned"))?;
+        let server_id: Option<String> = conn
+            .query_row(
+                "SELECT server_id FROM plugin_external_assets WHERE provider_id = ?1 AND external_id = ?2",
+                rusqlite::params![provider_id, external_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(server_id)
+    }
+
+    pub fn upsert_plugin_external_asset(
+        &self,
+        provider_id: &str,
+        external_id: &str,
+        server_id: &str,
+        metadata: &serde_json::Value,
+    ) -> Result<()> {
+        let conn = self.conn.lock().map_err(|_| anyhow!("DB lock poisoned"))?;
+        let now = chrono::Utc::now().to_rfc3339();
+        let meta_json = serde_json::to_string(metadata)?;
+        conn.execute(
+            "INSERT INTO plugin_external_assets (provider_id, external_id, server_id, metadata_json, last_synced_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(provider_id, external_id) DO UPDATE SET server_id = excluded.server_id, metadata_json = excluded.metadata_json, last_synced_at = excluded.last_synced_at",
+            rusqlite::params![provider_id, external_id, server_id, meta_json, now],
+        )?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]

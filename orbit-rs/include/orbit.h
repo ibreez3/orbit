@@ -220,6 +220,32 @@ ORBIT_API int32_t orbit_export_config(struct OrbitApp *app, char **out_json);
 
 ORBIT_API int32_t orbit_import_config(struct OrbitApp *app, const char *json_input, int32_t strategy, int32_t *out_count);
 
+ORBIT_API int32_t orbit_plugins_list(struct OrbitApp *app, char **out_json);
+
+ORBIT_API int32_t orbit_plugins_set_state(struct OrbitApp *app, const char *plugin_id, bool enabled, bool pinned, char **out_json);
+
+ORBIT_API int32_t orbit_plugins_save_config(struct OrbitApp *app, const char *plugin_id, const char *config_json, const char *secrets_json, char **out_json);
+
+ORBIT_API int32_t orbit_plugins_install_template(struct OrbitApp *app, const char *template_id, char **out_json);
+
+ORBIT_API int32_t orbit_plugins_uninstall(struct OrbitApp *app, const char *plugin_id, char **out_json);
+
+ORBIT_API int32_t orbit_plugins_call(struct OrbitApp *app, const char *plugin_id, const char *method, const char *params_json, char **out_json);
+
+ORBIT_API int32_t orbit_plugins_sync_inventory(struct OrbitApp *app, const char *plugin_id, char **out_json);
+
+ORBIT_API int32_t orbit_plugins_logs(struct OrbitApp *app, const char *plugin_id, char **out_json);
+
+ORBIT_API int32_t orbit_plugins_fetch_registry(struct OrbitApp *app, char **out_json);
+
+ORBIT_API int32_t orbit_plugins_install_remote(struct OrbitApp *app, const char *url, const char *sha256, char **out_json);
+
+ORBIT_API int32_t orbit_plugins_install_local(struct OrbitApp *app, const char *path, char **out_json);
+
+ORBIT_API int32_t orbit_plugins_add_registry(struct OrbitApp *app, const char *name, const char *url, char **out_json);
+
+ORBIT_API int32_t orbit_plugins_remove_registry(struct OrbitApp *app, const char *url, char **out_json);
+
 ORBIT_API void orbit_free_string(char *s);
 
 #endif  /* ORBIT_H */
