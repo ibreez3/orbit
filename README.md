@@ -2,9 +2,11 @@
 
 <img src="app-icon.png" width="128" height="128" alt="Hostwren app icon" />
 
-# Hostwren
+# Hostwren (Orbit)
 
 A native cross-platform SSH workspace for developers and operators (macOS & Windows).
+
+> **Naming note:** The desktop app brand is **Hostwren**; the open-source repository (`ibreez3/orbit`), release binaries (`Orbit-v*`), CLI/MCP tools (`orbit-cli`, `orbit-mcp`), and plugin ecosystem ([ibreez3/orbit-plugins](https://github.com/ibreez3/orbit-plugins), OPP v1.0) use the **Orbit** name.
 
 [![Release](https://img.shields.io/github/v/release/ibreez3/orbit?include_prereleases&label=release)](https://github.com/ibreez3/orbit/releases)
 [![CI](https://github.com/ibreez3/orbit/actions/workflows/ci.yml/badge.svg)](https://github.com/ibreez3/orbit/actions/workflows/ci.yml)
@@ -85,11 +87,21 @@ Hostwren can expose selected servers to local AI agents such as Claude Code, Cod
 
 See [docs/agent-mcp-setup.md](docs/agent-mcp-setup.md) for the full setup and security model.
 
-## Workspace layout
+## Screenshots
 
-![Hostwren workspace layout diagram](docs/brand/workspace.svg)
+### SSH Workspace & Dockable SFTP
 
-Layout guide, not a screenshot: open a recent connection from Home and split its terminal into panes. The SFTP card follows the selected session and can expand into its own tab. Choose a local folder to queue a download under its remote filename; replacing an existing file requires confirmation.
+![Hostwren SSH workspace with bottom-docked SFTP](docs/screenshots/workspace-sftp.png)
+
+### Plugin Workbench, AI Agent & Live Resource Monitoring
+
+| Docker Plugin Workbench (Multi-Select & Bulk Actions) | Streaming AI Agent (3-Tier Policy & Markdown Cards) |
+| --- | --- |
+| ![Docker plugin workbench with multi-select bulk actions](docs/screenshots/plugin-docker.png) | ![AI Agent streaming workbench with Markdown inspection report](docs/screenshots/ai-agent.png) |
+
+| Real-Time 4-Tab Resource Monitoring |
+| --- |
+| ![Live CPU, memory, disk, and network I/O resource monitor](docs/screenshots/monitor-overview.png) |
 
 ## Requirements
 
