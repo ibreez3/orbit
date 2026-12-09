@@ -1,11 +1,11 @@
 {
-  "version": "0.1.9",
-  "notes": "## Orbit v0.1.9（macOS & Windows 双端同步更新）\n\n### 新功能\n- **多会话同步输入与群发命令栏（macOS & Windows）**：支持跨标签/跨分屏实时键盘同步输入，新增群发命令栏，内置持久化模糊历史补全、常用运维命令提示以及复用 SFTP 目录缓存的 `@` 远端文件选择器。\n- **SFTP 文件传输闭环升级（macOS & Windows）**：支持右侧/底部停靠自由切换与拖拽调高；目录列表本地缓存 + 后台静默刷新；流式 `tar.gz` 文件夹打包上传与下载；非空目录递归删除；传输队列新增实时传输速率与 `tar.gz` 徽标。\n- **监控四标签页与网络诊断（macOS & Windows）**：全面重构资源监控为「概览 / 进程 / 端口监听 / 网络诊断」四个标签页，补齐全分区磁盘挂载点、磁盘读写 I/O 速率、TCP 活跃/监听统计、一键复制系统信息、交互式 `SIGTERM`/`SIGKILL` 终止进程、端口监听筛选与终止（`ss`/`netstat`）以及远程 `Ping` / `Traceroute` 延迟丢包解析。\n- **快捷命令动态参数、代码编辑器升级与代理支持（macOS & Windows）**：支持 `{{参数名:默认值}}` 动态参数与历史记忆；远程文本编辑器升级为同步行号栏 + 10+ 语言语法高亮 + 可折叠结构大纲 + 大文件（>2MB）256KB 只读尾读预览；服务器连接全面支持 SOCKS5 与 HTTP CONNECT 代理（凭据 AES-256-GCM 加密存储）。\n- **24 套内置主题、外部主题导入与终端壁纸（macOS & Windows）**：内置终端配色扩充至 24 套，支持导入 Ghostty 与 iTerm2 (`.itermcolors`) 主题文件，并支持自定义终端背景图片、遮罩暗度与模糊半径。\n\n### 修复与优化\n- **macOS 工作台体验与制表重构**：Ghostty 风格 38px 紧凑顶栏与终端区域对齐；消除标签切换卡顿；补齐分屏线与侧栏原生双向缩放光标（`↔`/`↕`）；重构监控页面表格列宽与对齐，修复表头错位、字段粘连与超宽留白；修复右侧工具栏漏订阅 `TabState` 导致连接终端后快捷按钮置灰不可点击的问题。\n\n### 升级说明\n- macOS（v0.0.9 及以上）与 Windows 用户均可通过应用内自动更新升级。\n- **旧版本提示**：macOS `v0.0.8` 及更早版本因 Sparkle 公钥轮换，需从本页面手动下载 DMG 安装一次，之后即可正常接收自动更新。",
-  "pub_date": "2026-12-08T10:20:16.577468+00:00",
+  "version": "0.1.10",
+  "notes": "## 新增与升级（macOS & Windows）\n\n- **全新终端 AI Agent 工作台**：将 AI 助手重构为统一的流式 Agent 时间线，支持可折叠命令执行步骤卡片（实时状态、耗时、真实退出码与可展开 stdout/stderr 输出抽屉）、推理模型思考过程折叠展示（`reasoning_content`）、按场景定制的一键排障快捷入口以及审批前行内编辑命令。\n- **三档命令执行权限**：在 AI 输入栏与设置页新增 `每次询问` / `自动审批` / `完全执行` 三档权限策略，内置多段 Shell 命令安全分类器，只读诊断命令自动流式执行，写入或高危命令自动暂停确认，随时支持一键中止。\n- **原生块级 Markdown 与代码块渲染**：内置原生 Markdown 解析与渲染引擎，支持标题、GFM 表格、列表、引用块以及带语法高亮、横向滚动和加大版「复制 / 插入 / 运行」工具栏的代码块卡片。\n\n## 问题修复\n\n- **彻底解决多轮回复串屏与重复旧输出**：改用 `orbit-rs` 独立隔离的 SSH exec 通道（`agentExec`）与隔离本地 Shell 进程执行命令，不再抓取终端整屏历史缓冲，根治旧输出反复混入结果、长输出被截断与退出码不准确的问题。\n- **修复 Markdown 与 Shell 脚本排版错乱**：修复代码围栏被剥除、普通范围中的单个 `~`（如 `0.01~0.02`、`5~15`）误触发跨行删除线、通配符 `*` 误变斜体以及多行 `#` 注释压成单行导致命令报错的问题。\n\n> **升级说明**：macOS 旧版本（≤ v0.0.8）因更新公钥轮换仍需一次手动下载安装；v0.0.9 及以上版本可通过内置自动更新直接升级。",
+  "pub_date": "2026-12-09T03:05:19.269843+00:00",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUemFEM1NVMm1rZWZLbFJ3S25jUkJrUnhSODEvSXFPOXdnK0VDbzM5ZGtwdEp4RXZFZEhoaVRwamhUVlN5V3BsRnkrVUZTNzBWWFJVU3NueHZicDhpWXhxZStNSllOcmcwPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NzI1MjExCWZpbGU6T3JiaXRfMC4xLjlfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjAuMS45Cm90aW9Xck1OUHIxeHpKMldjcmFCVytGQjczQkZWd1Q4d0xqanRJUFVGcFFTYXkvV3lOK1VISEpoUUlqdGpJT0NEYTU4Tm1NUFBZaHB4MFp3a0haT0J3PT0K",
-      "url": "https://github.com/ibreez3/orbit/releases/download/v0.1.9/Orbit-v0.1.9-Windows-x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUemFEM1NVMm1rZWRRV0NGSDZmWGJ5YlhEaHJoWkI3SlAwbFk5YXY1RXd1ZFVxY20vSmxqRUVnSFp2QnNRZjk2cTBxbWtLeWRqM1JWekN3TE1wQlVmb0pNQklaVGpFbHdJPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2Nzg1NTE0CWZpbGU6T3JiaXRfMC4xLjEwX3g2NC1zZXR1cC5leGUJdmVyc2lvbjowLjEuMTAKQkdySDFGYmVkSU8vTkZ0RXpwMTRLWlRBN0ttVFdiSmZVbXFCR1I5K2Z0Y2FrZ05kWDZSbFpxd2VJSE5mVUdNU2VMeHhvL3ZUbi9PanB1a3VoOTk0Q3c9PQo=",
+      "url": "https://github.com/ibreez3/orbit/releases/download/v0.1.10/Orbit-v0.1.10-Windows-x64-setup.exe"
     }
   }
 }
