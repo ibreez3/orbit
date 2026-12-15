@@ -51,4 +51,54 @@ final class SshConfigImportTests: XCTestCase {
             try? OrbitBridge.shared.deleteServer(id: id)
         }
     }
+
+    func testPreviewAndApplyXshellThroughBridge() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("orbit-xshell-import-swift-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let sessionName = "xshell-ops-\(UUID().uuidString.prefix(6))"
+        let xshURL = dir.appendingPathComponent("\(sessionName).xsh")
+        let xshText = """
+        [CONNECTION]
+        Protocol=SSH
+        Host=10.20.30.40
+        Port=2222
+        [CONNECTION:AUTHENTICATION]
+        UserName=ops
+        """
+        try xshText.write(to: xshURL, atomically: true, encoding: .utf8)
+
+        let preview = try OrbitBridge.shared.previewXshellImport(path: dir.path)
+        XCTAssertEqual(preview.candidates.count, 1)
+        let cand = try XCTUnwrap(preview.candidates.first)
+        XCTAssertEqual(cand.alias, sessionName)
+        XCTAssertEqual(cand.host, "10.20.30.40")
+        XCTAssertEqual(cand.port, 2222)
+        XCTAssertEqual(cand.username, "ops")
+        XCTAssertEqual(cand.status, .new)
+
+        let req = SshImportApplyRequest(
+            sourcePath: preview.sourcePath,
+            selections: [
+                SshImportSelectionItem(
+                    candidateKey: cand.candidateKey,
+                    selected: true,
+                    conflictAction: .skip
+                )
+            ],
+            folderId: nil,
+            createFolderName: "Xshell Import Test",
+            tagName: "xshell-import",
+            preserveFolders: true
+        )
+        let applied = try OrbitBridge.shared.applyXshellImport(req)
+        XCTAssertEqual(applied.importedCount, 1)
+        XCTAssertEqual(applied.createdServerIds.count, 1)
+
+        for id in applied.createdServerIds {
+            try? OrbitBridge.shared.deleteServer(id: id)
+        }
+    }
 }

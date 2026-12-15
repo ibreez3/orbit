@@ -32,7 +32,7 @@ struct SshImportCandidate: Codable, Equatable, Identifiable {
     let keyFilePath: String?
     let proxyJumpKey: String?
     let proxyJumpDisplay: String?
-    let relativeFolder: String?
+    var relativeFolder: String? = nil
     let status: SshCandidateStatus
     let existingServerId: String?
     let existingServerName: String?
@@ -58,7 +58,7 @@ struct SshImportApplyRequest: Codable, Equatable {
     let folderId: String?
     let createFolderName: String?
     let tagName: String?
-    let preserveFolders: Bool?
+    var preserveFolders: Bool? = nil
 }
 
 struct SshImportApplyResult: Codable, Equatable {
