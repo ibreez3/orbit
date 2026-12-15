@@ -39,6 +39,14 @@ pub struct DesktopCore {
 
 impl DesktopCore {
     pub fn new(path: &str) -> Result<Self> {
+        if path != ":memory:" {
+            if let Some(parent) = std::path::Path::new(path).parent() {
+                let dir_str = parent.to_string_lossy();
+                if !dir_str.is_empty() && parent.exists() {
+                    crate::init_logging(&dir_str);
+                }
+            }
+        }
         let app = OrbitApp::new(path)?;
         app.db.conn.lock().map_err(|_| anyhow::anyhow!("数据库锁定失败"))?.execute_batch("CREATE TABLE IF NOT EXISTS desktop_private_settings (name TEXT PRIMARY KEY, value TEXT NOT NULL)")?;
         Ok(Self { app })

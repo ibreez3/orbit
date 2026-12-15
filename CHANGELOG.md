@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [v0.1.13] - 2026-12-15
+
+### Fixed
+- **Windows `id_ed25519` & OpenSSH Private Key Authentication (`Session error: unknown error`)**: Enabled `ssh2/openssl-on-win32` in `orbit-rs` so Windows links against the vendored OpenSSL backend instead of WinCNG (which lacked Ed25519/ECDSA and `OPENSSH PRIVATE KEY` support), added UTF-8 BOM/CRLF key normalization and Windows `~\` path expansion, and surfaced clear diagnostics for proprietary Xshell `.pri` / PuTTY `.ppk` files.
+- **Windows File Logging (`orbit.log`)**: Initialized daily rolling `tracing` log files (`orbit.log.YYYY-MM-DD`) inside `DesktopCore::new` under `%LOCALAPPDATA%\com.orbit.terminal.windows\` and included `orbit_core` and `orbit_windows` targets in default log filters.
+
 ## [v0.1.12] - 2026-12-15
 
 ### Added
