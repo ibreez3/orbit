@@ -1,11 +1,11 @@
 {
-  "version": "0.1.13",
-  "notes": "## Fixes\n\n- **Windows `id_ed25519` & OpenSSH Private Key Authentication (`Session error: unknown error`)**: Enabled `ssh2/openssl-on-win32` so Windows links against the vendored OpenSSL backend instead of WinCNG (which lacked Ed25519/ECDSA and `OPENSSH PRIVATE KEY` support).\n- **Windows File Logging (`orbit.log`)**: Initialized daily rolling log files (`orbit.log.YYYY-MM-DD`) in `DesktopCore::new` under `%LOCALAPPDATA%\\com.orbit.terminal.windows\\` and added `orbit_core` and `orbit_windows` targets to the default log filters.\n\n## Improvements\n\n- **Key Path & Format Diagnostics**: Added Windows `~\\` tilde path expansion, UTF-8 BOM and CRLF normalization for private keys, and clear Chinese error hints when proprietary Xshell `.pri` (`NSSSH`) or PuTTY `.ppk` files are selected.\n\n## Upgrade Note\n\n- Users upgrading from **v0.0.8 or earlier** need a one-time manual DMG install due to Sparkle public key rotation; subsequent updates will deliver automatically via Sparkle.",
-  "pub_date": "2026-12-15T08:40:04.508641+00:00",
+  "version": "0.1.14",
+  "notes": "## Fixes\n\n- **Windows Flashing Black Console Window (`CREATE_NO_WINDOW`)**: Applied `CREATE_NO_WINDOW` (`0x08000000`) to all background subprocess invocations (`curl`, `tar`, L2 out-of-process plugin RPC commands, and `pg_dump`) on Windows, and lazy-mounted the Plugins settings tab so opening Settings or running plugins/transfers never flashes a transient black console window.\n\n## Upgrade Note\n\n- Users upgrading from **v0.0.8 or earlier** need a one-time manual DMG install due to Sparkle public key rotation; subsequent updates will deliver automatically via Sparkle.",
+  "pub_date": "2026-12-15T09:12:43.038794+00:00",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUemFEM1NVMm1rZVNZMi9GcmtVK2p2b1U2MExLSVhESUNGWU5hdDFyMVc3V2VyVlpCUkFmZHBMZjZKdnZiQmdCTzBNK1B6VUNLRDF2NGFVOVlzRnZSUXFqUk5VNjE4dHd3PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MzIzOTk5CWZpbGU6T3JiaXRfMC4xLjEzX3g2NC1zZXR1cC5leGUJdmVyc2lvbjowLjEuMTMKVjNnRUMrcUJyRU9wVnhWQWYxMkJVck90LzR6bDdkUExCU0F0aXRIbGZ2VHhkRE1QKzZPODF5NnZsOVZPdHZ0Vk1vU3M5SDJlWmxmVytISElwUlQrQVE9PQo=",
-      "url": "https://github.com/ibreez3/orbit/releases/download/v0.1.13/Orbit-v0.1.13-Windows-x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUemFEM1NVMm1rZVZnMWNYbTJabTdJNnpwaVRadlA3aGxON1NvVTV6SHp5cU1DZENWQnVkTGpMK1NmRGxadFI3a25YZTcyTUsxdmdyd3h5cW9saUtDalhaZzNLZzd4RXc0PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MzI1OTU3CWZpbGU6T3JiaXRfMC4xLjE0X3g2NC1zZXR1cC5leGUJdmVyc2lvbjowLjEuMTQKWHJURU1oamUvT3VQazJqTDI5MENGN0FDL2tiSzZuZ2xzVjlrd0FpMnBOcWdxdVR2ZGpFSnhLQXROM0xPOTJDRlJEcFkrSVFpVzRoZVNjcUlnLzRQQlE9PQo=",
+      "url": "https://github.com/ibreez3/orbit/releases/download/v0.1.14/Orbit-v0.1.14-Windows-x64-setup.exe"
     }
   }
 }
