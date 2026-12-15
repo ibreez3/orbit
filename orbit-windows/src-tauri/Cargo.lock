@@ -3332,6 +3332,7 @@ dependencies = [
  "cbindgen",
  "chrono",
  "dirs 6.0.0",
+ "flate2",
  "gethostname",
  "libc",
  "mysql",
@@ -3352,7 +3353,7 @@ dependencies = [
 
 [[package]]
 name = "orbit-windows"
-version = "0.1.11"
+version = "0.1.12"
 dependencies = [
  "orbit-core",
  "portable-pty",

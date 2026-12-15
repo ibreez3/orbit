@@ -1707,6 +1707,7 @@ dependencies = [
  "cbindgen",
  "chrono",
  "dirs",
+ "flate2",
  "gethostname",
  "libc",
  "mysql",

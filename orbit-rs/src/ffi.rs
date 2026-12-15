@@ -2225,6 +2225,62 @@ pub extern "C" fn orbit_apply_ssh_import(
 }
 
 #[no_mangle]
+pub extern "C" fn orbit_preview_xshell_import(
+    app: *mut OrbitApp,
+    source_path: *const c_char,
+    out_json: *mut *mut c_char,
+) -> i32 {
+    if app.is_null() || out_json.is_null() {
+        return -1;
+    }
+    let app = unsafe { &*app };
+    app.clear_error();
+    let path_opt = if source_path.is_null() {
+        None
+    } else {
+        match unsafe { CStr::from_ptr(source_path) }.to_str() {
+            Ok(s) if !s.trim().is_empty() => Some(std::path::PathBuf::from(s)),
+            Ok(_) => None,
+            Err(_) => return -2,
+        }
+    };
+    match crate::ssh_import::preview_xshell_import(&app.db, path_opt.as_deref()) {
+        Ok(preview) => json_to_out(&preview, out_json),
+        Err(e) => {
+            app.set_error(e.to_string());
+            -4
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn orbit_apply_xshell_import(
+    app: *mut OrbitApp,
+    request_json: *const c_char,
+    out_json: *mut *mut c_char,
+) -> i32 {
+    if app.is_null() || request_json.is_null() || out_json.is_null() {
+        return -1;
+    }
+    let app = unsafe { &*app };
+    app.clear_error();
+    let req = match parse_json_input_with_error::<crate::ssh_import::SshImportApplyRequest>(request_json) {
+        Ok(r) => r,
+        Err(msg) => {
+            app.set_error(msg);
+            return -2;
+        }
+    };
+    match crate::ssh_import::apply_xshell_import(&app.db, &req) {
+        Ok(result) => json_to_out(&result, out_json),
+        Err(e) => {
+            app.set_error(e.to_string());
+            -4
+        }
+    }
+}
+
+#[no_mangle]
 pub extern "C" fn orbit_redact_text(
     text: *const c_char,
     out_json: *mut *mut c_char,

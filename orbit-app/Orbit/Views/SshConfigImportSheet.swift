@@ -32,6 +32,7 @@ struct SshImportCandidate: Codable, Equatable, Identifiable {
     let keyFilePath: String?
     let proxyJumpKey: String?
     let proxyJumpDisplay: String?
+    let relativeFolder: String?
     let status: SshCandidateStatus
     let existingServerId: String?
     let existingServerName: String?
@@ -57,6 +58,7 @@ struct SshImportApplyRequest: Codable, Equatable {
     let folderId: String?
     let createFolderName: String?
     let tagName: String?
+    let preserveFolders: Bool?
 }
 
 struct SshImportApplyResult: Codable, Equatable {
@@ -67,17 +69,45 @@ struct SshImportApplyResult: Codable, Equatable {
     let warnings: [String]
 }
 
+enum ImportSourceKind: String, CaseIterable, Equatable {
+    case sshConfig = "ssh_config"
+    case xshell = "xshell"
+
+    var title: String {
+        switch self {
+        case .sshConfig: return "SSH Config"
+        case .xshell: return "Xshell 会话"
+        }
+    }
+
+    var defaultFolderName: String {
+        switch self {
+        case .sshConfig: return "SSH Config 导入"
+        case .xshell: return "Xshell 导入"
+        }
+    }
+
+    var defaultTagName: String {
+        switch self {
+        case .sshConfig: return "ssh-config"
+        case .xshell: return "xshell"
+        }
+    }
+}
+
 struct SshConfigImportSheet: View {
     let appState: AppState
     @EnvironmentObject private var inventoryState: InventoryState
     @Environment(\.dismiss) private var dismiss
 
+    @State private var sourceKind: ImportSourceKind = .xshell
     @State private var customPath: String?
     @State private var preview: SshImportPreview?
     @State private var selectedKeys: Set<String> = []
     @State private var conflictActions: [String: SshConflictAction] = [:]
     @State private var folderChoice: String = "__new__"
-    @State private var newFolderName: String = "SSH Config 导入"
+    @State private var newFolderName: String = "Xshell 导入"
+    @State private var preserveFolders: Bool = true
     @State private var attachTag: Bool = true
     @State private var isLoading = false
     @State private var errorMessage: String?
@@ -87,16 +117,38 @@ struct SshConfigImportSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("从 SSH Config 导入主机")
+                    Text(sourceKind == .xshell ? "从 Xshell 导入主机" : "从 SSH Config 导入主机")
                         .font(.system(size: 15, weight: .semibold))
-                    Text(preview?.sourcePath ?? "~/.ssh/config")
+                    Text(preview?.sourcePath ?? (sourceKind == .xshell ? "请选择 Xshell Sessions 目录、.xsh 或 .xts 文件" : "~/.ssh/config"))
                         .font(.system(size: 11, design: .monospaced))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
                 Spacer()
-                Button("选择文件…") { chooseFile() }
+                Picker("", selection: Binding(
+                    get: { sourceKind },
+                    set: { nextKind in
+                        guard nextKind != sourceKind else { return }
+                        sourceKind = nextKind
+                        customPath = nil
+                        newFolderName = nextKind.defaultFolderName
+                        loadPreview()
+                    }
+                )) {
+                    ForEach(ImportSourceKind.allCases, id: \.self) { kind in
+                        Text(kind.title).tag(kind)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 190)
+                if sourceKind == .xshell {
+                    Button("选择目录…") { chooseDirectory() }
+                    Button("选择 .xsh / .xts…") { chooseFile() }
+                } else {
+                    Button("选择文件…") { chooseFile() }
+                }
                 Button("重新扫描") { loadPreview() }
             }
 
@@ -169,8 +221,12 @@ struct SshConfigImportSheet: View {
                 .labelsHidden()
                 .frame(width: 210)
 
-                Toggle("添加 ssh-config 标签", isOn: $attachTag)
+                Toggle("添加 \(sourceKind.defaultTagName) 标签", isOn: $attachTag)
                     .font(.system(size: 12))
+                if sourceKind == .xshell {
+                    Toggle("保留 Xshell 目录层级", isOn: $preserveFolders)
+                        .font(.system(size: 12))
+                }
                 Spacer()
             }
 
@@ -192,7 +248,7 @@ struct SshConfigImportSheet: View {
             }
         }
         .padding(20)
-        .frame(width: 680, height: 540)
+        .frame(width: 740, height: 560)
         .onAppear {
             loadPreview()
         }
@@ -224,6 +280,15 @@ struct SshConfigImportSheet: View {
                         Text(candidate.alias)
                             .font(.system(size: 12, weight: .semibold))
                         statusBadge(candidate.status)
+                        if let relFolder = candidate.relativeFolder, !relFolder.isEmpty {
+                            Text(relFolder)
+                                .font(.system(size: 10))
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(Color.secondary.opacity(0.14))
+                                .foregroundStyle(.secondary)
+                                .cornerRadius(4)
+                        }
                         if let jump = candidate.proxyJumpDisplay, !jump.isEmpty {
                             Text("跳板: \(jump)")
                                 .font(.system(size: 10))
@@ -296,7 +361,26 @@ struct SshConfigImportSheet: View {
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
         panel.showsHiddenFiles = true
-        panel.directoryURL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".ssh")
+        if sourceKind == .sshConfig {
+            panel.directoryURL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".ssh")
+        }
+        if panel.runModal() == .OK, let url = panel.url {
+            let ext = url.pathExtension.lowercased()
+            if sourceKind == .sshConfig && (ext == "xsh" || ext == "xts" || ext == "zip") {
+                sourceKind = .xshell
+                newFolderName = ImportSourceKind.xshell.defaultFolderName
+            }
+            customPath = url.path
+            loadPreview()
+        }
+    }
+
+    private func chooseDirectory() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.showsHiddenFiles = true
         if panel.runModal() == .OK, let url = panel.url {
             customPath = url.path
             loadPreview()
@@ -308,7 +392,9 @@ struct SshConfigImportSheet: View {
         errorMessage = nil
         resultMessage = nil
         do {
-            let loaded = try OrbitBridge.shared.previewSshConfig(path: customPath)
+            let loaded = sourceKind == .xshell
+                ? try OrbitBridge.shared.previewXshellImport(path: customPath)
+                : try OrbitBridge.shared.previewSshConfig(path: customPath)
             preview = loaded
             selectedKeys = Set(loaded.candidates.filter(\.defaultSelected).map(\.candidateKey))
             conflictActions = Dictionary(
@@ -338,10 +424,13 @@ struct SshConfigImportSheet: View {
             selections: selections,
             folderId: (folderChoice.isEmpty || folderChoice == "__new__") ? nil : folderChoice,
             createFolderName: folderChoice == "__new__" ? newFolderName : nil,
-            tagName: attachTag ? "ssh-config" : nil
+            tagName: attachTag ? sourceKind.defaultTagName : nil,
+            preserveFolders: sourceKind == .xshell ? preserveFolders : nil
         )
         do {
-            let res = try OrbitBridge.shared.applySshConfigImport(req)
+            let res = sourceKind == .xshell
+                ? try OrbitBridge.shared.applyXshellImport(req)
+                : try OrbitBridge.shared.applySshConfigImport(req)
             appState.loadServers()
             resultMessage = "导入完成：新增 \(res.importedCount) 台，更新 \(res.updatedCount) 台，跳过 \(res.skippedCount) 台。"
             loadPreview()
