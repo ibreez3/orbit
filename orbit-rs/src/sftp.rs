@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 use ssh2::Sftp;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use tracing::{error, info};
 
 pub const DEFAULT_MAX_TEXT_FILE_BYTES: u64 = 2 * 1024 * 1024;
@@ -196,7 +196,7 @@ impl SftpManager {
             remote_escaped
         ))?;
 
-        let mut child = Command::new("tar")
+        let mut child = crate::background_command("tar")
             .arg("-czf")
             .arg("-")
             .arg("-C")
@@ -267,7 +267,7 @@ impl SftpManager {
             shell_single_quote(&dir_name)
         ))?;
 
-        let mut child = Command::new("tar")
+        let mut child = crate::background_command("tar")
             .arg("-xzf")
             .arg("-")
             .arg("-C")

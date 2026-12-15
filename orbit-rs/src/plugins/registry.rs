@@ -7,7 +7,6 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
-use std::process::Command;
 
 pub const DEFAULT_REGISTRY_NAME: &str = "Orbit Official Plugins";
 pub const DEFAULT_REGISTRY_URL: &str =
@@ -371,7 +370,7 @@ fn install_archive_file(
     let extracted = staging.join("extracted");
     std::fs::create_dir_all(&extracted)?;
 
-    let output = Command::new("tar")
+    let output = crate::background_command("tar")
         .arg("-xf")
         .arg(archive_path)
         .arg("-C")
@@ -441,7 +440,7 @@ fn locate_plugin_root(extracted: &Path) -> Result<PathBuf> {
 }
 
 fn validate_archive_entries(archive_path: &Path) -> Result<()> {
-    let output = Command::new("tar")
+    let output = crate::background_command("tar")
         .arg("-tf")
         .arg(archive_path)
         .output()
@@ -577,7 +576,7 @@ fn download_bytes(url: &str, timeout_secs: u64, max_bytes: u64) -> Result<Vec<u8
         return Ok(bytes);
     }
 
-    let output = Command::new("curl")
+    let output = crate::background_command("curl")
         .arg("-fsSL")
         .arg("--max-time")
         .arg(timeout_secs.to_string())

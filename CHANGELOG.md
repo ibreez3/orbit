@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [v0.1.14] - 2026-12-15
+
+### Fixed
+- **Windows Flashing Black Console Window (`CREATE_NO_WINDOW`)**: Applied `CREATE_NO_WINDOW` (`0x08000000`) to all background subprocess invocations (`curl`, `tar`, L2 plugin RPC processes, and `pg_dump`) on Windows and lazy-mounted the Plugins settings tab so opening Settings or running plugins/transfers never flashes a transient console window.
+
 ## [v0.1.13] - 2026-12-15
 
 ### Fixed

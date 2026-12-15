@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -93,7 +93,7 @@ pub fn invoke_plugin(
     let (cmd, args) = resolve_command(plugin_dir, manifest)?;
     let timeout = Duration::from_millis(manifest.runtime.timeout_ms.clamp(1_000, 120_000));
 
-    let mut command = Command::new(&cmd);
+    let mut command = crate::background_command(&cmd);
     command
         .args(&args)
         .current_dir(plugin_dir)
