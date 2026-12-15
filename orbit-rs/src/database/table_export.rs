@@ -8,7 +8,7 @@ use anyhow::{anyhow, bail, ensure, Context, Result};
 use std::fs::{File, OpenOptions};
 use std::io::{self, BufWriter, Read, Write};
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 pub fn export(
     db: &Database,
@@ -63,7 +63,7 @@ fn postgres(
         quote_ident(namespace, "postgres"),
         quote_ident(table, "postgres")
     );
-    let mut cmd = Command::new(tool);
+    let mut cmd = crate::background_command(tool);
     cmd.args([
         "--format=plain",
         "--strict-names",
