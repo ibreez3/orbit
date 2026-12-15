@@ -226,6 +226,43 @@ class OrbitBridge: SftpTransferClient {
         return try JSONDecoder().decode(SshImportApplyResult.self, from: data)
     }
 
+    func previewXshellImport(path: String? = nil) throws -> SshImportPreview {
+        try ensureInitialized()
+        var outJSON: UnsafeMutablePointer<CChar>?
+        let rc: Int32
+        if let path, !path.isEmpty {
+            rc = path.withCString { ptr in
+                orbit_preview_xshell_import(app, ptr, &outJSON)
+            }
+        } else {
+            rc = orbit_preview_xshell_import(app, nil, &outJSON)
+        }
+        guard rc == 0, let outJSON else {
+            throw OrbitError.apiErrorWithMessage(rc, lastErrorMessage() ?? "无法解析 Xshell 会话配置 (code: \(rc))")
+        }
+        defer { orbit_free_string(outJSON) }
+        let data = Data(String(cString: outJSON).utf8)
+        return try JSONDecoder().decode(SshImportPreview.self, from: data)
+    }
+
+    func applyXshellImport(_ request: SshImportApplyRequest) throws -> SshImportApplyResult {
+        try ensureInitialized()
+        let encoded = try JSONEncoder().encode(request)
+        guard let jsonString = String(data: encoded, encoding: .utf8) else {
+            throw OrbitError.apiErrorWithMessage(-2, "编码导入请求失败")
+        }
+        var outJSON: UnsafeMutablePointer<CChar>?
+        let rc = jsonString.withCString { ptr in
+            orbit_apply_xshell_import(app, ptr, &outJSON)
+        }
+        guard rc == 0, let outJSON else {
+            throw OrbitError.apiErrorWithMessage(rc, lastErrorMessage() ?? "导入 Xshell 会话失败 (code: \(rc))")
+        }
+        defer { orbit_free_string(outJSON) }
+        let data = Data(String(cString: outJSON).utf8)
+        return try JSONDecoder().decode(SshImportApplyResult.self, from: data)
+    }
+
     static func databaseURL(
         applicationSupportDirectory: URL,
         temporaryDirectory: URL,

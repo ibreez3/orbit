@@ -244,8 +244,10 @@ NSViewRepresentable 创建 SwiftTerm.TerminalView
 
 ### 分支策略
 
-- `main` 分支受保护（需要 PR + 1 个审批）
-- 功能分支从 `main` 创建
+- 日常默认驻留分支为 `develop`；每次新的需求或修复改动，必须从最新 `develop` 切出 `feat/<name>` 或 `fix/<name>` 分支开发。
+- 开发与验证完成后，先将 `feat/*` / `fix/*` 合并回 `develop` 并推送。
+- 发版时从 `develop` 合并到 `main`（`main` 分支受保护，必要时通过 PR 合并），在 `main` 上打 `vX.Y.Z` tag 并推送。
+- 合并打标完成后，删除已合并的 `feat/*` / `fix/*` 分支，并将本地当前分支切回 `develop`。
 
 ### 代码风格
 

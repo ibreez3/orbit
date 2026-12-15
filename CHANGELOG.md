@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+## [v0.1.12] - 2026-12-15
+
+### Added
+- **Cross-Platform Xshell Session Import (macOS & Windows)**: Added native Xshell import support in `orbit-rs` (`preview_xshell_import`, `apply_xshell_import`, and C ABI exports) for Xshell `Sessions` folders, `.xsh` files (UTF-16LE/BE, UTF-8, GB18030/ANSI), and `.xts`/`.zip` export archives (pure-Rust Store/Deflate parser with OS-native GBK/GB18030 ZIP entry decoding), Xshell 8 `AuthMethodList` authentication detection, `~/.ssh` key auto-matching, and 3-level clamped nested folder hierarchy preservation across macOS `SshConfigImportSheet` and Windows `ImportDialog`.
+- **Server Input Pre-Save Connection Check (`server.test_input`)**: Added backend `server.test_input` desktop action and a `测试连接` button inside the Windows server dialog footer to validate SSH/jump/proxy connectivity before saving.
+
+### Changed
+- **Windows UI Alignment with macOS**: Unified the double top header into a single 40px macOS-style `.global-toolbar` merging the tab strip, `+` menu, and compact quick-connect (`Ctrl K`), synchronized UI dark/light color scheme dynamically from terminal background luminance, added a collapsible `48px`/`245px` asset sidebar, redesigned theme swatch cards and 7px overlay scrollbars, and rebuilt `ServerDialog` with horizontal macOS-style form rows (`基本信息` / `连接` / `认证`), segmented auth/key-source controls, and a password visibility toggle.
+
 ## [v0.1.11] - 2026-12-09
 
 ### Added
