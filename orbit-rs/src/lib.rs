@@ -90,40 +90,53 @@ fn cleanup_old_logs(app_dir: &std::path::Path, max_age: std::time::Duration) {
     }
 }
 
-fn init_logging(app_dir: &str) {
+pub(crate) fn init_logging(app_dir: &str) {
     use tracing_subscriber::layer::SubscriberExt;
     use tracing_subscriber::util::SubscriberInitExt;
     use tracing_subscriber::EnvFilter;
     use tracing_subscriber::Layer;
 
-    let log_dir = std::path::Path::new(app_dir);
-    cleanup_old_logs(log_dir, std::time::Duration::from_secs(7 * 24 * 3600));
-
-    let file_appender = tracing_appender::rolling::daily(log_dir, "orbit.log");
-    let (file_writer, _guard) = tracing_appender::non_blocking(file_appender);
-
-    let file_filter = EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| EnvFilter::try_new("orbit=info").unwrap_or_else(|_| EnvFilter::new("info")));
-
-    let file_layer = tracing_subscriber::fmt::layer()
-        .with_writer(file_writer)
-        .with_ansi(false)
-        .with_target(true)
-        .with_filter(file_filter);
-
-    let console_layer = tracing_subscriber::fmt::layer()
-        .with_ansi(true)
-        .with_target(false)
-        .with_filter(EnvFilter::try_new("orbit=info").unwrap_or_else(|_| EnvFilter::new("info")));
-
-    let subscriber = tracing_subscriber::registry()
-        .with(console_layer)
-        .with(file_layer);
-
-    if subscriber.try_init().is_err() {
-        eprintln!("日志系统初始化失败");
+    if app_dir.trim().is_empty() {
+        return;
     }
 
-    tracing::info!("日志文件: {}/orbit.log", app_dir);
-    std::mem::forget(_guard);
+    static LOG_INIT: std::sync::Once = std::sync::Once::new();
+    let app_dir_owned = app_dir.to_string();
+    LOG_INIT.call_once(|| {
+        let log_dir = std::path::Path::new(&app_dir_owned);
+        cleanup_old_logs(log_dir, std::time::Duration::from_secs(7 * 24 * 3600));
+
+        let file_appender = tracing_appender::rolling::daily(log_dir, "orbit.log");
+        let (file_writer, _guard) = tracing_appender::non_blocking(file_appender);
+
+        let file_filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| {
+            EnvFilter::try_new("orbit_core=info,orbit_windows=info,orbit=info")
+                .unwrap_or_else(|_| EnvFilter::new("info"))
+        });
+
+        let file_layer = tracing_subscriber::fmt::layer()
+            .with_writer(file_writer)
+            .with_ansi(false)
+            .with_target(true)
+            .with_filter(file_filter);
+
+        let console_layer = tracing_subscriber::fmt::layer()
+            .with_ansi(true)
+            .with_target(false)
+            .with_filter(
+                EnvFilter::try_new("orbit_core=info,orbit_windows=info,orbit=info")
+                    .unwrap_or_else(|_| EnvFilter::new("info")),
+            );
+
+        let subscriber = tracing_subscriber::registry()
+            .with(console_layer)
+            .with(file_layer);
+
+        if subscriber.try_init().is_err() {
+            eprintln!("日志系统初始化失败");
+        }
+
+        tracing::info!("日志文件: {}/orbit.log", app_dir_owned);
+        std::mem::forget(_guard);
+    });
 }

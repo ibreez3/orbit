@@ -376,7 +376,7 @@ impl ResolvedAuth {
         let private_key_content = if auth_type != "key" {
             String::new()
         } else {
-            match key_source.as_str() {
+            let raw = match key_source.as_str() {
                 "file" => {
                     if key_file_path.is_empty() {
                         return Err(anyhow::anyhow!("密钥文件路径为空"));
@@ -386,7 +386,8 @@ impl ResolvedAuth {
                         .map_err(|e| anyhow::anyhow!("读取密钥文件失败: {} ({})", e, expanded))?
                 }
                 _ => private_key.clone(),
-            }
+            };
+            normalize_private_key_content(&raw)?
         };
 
         Ok(Self {
@@ -420,7 +421,18 @@ impl ResolvedAuth {
                     &self.private_key_content,
                     passphrase,
                 );
-                result.map_err(|e| anyhow::anyhow!("密钥认证失败: {}", e))?;
+                result.map_err(|e| {
+                    let msg = e.to_string();
+                    if msg.contains("Unable to initialize private key") {
+                        if passphrase.is_none() {
+                            anyhow::anyhow!("密钥认证失败：无法加载本地密钥（请确认为 OpenSSH/PEM 格式；若密钥设有口令，请填写密钥口令）")
+                        } else {
+                            anyhow::anyhow!("密钥认证失败：无法解密或加载本地密钥（请检查密钥口令是否正确，并确认为 OpenSSH/PEM 格式）")
+                        }
+                    } else {
+                        anyhow::anyhow!("密钥认证失败: {}", msg)
+                    }
+                })?;
             }
             _ => return Err(anyhow::anyhow!("不支持的认证类型: {}", self.auth_type)),
         }
@@ -428,15 +440,30 @@ impl ResolvedAuth {
     }
 }
 
+fn normalize_private_key_content(raw: &str) -> anyhow::Result<String> {
+    let stripped = raw.trim_start_matches('\u{feff}');
+    if stripped.contains("BEGIN NSSSH PRIVATE KEY") {
+        return Err(anyhow::anyhow!(
+            "不支持直接读取 Xshell 专有加密私钥 (.pri / NSSSH 格式)，请改用标准 OpenSSH 私钥（如 ~/.ssh/id_ed25519）或在 Xshell「用户密钥管理者」中导出为 OpenSSH 格式"
+        ));
+    }
+    if stripped.trim_start().starts_with("PuTTY-User-Key-File-") {
+        return Err(anyhow::anyhow!(
+            "不支持直接读取 PuTTY (.ppk) 格式私钥，请先转换为 OpenSSH 格式"
+        ));
+    }
+    Ok(stripped.replace("\r\n", "\n"))
+}
+
 pub fn expand_tilde(path: &str) -> String {
-    if let Some(rest) = path.strip_prefix("~/") {
+    if let Some(rest) = path.strip_prefix("~/").or_else(|| path.strip_prefix("~\\")) {
         if let Some(home) = dirs::home_dir() {
-            return format!("{}/{}", home.display(), rest);
+            return home.join(rest).to_string_lossy().to_string();
         }
     }
     if path == "~" {
         if let Some(home) = dirs::home_dir() {
-            return format!("{}", home.display());
+            return home.to_string_lossy().to_string();
         }
     }
     path.to_string()
@@ -510,5 +537,85 @@ mod temporary_input_tests {
         assert!(!debug.contains("PASSWORD_SECRET"));
         assert!(!debug.contains("PRIVATE_KEY_SECRET"));
         assert!(!debug.contains("PASSPHRASE_SECRET"));
+    }
+
+    #[test]
+    fn expand_tilde_handles_unix_and_windows_separators() {
+        let home = dirs::home_dir().expect("home dir");
+        assert_eq!(super::expand_tilde("~/id_ed25519"), home.join("id_ed25519").to_string_lossy());
+        assert_eq!(super::expand_tilde("~\\.ssh\\id_ed25519"), home.join(".ssh\\id_ed25519").to_string_lossy());
+        assert_eq!(super::expand_tilde("~"), home.to_string_lossy());
+    }
+
+    #[test]
+    fn resolved_auth_normalizes_bom_crlf_and_rejects_proprietary_keys() {
+        let dir = std::env::temp_dir().join(format!("orbit-key-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let openssh_path = dir.join("id_ed25519");
+        std::fs::write(
+            &openssh_path,
+            "\u{feff}-----BEGIN OPENSSH PRIVATE KEY-----\r\nabc\r\n-----END OPENSSH PRIVATE KEY-----\r\n",
+        )
+        .unwrap();
+
+        let now = chrono::Utc::now().to_rfc3339();
+        let base = super::Server {
+            id: "s1".into(),
+            name: "s1".into(),
+            host: "10.0.0.1".into(),
+            port: 22,
+            group_name: String::new(),
+            auth_type: "key".into(),
+            username: "root".into(),
+            password: String::new(),
+            private_key: String::new(),
+            key_source: "file".into(),
+            key_file_path: openssh_path.to_string_lossy().to_string(),
+            key_passphrase: String::new(),
+            credential_group_id: String::new(),
+            jump_server_id: String::new(),
+            proxy_type: String::new(),
+            proxy_host: String::new(),
+            proxy_port: 0,
+            proxy_username: String::new(),
+            proxy_password: String::new(),
+            folder_id: None,
+            is_pinned: false,
+            pin_order: None,
+            last_connected_at: None,
+            last_attempted_at: None,
+            last_connection_result: None,
+            last_connection_error: None,
+            created_at: now.clone(),
+            updated_at: now,
+        };
+
+        let resolved = super::ResolvedAuth::resolve(&base, None).unwrap();
+        assert_eq!(
+            resolved.private_key_content,
+            "-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----\n"
+        );
+
+        let pri_path = dir.join("id_ed25519.pri");
+        std::fs::write(&pri_path, "---- BEGIN NSSSH PRIVATE KEY ----\nVersion: 2.0\n").unwrap();
+        let mut pri_server = base.clone();
+        pri_server.key_file_path = pri_path.to_string_lossy().to_string();
+        let err = match super::ResolvedAuth::resolve(&pri_server, None) {
+            Ok(_) => panic!("expected .pri key to be rejected"),
+            Err(e) => e.to_string(),
+        };
+        assert!(err.contains("NSSSH"));
+
+        let ppk_path = dir.join("id.ppk");
+        std::fs::write(&ppk_path, "PuTTY-User-Key-File-3: ssh-ed25519\n").unwrap();
+        let mut ppk_server = base;
+        ppk_server.key_file_path = ppk_path.to_string_lossy().to_string();
+        let err = match super::ResolvedAuth::resolve(&ppk_server, None) {
+            Ok(_) => panic!("expected .ppk key to be rejected"),
+            Err(e) => e.to_string(),
+        };
+        assert!(err.contains("PuTTY"));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
