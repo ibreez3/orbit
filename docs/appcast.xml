@@ -7,21 +7,25 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <description>Orbit macOS stable updates</description>
     <language>zh-CN</language>
     <item>
-      <title>Orbit 0.1.12</title>
-      <description sparkle:format="markdown"><![CDATA[## Highlights
+      <title>Orbit 0.1.13</title>
+      <description sparkle:format="markdown"><![CDATA[## Fixes
 
-- **Cross-Platform Xshell Session Import (macOS & Windows)**: Import SSH sessions directly from Xshell `Sessions` folders, `.xsh` files (UTF-16LE/BE, UTF-8, GB18030/ANSI), and `.xts` / `.zip` export bundles (with native GBK/GB18030 ZIP filename decoding, Xshell 8 `AuthMethodList` authentication detection, automatic `~/.ssh` private key matching, and up to 3-level nested folder hierarchy preservation).
-- **Windows Workspace & Dialog UI Alignment with macOS**: Unified the double top header into a single 40px macOS-style global toolbar merging tabs, `+` menu, and compact quick-connect (`Ctrl K`); added automatic dark/light UI scheme sync from terminal background luminance, collapsible `48px`/`245px` asset sidebar, redesigned theme swatch cards, 7px overlay scrollbars, and horizontal macOS-style `ServerDialog` rows with password show/hide toggle and pre-save connection test (`测试连接`).
+- **Windows `id_ed25519` & OpenSSH Private Key Authentication (`Session error: unknown error`)**: Enabled `ssh2/openssl-on-win32` so Windows links against the vendored OpenSSL backend instead of WinCNG (which lacked Ed25519/ECDSA and `OPENSSH PRIVATE KEY` support).
+- **Windows File Logging (`orbit.log`)**: Initialized daily rolling log files (`orbit.log.YYYY-MM-DD`) in `DesktopCore::new` under `%LOCALAPPDATA%\com.orbit.terminal.windows\` and added `orbit_core` and `orbit_windows` targets to the default log filters.
+
+## Improvements
+
+- **Key Path & Format Diagnostics**: Added Windows `~\` tilde path expansion, UTF-8 BOM and CRLF normalization for private keys, and clear Chinese error hints when proprietary Xshell `.pri` (`NSSSH`) or PuTTY `.ppk` files are selected.
 
 ## Upgrade Note
 
 - Users upgrading from **v0.0.8 or earlier** need a one-time manual DMG install due to Sparkle public key rotation; subsequent updates will deliver automatically via Sparkle.]]></description>
-      <sparkle:fullReleaseNotesLink>https://github.com/ibreez3/orbit/releases/tag/v0.1.12</sparkle:fullReleaseNotesLink>
-      <pubDate>Tue, 15 Dec 2026 07:35:30 +0000</pubDate>
-      <enclosure url="https://github.com/ibreez3/orbit/releases/download/v0.1.12/Orbit-v0.1.12-AppleSilicon.dmg" sparkle:version="28" sparkle:shortVersionString="0.1.12" sparkle:minimumSystemVersion="13.0" sparkle:edSignature="9v1sklfUWnUOILaXV5K1Gydhgw5/0zih+fslGZUVkJhfFofoxvosc+M2iOo1TxsIQB+bqd7sTl9tgung99ToCw==" length="19022856" type="application/x-apple-diskimage"></enclosure>
+      <sparkle:fullReleaseNotesLink>https://github.com/ibreez3/orbit/releases/tag/v0.1.13</sparkle:fullReleaseNotesLink>
+      <pubDate>Tue, 15 Dec 2026 08:45:08 +0000</pubDate>
+      <enclosure url="https://github.com/ibreez3/orbit/releases/download/v0.1.13/Orbit-v0.1.13-AppleSilicon.dmg" sparkle:version="29" sparkle:shortVersionString="0.1.13" sparkle:minimumSystemVersion="13.0" sparkle:edSignature="N8BU5EPPu3Lb+ntvUAqpB8rnRO8Z4XHTbBUg+BMp7PLh6JVc7ewpK5tkr5cEn5gMaCzCNckUi+CAbi0dZtz1Dw==" length="19089155" type="application/x-apple-diskimage"></enclosure>
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: Uz9igbPHqAvsGoUJCu2+9JliErvCQSGEAFPIo96y0Iha7xvEb2cspouiDOKXZHU9BtmF3jNJMDLsLbU+8A1NCw==
-length: 2391
+edSignature: vTXhj8z3pKvqcMD/uGac+LhdP1eAztN0rWGaWiEHSbRdOag2puAXJa/S2ya8UThBJ4XIbeQWB3JdVTyIOHepAw==
+length: 2260
 -->
