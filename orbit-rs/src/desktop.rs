@@ -97,7 +97,8 @@ impl DesktopCore {
     }
 
     pub fn add_server(&self, input: &ServerInput) -> Result<String> {
-        if input.name.trim().is_empty() || input.host.trim().is_empty() || input.username.trim().is_empty() || input.port == Some(0) {
+        let has_cg = !input.credential_group_id.as_deref().unwrap_or("").trim().is_empty();
+        if input.name.trim().is_empty() || input.host.trim().is_empty() || (!has_cg && input.username.trim().is_empty()) || input.port == Some(0) {
             anyhow::bail!("请填写名称、主机、用户名和有效端口");
         }
         Ok(self.app.db.add_server(input)?.id)
@@ -221,8 +222,51 @@ impl DesktopCore {
             }
             "server.update" => {
                 let input: ServerInput = serde_json::from_value(input()?)?;
-                if input.name.trim().is_empty() || input.host.trim().is_empty() || input.username.trim().is_empty() || input.port == Some(0) { anyhow::bail!("连接字段无效"); }
+                let has_cg = !input.credential_group_id.as_deref().unwrap_or("").trim().is_empty();
+                if input.name.trim().is_empty() || input.host.trim().is_empty() || (!has_cg && input.username.trim().is_empty()) || input.port == Some(0) { anyhow::bail!("连接字段无效"); }
                 self.app.db.update_server(id()?, &input)?;
+            }
+            "server.test_input" => {
+                let input: ServerInput = serde_json::from_value(input()?)?;
+                let has_cg = !input.credential_group_id.as_deref().unwrap_or("").trim().is_empty();
+                if input.host.trim().is_empty() || (!has_cg && input.username.trim().is_empty()) || input.port == Some(0) {
+                    anyhow::bail!("请填写主机地址、用户名和有效端口");
+                }
+                let server = crate::models::Server {
+                    id: String::new(),
+                    name: input.name.clone(),
+                    host: input.host.clone(),
+                    port: input.port.unwrap_or(22),
+                    group_name: String::new(),
+                    auth_type: input.auth_type.clone().unwrap_or_else(|| "password".into()),
+                    username: input.username.clone(),
+                    password: input.password.clone().unwrap_or_default(),
+                    private_key: input.private_key.clone().unwrap_or_default(),
+                    key_source: input.key_source.clone().unwrap_or_else(|| "content".into()),
+                    key_file_path: input.key_file_path.clone().unwrap_or_default(),
+                    key_passphrase: input.key_passphrase.clone().unwrap_or_default(),
+                    credential_group_id: input.credential_group_id.clone().unwrap_or_default(),
+                    jump_server_id: input.jump_server_id.clone().unwrap_or_default(),
+                    proxy_type: input.proxy_type.clone().unwrap_or_default(),
+                    proxy_host: input.proxy_host.clone().unwrap_or_default(),
+                    proxy_port: input.proxy_port.unwrap_or(0),
+                    proxy_username: input.proxy_username.clone().unwrap_or_default(),
+                    proxy_password: input.proxy_password.clone().unwrap_or_default(),
+                    folder_id: input.folder_id.clone(),
+                    is_pinned: false,
+                    pin_order: None,
+                    last_connected_at: None,
+                    last_attempted_at: None,
+                    last_connection_result: None,
+                    last_connection_error: None,
+                    created_at: String::new(),
+                    updated_at: String::new(),
+                };
+                let guard = crate::transport::create_session(&server, &self.app.db)?;
+                if !guard.session.authenticated() {
+                    anyhow::bail!("SSH 认证未通过");
+                }
+                return Ok(json!({ "ok": true }));
             }
             "server.duplicate" => {
                 let server = self.app.db.get_server(id()?)?;
@@ -351,6 +395,25 @@ impl DesktopCore {
                 let req: crate::ssh_import::SshImportApplyRequest =
                     serde_json::from_value(args["input"].clone())?;
                 return Ok(serde_json::to_value(crate::ssh_import::apply_ssh_import(
+                    &self.app.db,
+                    &req,
+                )?)?);
+            }
+            "xshell.preview" => {
+                let path = args["path"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(std::path::PathBuf::from);
+                return Ok(serde_json::to_value(crate::ssh_import::preview_xshell_import(
+                    &self.app.db,
+                    path.as_deref(),
+                )?)?);
+            }
+            "xshell.apply" => {
+                let req: crate::ssh_import::SshImportApplyRequest =
+                    serde_json::from_value(args["input"].clone())?;
+                return Ok(serde_json::to_value(crate::ssh_import::apply_xshell_import(
                     &self.app.db,
                     &req,
                 )?)?);

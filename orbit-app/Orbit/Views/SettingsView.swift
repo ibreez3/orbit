@@ -923,7 +923,7 @@ private struct ExportImportPane: View {
                             }
 
                             Button(action: { appState.uiState.sshConfigImportOpen = true }) {
-                                Label("从 ~/.ssh/config 导入…", systemImage: "doc.text.magnifyingglass")
+                                Label("从 Xshell / SSH Config 导入…", systemImage: "doc.text.magnifyingglass")
                             }
 
                             if !importResult.isEmpty {

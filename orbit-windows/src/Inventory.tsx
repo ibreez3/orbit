@@ -1,34 +1,103 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { open } from '@tauri-apps/plugin-dialog';
 import { Credential, message, Organization, request, Server } from './api';
+import { Icon } from './WorkspaceChrome';
+
+function PasswordInput({
+  id,
+  name,
+  required,
+  placeholder,
+  defaultValue,
+  value,
+  onChange,
+  autoComplete = 'new-password',
+}: {
+  id?: string;
+  name?: string;
+  required?: boolean;
+  placeholder?: string;
+  defaultValue?: string;
+  value?: string;
+  onChange?: (val: string) => void;
+  autoComplete?: string;
+}) {
+  const [visible, setVisible] = useState(false);
+  return (
+    <div className="password-field">
+      <input
+        id={id}
+        name={name}
+        type={visible ? 'text' : 'password'}
+        autoComplete={autoComplete}
+        required={required}
+        placeholder={placeholder}
+        defaultValue={value === undefined ? defaultValue : undefined}
+        value={value}
+        onChange={onChange ? e => onChange(e.target.value) : undefined}
+      />
+      <button
+        type="button"
+        className="eye-btn"
+        aria-label={visible ? '隐藏密码' : '显示密码'}
+        title={visible ? '隐藏密码' : '显示密码'}
+        onClick={() => setVisible(v => !v)}
+      >
+        <Icon name={visible ? 'eyeOff' : 'eye'} />
+      </button>
+    </div>
+  );
+}
 
 export function ServerDialog({ servers, server, credential, credentialsOnly = false, temporary, initial, close, created }: {
-  servers: Server[]; initial?: Partial<Server>; server?: Server; credential?: Credential; credentialsOnly?: boolean; temporary?: (input: Record<string, unknown>) => void; close: () => void; created: () => void;
+  servers: Server[];
+  initial?: Partial<Server>;
+  server?: Server;
+  credential?: Credential;
+  credentialsOnly?: boolean;
+  temporary?: (input: Record<string, unknown>) => void;
+  close: () => void;
+  created: () => void;
 }) {
   const existing = credentialsOnly ? credential : server;
-  const [error, setError] = useState(''); const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [testBanner, setTestBanner] = useState<{ ok: boolean; text: string } | null>(null);
+  const [testing, setTesting] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [auth, setAuth] = useState(existing?.auth_type || 'password');
   const [source, setSource] = useState(existing?.key_source || 'content');
   const [keyPath, setKeyPath] = useState(existing?.key_file_path || '');
   const [group, setGroup] = useState(server?.credential_group_id || '');
+  const [folderId, setFolderId] = useState(server?.folder_id || '');
   const [proxyType, setProxyType] = useState(server?.proxy_type || '');
   const [groups, setGroups] = useState<Credential[]>([]);
-  useEffect(() => { if (!credentialsOnly) void request<Credential[]>('credentials.list').then(value => setGroups(value || [])).catch(error => setError(message(error))); }, []);
-  async function submit(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault(); const data = new FormData(event.currentTarget); setBusy(true); setError('');
+  const [org, setOrg] = useState<Organization>({ folders: [], tags: [], tag_links: [] });
+
+  useEffect(() => {
+    if (credentialsOnly) return;
+    void request<Credential[]>('credentials.list').then(value => setGroups(value || [])).catch(error => setError(message(error)));
+    void request<Organization>('organization.list').then(value => { if (value) setOrg(value); }).catch(() => {});
+  }, [credentialsOnly]);
+
+  function buildInput(form: HTMLFormElement) {
+    const data = new FormData(form);
     const value = (key: string) => String(data.get(key) || '').trim();
     const secret = (key: string) => String(data.get(key) || '') || (existing ? null : '');
-    const input = {
-      name: value('name'), username: value('username'), auth_type: auth,
+    return {
+      name: value('name'),
+      username: value('username'),
+      auth_type: auth,
       password: group ? '' : auth === 'password' ? secret('password') : '',
       private_key: group ? '' : auth === 'key' && source === 'content' ? secret('private_key') : '',
-      key_source: source, key_file_path: source === 'file' ? keyPath : '',
+      key_source: source,
+      key_file_path: source === 'file' ? keyPath : '',
       key_passphrase: group ? '' : auth === 'key' ? secret('key_passphrase') : '',
       ...(credentialsOnly ? {} : {
         host: value('host'),
         port: Number(value('port')),
         credential_group_id: group,
+        folder_id: folderId || null,
         jump_server_id: value('jump_server_id'),
         group_name: value('group_name'),
         proxy_type: proxyType,
@@ -38,72 +107,603 @@ export function ServerDialog({ servers, server, credential, credentialsOnly = fa
         proxy_password: proxyType ? secret('proxy_password') : '',
       }),
     };
+  }
+
+  async function submit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    setError('');
+    setTestBanner(null);
+    const input = buildInput(event.currentTarget);
     try {
-      if (temporary) { temporary(input); close(); return; }
+      if (temporary) {
+        temporary(input);
+        close();
+        return;
+      }
       if (credentialsOnly) await request('credentials.save', { id: credential?.id, input });
       else if (server) await request('server.update', { id: server.id, input });
       else await invoke('add_server', { input });
-      created(); close();
-    } catch (error) { setError(message(error)); } finally { setBusy(false); }
+      created();
+      close();
+    } catch (error) {
+      setError(message(error));
+    } finally {
+      setBusy(false);
+    }
   }
-  return <div className="scrim"><form className="dialog server-dialog" role="dialog" aria-modal="true" aria-labelledby="server-title" onSubmit={submit}>
-    <div className="dialog-heading"><h2 id="server-title">{existing ? '编辑' : '添加'}{credentialsOnly ? '凭据组' : ' SSH 服务器'}</h2><button type="button" aria-label="关闭" disabled={busy} onClick={close}>×</button></div>
-    <div className="server-form-content"><h3>基本信息</h3><label>名称<input name="name" required autoFocus defaultValue={existing?.name || initial?.name} /></label>
-    {!credentialsOnly && <><h3>连接信息</h3><div className="fields"><label>主机地址<input name="host" required defaultValue={server?.host || initial?.host} /></label><label className="port">端口<input name="port" type="number" min="1" max="65535" defaultValue={server?.port || initial?.port || 22} required /></label></div>
-      <label>分组名称<input name="group_name" defaultValue={server?.group_name} /></label>
-      <label>凭据组<select value={group} onChange={event => { setGroup(event.target.value); const selected = groups.find(group => group.id === event.target.value); if (selected) setAuth(selected.auth_type); }}><option value="">单独配置</option>{groups.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}</select></label></>}
-    <h3>身份认证</h3><label>用户名<input name="username" required autoComplete="off" defaultValue={existing?.username || initial?.username} /></label>
-    {!group && <><label>认证方式<select value={auth} onChange={event => setAuth(event.target.value)}><option value="password">密码</option><option value="key">私钥</option></select></label>
-      {auth === 'password' ? <label>密码<input name="password" type="password" autoComplete="new-password" required={!existing} placeholder={existing ? '留空保留原密码' : ''} /></label> : <>
-        <label>密钥来源<select value={source} onChange={event => setSource(event.target.value)}><option value="content">私钥内容</option><option value="file">本地密钥文件</option></select></label>
-        {source === 'content' ? <label>私钥<textarea name="private_key" rows={4} required={!existing} spellCheck={false} placeholder={existing ? '留空保留原私钥' : ''} /></label> : <label>密钥文件<input required value={keyPath} onChange={event => setKeyPath(event.target.value)} /><button type="button" onClick={() => void open({ multiple: false }).then(path => { if (typeof path === 'string') setKeyPath(path); }).catch(error => setError(message(error)))}>选择文件</button></label>}
-        <label>私钥口令<input name="key_passphrase" type="password" autoComplete="new-password" placeholder={existing ? '留空保留原口令' : '可选'} /></label>
-      </>}</>}
-    {!credentialsOnly && <>
-      <h3>跳板机与网络代理</h3>
-      <label>跳板机<select name="jump_server_id" defaultValue={server?.jump_server_id || ''}><option value="">直接连接</option>{servers.filter(item => item.id !== server?.id).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
-      <label>代理类型<select aria-label="代理类型" value={proxyType} onChange={event => setProxyType(event.target.value)}><option value="">不使用代理</option><option value="socks5">SOCKS5 代理</option><option value="http">HTTP CONNECT 代理</option></select></label>
-      {proxyType && <>
-        <div className="fields">
-          <label>代理主机<input name="proxy_host" required defaultValue={server?.proxy_host || ''} placeholder="127.0.0.1" /></label>
-          <label className="port">代理端口<input name="proxy_port" type="number" min="1" max="65535" defaultValue={server?.proxy_port || (proxyType === 'http' ? 8080 : 1080)} required /></label>
+
+  async function handleTest(event: React.MouseEvent<HTMLButtonElement>) {
+    const form = event.currentTarget.form;
+    if (!form) return;
+    setTesting(true);
+    setError('');
+    setTestBanner(null);
+    try {
+      const input = buildInput(form);
+      await request('server.test_input', { input });
+      setTestBanner({ ok: true, text: '连接成功' });
+    } catch (err) {
+      setTestBanner({ ok: false, text: `连接失败：${message(err)}` });
+    } finally {
+      setTesting(false);
+    }
+  }
+
+  const title = `${existing ? '编辑' : '添加'}${credentialsOnly ? '凭据组' : ' SSH 服务器'}`;
+  const subtitle = credentialsOnly ? '配置可复用的 SSH 认证凭据' : (existing ? '修改连接与认证信息' : '填写 SSH 连接与认证信息');
+
+  return (
+    <div className="scrim">
+      <form className="dialog server-dialog" role="dialog" aria-modal="true" aria-labelledby="server-title" onSubmit={submit}>
+        <div className="dialog-heading">
+          <div>
+            <h2 id="server-title">{title}</h2>
+            <small>{subtitle}</small>
+          </div>
+          <button type="button" className="dialog-close" aria-label="关闭" disabled={busy} onClick={close}>×</button>
         </div>
-        <div className="fields">
-          <label>代理用户名<input name="proxy_username" autoComplete="off" defaultValue={server?.proxy_username || ''} placeholder="可选" /></label>
-          <label>代理密码<input name="proxy_password" type="password" autoComplete="new-password" placeholder={existing ? '留空保留原代理密码' : '可选'} /></label>
+
+        <div className="server-form-content">
+          <div className="form-section">
+            <h3>基本信息</h3>
+            <div className="form-row">
+              <div className="field-label"><label htmlFor="srv-name">名称</label><span className="req" aria-hidden="true">*</span></div>
+              <input id="srv-name" name="name" required autoFocus placeholder="My Server" defaultValue={existing?.name || initial?.name} />
+              {!credentialsOnly && (
+                <>
+                  <label htmlFor="srv-folder" className="compact">目录</label>
+                  <select id="srv-folder" className="folder-select" value={folderId} onChange={e => setFolderId(e.target.value)}>
+                    <option value="">未分类</option>
+                    {org.folders.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}
+                  </select>
+                </>
+              )}
+            </div>
+            {!credentialsOnly && (
+              <div className="form-row">
+                <label htmlFor="srv-group-name">分组名称</label>
+                <input id="srv-group-name" name="group_name" placeholder="可选备注分组" defaultValue={server?.group_name} />
+              </div>
+            )}
+          </div>
+
+          {!credentialsOnly && (
+            <div className="form-section">
+              <h3>连接</h3>
+              <div className="form-row">
+                <div className="field-label"><label htmlFor="srv-host">主机地址</label><span className="req" aria-hidden="true">*</span></div>
+                <input id="srv-host" name="host" required placeholder="192.168.1.1" defaultValue={server?.host || initial?.host} />
+                <label htmlFor="srv-port" className="compact">端口</label>
+                <input id="srv-port" className="port-input" name="port" type="number" min="1" max="65535" defaultValue={server?.port || initial?.port || 22} required />
+              </div>
+              <div className="form-row">
+                <label htmlFor="srv-jump">跳板机</label>
+                <select id="srv-jump" name="jump_server_id" defaultValue={server?.jump_server_id || ''}>
+                  <option value="">直接连接</option>
+                  {servers.filter(item => item.id !== server?.id).map(item => <option key={item.id} value={item.id}>{item.name} ({item.host}:{item.port})</option>)}
+                </select>
+                <label htmlFor="srv-proxy-type" className="compact">网络代理</label>
+                <select id="srv-proxy-type" aria-label="代理类型" value={proxyType} onChange={event => setProxyType(event.target.value)}>
+                  <option value="">不使用代理</option>
+                  <option value="socks5">SOCKS5 代理</option>
+                  <option value="http">HTTP CONNECT 代理</option>
+                </select>
+              </div>
+              {proxyType && (
+                <>
+                  <div className="form-row">
+                    <div className="field-label"><label htmlFor="srv-proxy-host">代理主机</label><span className="req" aria-hidden="true">*</span></div>
+                    <input id="srv-proxy-host" name="proxy_host" required defaultValue={server?.proxy_host || ''} placeholder="127.0.0.1" />
+                    <label htmlFor="srv-proxy-port" className="compact">代理端口</label>
+                    <input id="srv-proxy-port" className="port-input" name="proxy_port" type="number" min="1" max="65535" defaultValue={server?.proxy_port || (proxyType === 'http' ? 8080 : 1080)} required />
+                  </div>
+                  <div className="form-row">
+                    <label htmlFor="srv-proxy-user">代理用户名</label>
+                    <input id="srv-proxy-user" name="proxy_username" autoComplete="off" defaultValue={server?.proxy_username || ''} placeholder="可选" />
+                    <label htmlFor="srv-proxy-pass" className="compact">代理密码</label>
+                    <PasswordInput id="srv-proxy-pass" name="proxy_password" placeholder={existing ? '留空保留原代理密码' : '可选'} />
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+
+          <div className="form-section">
+            <h3>认证</h3>
+            {!credentialsOnly && (
+              <div className="form-row">
+                <label htmlFor="srv-cred">凭据组</label>
+                <select id="srv-cred" value={group} onChange={event => { setGroup(event.target.value); const selected = groups.find(g => g.id === event.target.value); if (selected) setAuth(selected.auth_type); }}>
+                  <option value="">单独配置</option>
+                  {groups.map(g => <option key={g.id} value={g.id}>{g.name} ({g.username})</option>)}
+                </select>
+              </div>
+            )}
+
+            <div className="form-row">
+              <div className="field-label"><label htmlFor="srv-user">用户名</label>{!group && <span className="req" aria-hidden="true">*</span>}</div>
+              <input id="srv-user" name="username" required={!group} autoComplete="off" placeholder="root" defaultValue={existing?.username || initial?.username} />
+            </div>
+
+            {!group && (
+              <>
+                <div className="form-row">
+                  <span className="row-label">认证方式</span>
+                  <div className="segmented" role="group" aria-label="认证方式">
+                    <button type="button" aria-pressed={auth === 'password'} onClick={() => setAuth('password')}>密码认证</button>
+                    <button type="button" aria-pressed={auth === 'key'} onClick={() => setAuth('key')}>密钥认证</button>
+                  </div>
+                </div>
+
+                {auth === 'password' ? (
+                  <div className="form-row">
+                    <label htmlFor="srv-pass">密码</label>
+                    <PasswordInput id="srv-pass" name="password" required={!existing} placeholder={existing ? '留空保留原密码' : '输入 SSH 登录密码'} />
+                  </div>
+                ) : (
+                  <>
+                    <div className="form-row">
+                      <span className="row-label">密钥来源</span>
+                      <div className="segmented" role="group" aria-label="密钥来源">
+                        <button type="button" aria-pressed={source === 'content'} onClick={() => setSource('content')}>粘贴内容</button>
+                        <button type="button" aria-pressed={source === 'file'} onClick={() => setSource('file')}>本地文件</button>
+                      </div>
+                    </div>
+                    {source === 'content' ? (
+                      <div className="form-row align-top">
+                        <label htmlFor="srv-privkey">私钥</label>
+                        <textarea id="srv-privkey" name="private_key" rows={4} required={!existing} spellCheck={false} placeholder={existing ? '留空保留原私钥' : '-----BEGIN OPENSSH PRIVATE KEY-----'} />
+                      </div>
+                    ) : (
+                      <div className="form-row">
+                        <label htmlFor="srv-keypath">密钥文件</label>
+                        <input id="srv-keypath" required value={keyPath} placeholder="~/.ssh/id_ed25519" onChange={event => setKeyPath(event.target.value)} />
+                        <button type="button" onClick={() => void open({ multiple: false }).then(path => { if (typeof path === 'string') setKeyPath(path); }).catch(error => setError(message(error)))}>选择…</button>
+                      </div>
+                    )}
+                    <div className="form-row">
+                      <label htmlFor="srv-keypass">私钥口令</label>
+                      <PasswordInput id="srv-keypass" name="key_passphrase" placeholder={existing ? '留空保留原口令' : '可选'} />
+                    </div>
+                  </>
+                )}
+              </>
+            )}
+          </div>
+
+          {testBanner && <p className={testBanner.ok ? 'success-banner' : 'error'} role="status">{testBanner.text}</p>}
+          {error && <p className="error" role="alert">{error}</p>}
         </div>
-      </>}
-    </>}
-    {error && <p className="error" role="alert">{error}</p>}
-    </div><div className="dialog-actions"><button type="button" disabled={busy} onClick={close}>取消</button><button className="primary" disabled={busy}>{busy ? '正在保存…' : temporary ? '临时连接' : credentialsOnly ? '保存凭据组' : '保存服务器'}</button></div>
-  </form></div>;
+
+        <div className="dialog-actions">
+          {!credentialsOnly && (
+            <button type="button" className="test-conn-btn" disabled={busy || testing} onClick={event => void handleTest(event)}>
+              {testing ? '测试中…' : '测试连接'}
+            </button>
+          )}
+          <span className="spacer" />
+          <button type="button" disabled={busy} onClick={close}>取消</button>
+          <button className="primary" disabled={busy}>{busy ? '正在保存…' : temporary ? '临时连接' : credentialsOnly ? '保存凭据组' : '保存服务器'}</button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
+export type ImportSourceKind = 'xshell' | 'ssh_config';
+
+type ImportCandidate = {
+  candidateKey: string;
+  alias: string;
+  host: string;
+  port: number;
+  username: string;
+  authType: string;
+  keyFilePath?: string;
+  proxyJumpDisplay?: string;
+  relativeFolder?: string;
+  status: 'new' | 'conflict_existing' | 'unsupported';
+  existingServerName?: string;
+  defaultSelected: boolean;
+  warnings: string[];
+};
+
+type ImportPreview = {
+  sourcePath: string;
+  candidates: ImportCandidate[];
+  warnings: string[];
+};
+
+export function ImportDialog({ initialSource = 'xshell', close, imported }: {
+  initialSource?: ImportSourceKind;
+  close: () => void;
+  imported: () => void;
+}) {
+  const [sourceKind, setSourceKind] = useState<ImportSourceKind>(initialSource);
+  const [customPath, setCustomPath] = useState<string | undefined>(undefined);
+  const [preview, setPreview] = useState<ImportPreview | null>(null);
+  const [selected, setSelected] = useState<Record<string, boolean>>({});
+  const [conflicts, setConflicts] = useState<Record<string, 'skip' | 'import_as_copy' | 'update_non_secret_fields'>>({});
+  const [folderChoice, setFolderChoice] = useState<string>('__new__');
+  const [newFolderName, setNewFolderName] = useState<string>(initialSource === 'xshell' ? 'Xshell 导入' : 'SSH Config 导入');
+  const [preserveFolders, setPreserveFolders] = useState<boolean>(true);
+  const [attachTag, setAttachTag] = useState<boolean>(true);
+  const [filter, setFilter] = useState('');
+  const [folders, setFolders] = useState<Organization['folders']>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [resultMsg, setResultMsg] = useState('');
+
+  useEffect(() => {
+    void request<Organization>('organization.list').then(org => { if (org?.folders) setFolders(org.folders); }).catch(() => {});
+  }, []);
+
+  async function scan(kind: ImportSourceKind, path?: string, keepResultMsg = false) {
+    setBusy(true);
+    setError('');
+    if (!keepResultMsg) setResultMsg('');
+    try {
+      const action = kind === 'xshell' ? 'xshell.preview' : 'ssh_config.preview';
+      const res = await request<ImportPreview>(action, path ? { path } : {});
+      setPreview(res);
+      const sel: Record<string, boolean> = {};
+      const act: Record<string, 'skip' | 'import_as_copy' | 'update_non_secret_fields'> = {};
+      for (const c of res.candidates) {
+        sel[c.candidateKey] = c.defaultSelected;
+        act[c.candidateKey] = 'skip';
+      }
+      setSelected(sel);
+      setConflicts(act);
+    } catch (err) {
+      setPreview(null);
+      setSelected({});
+      setError(message(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  useEffect(() => {
+    void scan(initialSource);
+  }, []);
+
+  function switchSource(nextKind: ImportSourceKind) {
+    if (nextKind === sourceKind) return;
+    setSourceKind(nextKind);
+    setCustomPath(undefined);
+    setNewFolderName(nextKind === 'xshell' ? 'Xshell 导入' : 'SSH Config 导入');
+    void scan(nextKind, undefined);
+  }
+
+  async function pickDirectory() {
+    try {
+      const chosen = await open({ multiple: false, directory: true });
+      if (typeof chosen === 'string') {
+        setCustomPath(chosen);
+        await scan(sourceKind, chosen);
+      }
+    } catch (err) { setError(message(err)); }
+  }
+
+  async function pickFile() {
+    try {
+      const chosen = await open({
+        multiple: false,
+        filters: sourceKind === 'xshell' ? [{ name: 'Xshell 会话或导出包', extensions: ['xsh', 'xts', 'zip'] }] : undefined,
+      });
+      if (typeof chosen === 'string') {
+        const nextKind: ImportSourceKind = sourceKind === 'ssh_config' && /\.(xsh|xts|zip)$/i.test(chosen) ? 'xshell' : sourceKind;
+        if (nextKind !== sourceKind) {
+          setSourceKind(nextKind);
+          setNewFolderName('Xshell 导入');
+        }
+        setCustomPath(chosen);
+        await scan(nextKind, chosen);
+      }
+    } catch (err) { setError(message(err)); }
+  }
+
+  async function applyImport() {
+    if (!preview) return;
+    setBusy(true);
+    setError('');
+    setResultMsg('');
+    try {
+      const selections = preview.candidates.map(c => ({
+        candidateKey: c.candidateKey,
+        selected: !!selected[c.candidateKey],
+        conflictAction: conflicts[c.candidateKey] || 'skip',
+      }));
+      const action = sourceKind === 'xshell' ? 'xshell.apply' : 'ssh_config.apply';
+      const res = await request<{ importedCount: number; updatedCount: number; skippedCount: number }>(action, {
+        input: {
+          sourcePath: preview.sourcePath,
+          selections,
+          folderId: folderChoice === '' || folderChoice === '__new__' ? null : folderChoice,
+          createFolderName: folderChoice === '__new__' ? newFolderName : null,
+          tagName: attachTag ? (sourceKind === 'xshell' ? 'xshell' : 'ssh-config') : null,
+          preserveFolders: sourceKind === 'xshell' ? preserveFolders : null,
+        },
+      });
+      imported();
+      setResultMsg(`导入完成：新增 ${res.importedCount} 台，更新 ${res.updatedCount} 台，跳过 ${res.skippedCount} 台。`);
+      await scan(sourceKind, preview.sourcePath, true);
+    } catch (err) {
+      setError(message(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const visibleCandidates = useMemo(() => {
+    if (!preview) return [];
+    const q = filter.trim().toLowerCase();
+    if (!q) return preview.candidates;
+    return preview.candidates.filter(c =>
+      `${c.alias} ${c.host} ${c.username} ${c.relativeFolder || ''}`.toLowerCase().includes(q),
+    );
+  }, [preview, filter]);
+
+  const selectedCount = useMemo(
+    () => (preview ? preview.candidates.filter(c => selected[c.candidateKey]).length : 0),
+    [preview, selected],
+  );
+
+  return (
+    <div className="scrim">
+      <section className="dialog import-dialog" role="dialog" aria-modal="true" aria-labelledby="import-title">
+        <div className="dialog-heading">
+          <div>
+            <h2 id="import-title">{sourceKind === 'xshell' ? '从 Xshell 导入主机' : '从 SSH Config 导入主机'}</h2>
+            <small className="mono-path">{preview?.sourcePath || (sourceKind === 'xshell' ? '自动扫描默认 Sessions 目录，或手动选择 .xsh / .xts 文件' : '~/.ssh/config')}</small>
+          </div>
+          <div className="toolbar">
+            <div className="segmented" role="group" aria-label="导入来源">
+              <button type="button" aria-pressed={sourceKind === 'xshell'} onClick={() => switchSource('xshell')}>Xshell 会话</button>
+              <button type="button" aria-pressed={sourceKind === 'ssh_config'} onClick={() => switchSource('ssh_config')}>SSH Config</button>
+            </div>
+            <button type="button" className="dialog-close" aria-label="关闭导入弹窗" onClick={close}>×</button>
+          </div>
+        </div>
+
+        <div className="import-body">
+          <div className="toolbar import-toolbar">
+            {sourceKind === 'xshell' && <button type="button" disabled={busy} onClick={() => void pickDirectory()}>选择 Sessions 目录…</button>}
+            <button type="button" disabled={busy} onClick={() => void pickFile()}>{sourceKind === 'xshell' ? '选择 .xsh / .xts…' : '选择文件…'}</button>
+            <button type="button" disabled={busy} onClick={() => void scan(sourceKind, customPath)}>重新扫描</button>
+            <input className="import-filter" aria-label="筛选候选主机" placeholder="筛选名称、主机或目录…" value={filter} onChange={e => setFilter(e.target.value)} />
+          </div>
+
+          {error && <p className="error" role="alert">{error}</p>}
+          {preview && preview.warnings.length > 0 && (
+            <div className="warn-banner">{preview.warnings.map((w, i) => <div key={i}>⚠ {w}</div>)}</div>
+          )}
+
+          <div className="toolbar import-selbar">
+            <button type="button" disabled={!preview?.candidates.length} onClick={() => {
+              if (!preview) return;
+              const next: Record<string, boolean> = {};
+              for (const c of preview.candidates) next[c.candidateKey] = c.status !== 'unsupported';
+              setSelected(next);
+            }}>全选可导入项</button>
+            <button type="button" disabled={!preview?.candidates.length} onClick={() => setSelected({})}>取消全选</button>
+            <span className="spacer" />
+            <small className="muted">已选 {selectedCount} / {preview?.candidates.length ?? 0}</small>
+          </div>
+
+          <div className="import-list">
+            {busy && !preview ? (
+              <p className="muted import-empty">正在扫描配置文件…</p>
+            ) : visibleCandidates.length === 0 ? (
+              <p className="muted import-empty">未发现可导入的主机条目，请点击上方按钮选择目录或配置文件。</p>
+            ) : (
+              visibleCandidates.map(c => (
+                <div className="import-row" key={c.candidateKey}>
+                  <input
+                    type="checkbox"
+                    aria-label={`选择 ${c.alias}`}
+                    disabled={c.status === 'unsupported'}
+                    checked={!!selected[c.candidateKey]}
+                    onChange={e => {
+                      const checked = e.target.checked;
+                      setSelected(prev => ({ ...prev, [c.candidateKey]: checked }));
+                      if (checked && c.status === 'conflict_existing' && (conflicts[c.candidateKey] || 'skip') === 'skip') {
+                        setConflicts(prev => ({ ...prev, [c.candidateKey]: 'update_non_secret_fields' }));
+                      }
+                    }}
+                  />
+                  <div className="import-row-main">
+                    <div className="import-row-title">
+                      <strong>{c.alias}</strong>
+                      <span className={`import-badge ${c.status}`}>{c.status === 'new' ? '新增' : c.status === 'conflict_existing' ? '冲突' : '不支持'}</span>
+                      {c.relativeFolder && <span className="import-pill">{c.relativeFolder}</span>}
+                      {c.proxyJumpDisplay && <span className="import-pill jump">跳板: {c.proxyJumpDisplay}</span>}
+                    </div>
+                    <div className="import-row-sub">
+                      {c.username}@{c.host}:{c.port} · {c.authType === 'key' ? '私钥文件' : '密码待补全'}
+                      {c.existingServerName ? ` · 匹配已有: ${c.existingServerName}` : ''}
+                    </div>
+                    {c.warnings.length > 0 && <div className="import-row-warn">{c.warnings.join('；')}</div>}
+                  </div>
+                  {c.status === 'conflict_existing' && (
+                    <select
+                      aria-label={`冲突处理 ${c.alias}`}
+                      value={conflicts[c.candidateKey] || 'skip'}
+                      onChange={e => {
+                        const val = e.target.value as 'skip' | 'import_as_copy' | 'update_non_secret_fields';
+                        setConflicts(prev => ({ ...prev, [c.candidateKey]: val }));
+                        setSelected(prev => ({ ...prev, [c.candidateKey]: val !== 'skip' }));
+                      }}
+                    >
+                      <option value="skip">跳过</option>
+                      <option value="import_as_copy">作为副本导入</option>
+                      <option value="update_non_secret_fields">更新非密钥字段</option>
+                    </select>
+                  )}
+                </div>
+              ))
+            )}
+          </div>
+
+          <div className="toolbar import-options">
+            <label className="inline-label">
+              目标目录
+              <select aria-label="目标目录" value={folderChoice} onChange={e => setFolderChoice(e.target.value)}>
+                <option value="">不归入目录</option>
+                <option value="__new__">新建目录「{newFolderName}」</option>
+                {folders.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}
+              </select>
+            </label>
+            {sourceKind === 'xshell' && (
+              <label className="check"><input type="checkbox" checked={preserveFolders} onChange={e => setPreserveFolders(e.target.checked)} />保留 Xshell 目录层级</label>
+            )}
+            <label className="check"><input type="checkbox" checked={attachTag} onChange={e => setAttachTag(e.target.checked)} />添加 {sourceKind === 'xshell' ? 'xshell' : 'ssh-config'} 标签</label>
+          </div>
+          {resultMsg && <p className="success-banner" role="status">{resultMsg}</p>}
+        </div>
+
+        <div className="dialog-actions">
+          <button type="button" onClick={close}>关闭</button>
+          <button type="button" className="primary" disabled={busy || selectedCount === 0} onClick={() => void applyImport()}>
+            {busy ? '导入中…' : `开始导入 (${selectedCount})`}
+          </button>
+        </div>
+      </section>
+    </div>
+  );
 }
 
 export function AssetManager({ servers, changed, close, edit }: { servers: Server[]; changed: () => void; close: () => void; edit: (server: Server) => void }) {
   const [organization, setOrganization] = useState<Organization>({ folders: [], tags: [], tag_links: [] });
-  const [credentials, setCredentials] = useState<Credential[]>([]); const [selected, setSelected] = useState('');
+  const [credentials, setCredentials] = useState<Credential[]>([]);
+  const [selected, setSelected] = useState('');
   const [credential, setCredential] = useState<Credential | 'new' | null>(null);
-  const [error, setError] = useState(''); const [busy, setBusy] = useState(false);
-  const [name, setName] = useState(''); const [parent, setParent] = useState('');
-  const load = async () => { const [org, groups] = await Promise.all([request<Organization>('organization.list'), request<Credential[]>('credentials.list')]); setOrganization(org || { folders: [], tags: [], tag_links: [] }); setCredentials(groups || []); };
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [name, setName] = useState('');
+  const [parent, setParent] = useState('');
+
+  const load = async () => {
+    const [org, groups] = await Promise.all([request<Organization>('organization.list'), request<Credential[]>('credentials.list')]);
+    setOrganization(org || { folders: [], tags: [], tag_links: [] });
+    setCredentials(groups || []);
+  };
+
   useEffect(() => { void load().catch(error => setError(message(error))); }, []);
-  const run = async (action: string, args: Record<string, unknown>) => { setBusy(true); setError(''); try { await request(action, args); await load(); changed(); } catch (error) { setError(message(error)); } finally { setBusy(false); } };
+  const run = async (action: string, args: Record<string, unknown>) => {
+    setBusy(true);
+    setError('');
+    try { await request(action, args); await load(); changed(); } catch (error) { setError(message(error)); } finally { setBusy(false); }
+  };
   const server = servers.find(server => server.id === selected);
-  return <div className="scrim"><section className="dialog wide" role="dialog" aria-modal="true" aria-label="资产管理">
-    <div className="dialog-heading"><h2>资产管理</h2><button disabled={busy} onClick={close}>关闭</button></div>
-    {error && <p className="error" role="alert">{error}</p>}
-    <fieldset disabled={busy}><legend>服务器</legend><select aria-label="管理服务器" value={selected} onChange={event => setSelected(event.target.value)}><option value="">选择服务器</option>{servers.map(server => <option key={server.id} value={server.id}>{server.name}</option>)}</select>
-      {server && <div className="stack"><div className="toolbar"><button onClick={() => edit(server)}>编辑连接</button><button onClick={() => void run('server.duplicate', { id: server.id, name: `${server.name} 副本` })}>复制服务器</button><button onClick={() => void run('server.test', { id: server.id })}>测试连接</button><button onClick={() => void run('server.pin', { id: server.id, is_pinned: !server.is_pinned })}>{server.is_pinned ? '取消置顶' : '置顶'}</button></div>
-        <label>目录<select value={server.folder_id || ''} onChange={event => void run('server.move', { id: server.id, folder_id: event.target.value || null })}><option value="">根目录</option>{organization.folders.map(folder => <option key={folder.id} value={folder.id}>{folder.name}</option>)}</select></label>
-        <div className="toolbar">{organization.tags.map(tag => <label className="check" key={tag.id}><input type="checkbox" checked={organization.tag_links.some(link => link.server_id === server.id && link.tag_id === tag.id)} onChange={event => { const ids = organization.tag_links.filter(link => link.server_id === server.id && link.tag_id !== tag.id).map(link => link.tag_id); if (event.target.checked) ids.push(tag.id); void run('server.tags', { id: server.id, tag_ids: ids }); }} />{tag.name}</label>)}</div>
-        <p className="muted">最近连接：{server.last_connected_at || '尚未连接'} · {server.last_connection_result || ''} {server.last_connection_error || ''}</p>
-      </div>}
-    </fieldset>
-    <fieldset disabled={busy}><legend>目录与标签</legend><div className="toolbar"><input aria-label="新目录或标签名称" value={name} onChange={event => setName(event.target.value)} placeholder="名称" /><select aria-label="父目录" value={parent} onChange={event => setParent(event.target.value)}><option value="">根目录</option>{organization.folders.map(folder => <option key={folder.id} value={folder.id}>{folder.name}</option>)}</select><button disabled={!name.trim()} onClick={() => void run('folder.create', { input: { name, parent_id: parent || null } })}>新建目录</button><button disabled={!name.trim()} onClick={() => void run('tag.create', { name })}>新建标签</button></div>
-      {organization.folders.map(folder => <div className="row" key={folder.id}><span>{folder.parent_id ? `${organization.folders.find(parent => parent.id === folder.parent_id)?.name} / ` : ''}{folder.name}</span><button onClick={() => { const name = window.prompt('目录名称', folder.name); if (name?.trim()) void run('folder.rename', { id: folder.id, input: { name } }); }}>重命名</button><button onClick={() => { if (window.confirm(`删除目录“${folder.name}”？${parent ? '服务器移入上方选中的目标目录。' : '仅能删除空目录；非空目录请先在上方选择目标目录。'}`)) void run('folder.delete', { id: folder.id, input: { destination_folder_id: parent || null, delete_servers: false } }); }}>删除目录</button></div>)}
-      <div className="toolbar">{organization.tags.map(tag => <button key={tag.id} onClick={() => { if (window.confirm(`删除标签“${tag.name}”？`)) void run('tag.delete', { id: tag.id }); }}>{tag.name} ×</button>)}</div>
-    </fieldset>
-    <fieldset disabled={busy}><legend>共享凭据</legend><button onClick={() => setCredential('new')}>添加凭据组</button>{credentials.map(group => <div className="row" key={group.id}><span>{group.name} · {group.username} · {group.auth_type}</span><button onClick={() => setCredential(group)}>编辑</button><button onClick={() => { if (window.confirm(`删除凭据组“${group.name}”？`)) void run('credentials.delete', { id: group.id }); }}>删除</button></div>)}</fieldset>
-    {credential && <ServerDialog servers={servers} credentialsOnly credential={credential === 'new' ? undefined : credential} close={() => setCredential(null)} created={() => void load().catch(error => setError(message(error)))} />}
-  </section></div>;
+
+  return (
+    <div className="scrim">
+      <section className="dialog wide" role="dialog" aria-modal="true" aria-label="资产管理">
+        <div className="dialog-heading">
+          <h2>资产管理</h2>
+          <button disabled={busy} onClick={close}>关闭</button>
+        </div>
+        {error && <p className="error" role="alert">{error}</p>}
+        <fieldset disabled={busy}>
+          <legend>服务器</legend>
+          <select aria-label="管理服务器" value={selected} onChange={event => setSelected(event.target.value)}>
+            <option value="">选择服务器</option>
+            {servers.map(server => <option key={server.id} value={server.id}>{server.name}</option>)}
+          </select>
+          {server && (
+            <div className="stack">
+              <div className="toolbar">
+                <button onClick={() => edit(server)}>编辑连接</button>
+                <button onClick={() => void run('server.duplicate', { id: server.id, name: `${server.name} 副本` })}>复制服务器</button>
+                <button onClick={() => void run('server.test', { id: server.id })}>测试连接</button>
+                <button onClick={() => void run('server.pin', { id: server.id, is_pinned: !server.is_pinned })}>{server.is_pinned ? '取消置顶' : '置顶'}</button>
+              </div>
+              <label>
+                目录
+                <select value={server.folder_id || ''} onChange={event => void run('server.move', { id: server.id, folder_id: event.target.value || null })}>
+                  <option value="">根目录</option>
+                  {organization.folders.map(folder => <option key={folder.id} value={folder.id}>{folder.name}</option>)}
+                </select>
+              </label>
+              <div className="toolbar">
+                {organization.tags.map(tag => (
+                  <label className="check" key={tag.id}>
+                    <input
+                      type="checkbox"
+                      checked={organization.tag_links.some(link => link.server_id === server.id && link.tag_id === tag.id)}
+                      onChange={event => {
+                        const ids = organization.tag_links.filter(link => link.server_id === server.id && link.tag_id !== tag.id).map(link => link.tag_id);
+                        if (event.target.checked) ids.push(tag.id);
+                        void run('server.tags', { id: server.id, tag_ids: ids });
+                      }}
+                    />
+                    {tag.name}
+                  </label>
+                ))}
+              </div>
+              <p className="muted">最近连接：{server.last_connected_at || '尚未连接'} · {server.last_connection_result || ''} {server.last_connection_error || ''}</p>
+            </div>
+          )}
+        </fieldset>
+        <fieldset disabled={busy}>
+          <legend>目录与标签</legend>
+          <div className="toolbar">
+            <input aria-label="新目录或标签名称" value={name} onChange={event => setName(event.target.value)} placeholder="名称" />
+            <select aria-label="父目录" value={parent} onChange={event => setParent(event.target.value)}>
+              <option value="">根目录</option>
+              {organization.folders.map(folder => <option key={folder.id} value={folder.id}>{folder.name}</option>)}
+            </select>
+            <button disabled={!name.trim()} onClick={() => void run('folder.create', { input: { name, parent_id: parent || null } })}>新建目录</button>
+            <button disabled={!name.trim()} onClick={() => void run('tag.create', { name })}>新建标签</button>
+          </div>
+          {organization.folders.map(folder => (
+            <div className="row" key={folder.id}>
+              <span>{folder.parent_id ? `${organization.folders.find(parent => parent.id === folder.parent_id)?.name} / ` : ''}{folder.name}</span>
+              <button onClick={() => { const name = window.prompt('目录名称', folder.name); if (name?.trim()) void run('folder.rename', { id: folder.id, input: { name } }); }}>重命名</button>
+              <button onClick={() => { if (window.confirm(`删除目录“${folder.name}”？${parent ? '服务器移入上方选中的目标目录。' : '仅能删除空目录；非空目录请先在上方选择目标目录。'}`)) void run('folder.delete', { id: folder.id, input: { destination_folder_id: parent || null, delete_servers: false } }); }}>删除目录</button>
+            </div>
+          ))}
+          <div className="toolbar">
+            {organization.tags.map(tag => (
+              <button key={tag.id} onClick={() => { if (window.confirm(`删除标签“${tag.name}”？`)) void run('tag.delete', { id: tag.id }); }}>{tag.name} ×</button>
+            ))}
+          </div>
+        </fieldset>
+        <fieldset disabled={busy}>
+          <legend>共享凭据</legend>
+          <button onClick={() => setCredential('new')}>添加凭据组</button>
+          {credentials.map(group => (
+            <div className="row" key={group.id}>
+              <span>{group.name} · {group.username} · {group.auth_type}</span>
+              <button onClick={() => setCredential(group)}>编辑</button>
+              <button onClick={() => { if (window.confirm(`删除凭据组“${group.name}”？`)) void run('credentials.delete', { id: group.id }); }}>删除</button>
+            </div>
+          ))}
+        </fieldset>
+        {credential && <ServerDialog servers={servers} credentialsOnly credential={credential === 'new' ? undefined : credential} close={() => setCredential(null)} created={() => void load().catch(error => setError(message(error)))} />}
+      </section>
+    </div>
+  );
 }

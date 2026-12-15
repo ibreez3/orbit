@@ -178,6 +178,10 @@ ORBIT_API int32_t orbit_preview_ssh_config(struct OrbitApp *app, const char *con
 
 ORBIT_API int32_t orbit_apply_ssh_import(struct OrbitApp *app, const char *request_json, char **out_json);
 
+ORBIT_API int32_t orbit_preview_xshell_import(struct OrbitApp *app, const char *source_path, char **out_json);
+
+ORBIT_API int32_t orbit_apply_xshell_import(struct OrbitApp *app, const char *request_json, char **out_json);
+
 ORBIT_API int32_t orbit_redact_text(const char *text, char **out_json);
 
 ORBIT_API int32_t orbit_set_agent_redact_secrets(struct OrbitApp *app, bool enabled);

@@ -24,7 +24,7 @@ struct HomeView: View {
                     .accessibilityIdentifier("homeLocalTerminalButton")
                     HomeActionButton(
                         icon: "doc.text.magnifyingglass",
-                        label: "导入 SSH Config",
+                        label: "导入 Xshell / SSH",
                         action: { appState.uiState.sshConfigImportOpen = true }
                     )
                     .accessibilityIdentifier("homeImportSshConfigButton")

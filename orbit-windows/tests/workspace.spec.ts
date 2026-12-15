@@ -1033,3 +1033,59 @@ test('Plugin declarative tables support select-all checkboxes and bulk actions',
   await page.getByRole('button', { name: '批量删除', exact: true }).click();
   await expect(page.locator('.plugin-toast')).toContainText('已批量删除 2 个容器');
 });
+
+test('Unified import dialog previews and imports Xshell sessions with relative folder hierarchy', async ({ page }) => {
+  await page.evaluate(() => {
+    const internals = (window as any).__TAURI_INTERNALS__, original = internals.invoke;
+    internals.invoke = async (command: string, args: any, options: unknown) => {
+      if (command === 'request' && args?.action === 'xshell.preview') {
+        return {
+          sourcePath: 'C:\\Users\\dev\\Documents\\NetSarang Computer\\7\\Xshell\\Sessions',
+          warnings: [],
+          candidates: [
+            {
+              candidateKey: 'xsh:0:Prod/api-01.xsh',
+              alias: 'prod-api-01',
+              host: '10.0.10.21',
+              port: 22,
+              username: 'ops',
+              authType: 'password',
+              relativeFolder: 'Prod/Core',
+              status: 'new',
+              defaultSelected: true,
+              warnings: ['Xshell 保存的密码为本机加密格式，导入后需手动补全密码'],
+            },
+            {
+              candidateKey: 'xsh:1:dev-box.xsh',
+              alias: '开发服务器',
+              host: '10.0.0.10',
+              port: 22,
+              username: 'dev',
+              authType: 'password',
+              status: 'conflict_existing',
+              existingServerName: '开发服务器',
+              defaultSelected: false,
+              warnings: [],
+            },
+          ],
+        };
+      }
+      if (command === 'request' && args?.action === 'xshell.apply') {
+        (window as any).calls.push({ command, args });
+        return { importedCount: 1, updatedCount: 1, skippedCount: 0, createdServerIds: ['srv-xsh-1'], warnings: [] };
+      }
+      return original(command, args, options);
+    };
+  });
+
+  await page.getByRole('button', { name: '导入 Xshell / SSH', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: '从 Xshell 导入主机' });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByText('Prod/Core')).toBeVisible();
+  await dialog.getByLabel('冲突处理 开发服务器').selectOption('update_non_secret_fields');
+  await dialog.getByRole('button', { name: '开始导入 (2)' }).click();
+  await expect(dialog.getByRole('status')).toContainText('新增 1 台，更新 1 台');
+  const applyCall = await page.evaluate(() => (window as any).calls.find((c: any) => c.args?.action === 'xshell.apply'));
+  expect(applyCall.args.args.input.preserveFolders).toBe(true);
+  expect(applyCall.args.args.input.tagName).toBe('xshell');
+});
