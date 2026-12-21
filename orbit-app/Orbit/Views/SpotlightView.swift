@@ -16,6 +16,7 @@ enum SpotlightItem: Identifiable {
 struct SpotlightView: View {
     @EnvironmentObject var tabState: TabState
     @EnvironmentObject var uiState: UIState
+    @Environment(\.orbitThemeChrome) private var chrome
     let appState: AppState
     @ObservedObject private var keyBindings = KeyBindings.shared
     @FocusState private var isSearchFocused: Bool
@@ -32,8 +33,12 @@ struct SpotlightView: View {
         }
         .frame(width: 560)
         .frame(maxHeight: 520)
-        .background(.ultraThinMaterial)
+        .background(chrome.isCatppuccin ? AnyShapeStyle(chrome.elevatedBg) : AnyShapeStyle(.ultraThinMaterial))
         .clipShape(RoundedRectangle(cornerRadius: 12))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12)
+                .stroke(chrome.border, lineWidth: 1)
+        )
         .shadow(color: .black.opacity(0.3), radius: 20, y: 10)
         .onAppear {
             isSearchFocused = true

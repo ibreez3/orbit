@@ -5,9 +5,13 @@ struct TabBarView: View {
     @EnvironmentObject var tabState: TabState
     @EnvironmentObject var broadcastState: BroadcastState
     @EnvironmentObject var themeState: ThemeState
+    @Environment(\.orbitThemeChrome) private var chrome
     @State private var hoveredTabId: String? = nil
 
     private var activeTabFill: Color {
+        if chrome.isCatppuccin {
+            return chrome.surfaceBg
+        }
         let tc = ThemeColors.colors(for: themeState.theme)
         return Color(red: tc.background.red, green: tc.background.green, blue: tc.background.blue)
     }
@@ -179,7 +183,7 @@ struct TabBarView: View {
         .overlay(alignment: .top) {
             if isActive {
                 Rectangle()
-                    .fill(Color.accentColor.opacity(0.85))
+                    .fill(chrome.accentColor.opacity(0.9))
                     .frame(height: 2)
             }
         }

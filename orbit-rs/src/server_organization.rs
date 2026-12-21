@@ -59,6 +59,15 @@ pub struct ServerTagsInput {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BatchServerTagsInput {
+    pub server_ids: Vec<String>,
+    #[serde(default)]
+    pub add_tag_ids: Vec<String>,
+    #[serde(default)]
+    pub remove_tag_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ServerMoveInput {
     pub folder_id: Option<String>,
 }
@@ -243,5 +252,64 @@ mod tests {
         assert_eq!(pinned.pin_order, Some(1));
         assert!(!unpinned.is_pinned);
         assert_eq!(unpinned.pin_order, None);
+    }
+
+    #[test]
+    fn batch_update_server_tags_adds_and_removes_atomically() {
+        let db = seeded_server_db();
+        let s1 = only_server_id(&db);
+        let s2 = db
+            .add_server(&ServerInput {
+                name: "server-2".into(),
+                host: "10.0.0.2".into(),
+                username: "root".into(),
+                ..Default::default()
+            })
+            .unwrap()
+            .id;
+        let t1 = db.create_server_tag("测试主机").unwrap();
+        let t2 = db.create_server_tag("生产主机").unwrap();
+
+        let count = db
+            .batch_update_server_tags(&[s1.clone(), s2.clone(), s1.clone()], &[t1.id.clone()], &[])
+            .unwrap();
+        assert_eq!(count, 2);
+        assert_eq!(db.server_tag_ids(&s1).unwrap(), vec![t1.id.clone()]);
+        assert_eq!(db.server_tag_ids(&s2).unwrap(), vec![t1.id.clone()]);
+
+        let count = db
+            .batch_update_server_tags(
+                &[s1.clone(), s2.clone()],
+                &[t2.id.clone()],
+                &[t1.id.clone()],
+            )
+            .unwrap();
+        assert_eq!(count, 2);
+        assert_eq!(db.server_tag_ids(&s1).unwrap(), vec![t2.id.clone()]);
+        assert_eq!(db.server_tag_ids(&s2).unwrap(), vec![t2.id.clone()]);
+
+        let count = db
+            .batch_update_server_tags(&[s1.clone()], &[t2.id.clone()], &[t1.id.clone()])
+            .unwrap();
+        assert_eq!(count, 1);
+        assert_eq!(db.server_tag_ids(&s1).unwrap(), vec![t2.id.clone()]);
+        assert_eq!(db.batch_update_server_tags(&[], &[t2.id], &[]).unwrap(), 0);
+    }
+
+    #[test]
+    fn batch_update_server_tags_rolls_back_on_missing_server_or_tag() {
+        let db = seeded_server_db();
+        let s1 = only_server_id(&db);
+        let t1 = db.create_server_tag("测试主机").unwrap();
+
+        assert!(db
+            .batch_update_server_tags(&[s1.clone(), "missing-server".into()], &[t1.id.clone()], &[])
+            .is_err());
+        assert!(db.server_tag_ids(&s1).unwrap().is_empty());
+
+        assert!(db
+            .batch_update_server_tags(&[s1.clone()], &[t1.id.clone(), "missing-tag".into()], &[])
+            .is_err());
+        assert!(db.server_tag_ids(&s1).unwrap().is_empty());
     }
 }

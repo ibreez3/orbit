@@ -4,6 +4,7 @@ struct BroadcastCommandBarView: View {
     let appState: AppState
     @EnvironmentObject private var broadcastState: BroadcastState
     @EnvironmentObject private var tabState: TabState
+    @Environment(\.orbitThemeChrome) private var chrome
     @ObservedObject private var keyBindings = KeyBindings.shared
     @FocusState private var isCommandFocused: Bool
     @State private var showTargetPicker = false
@@ -196,7 +197,7 @@ struct BroadcastCommandBarView: View {
                 }
                 .padding(.horizontal, 9)
                 .padding(.vertical, 6)
-                .background(Color(nsColor: .textBackgroundColor).opacity(0.85))
+                .background(chrome.inputBg.opacity(0.9))
                 .overlay(
                     RoundedRectangle(cornerRadius: 6)
                         .stroke(
@@ -243,7 +244,7 @@ struct BroadcastCommandBarView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .background(.ultraThinMaterial)
+        .background(chrome.isCatppuccin ? AnyShapeStyle(chrome.topBarBg) : AnyShapeStyle(.ultraThinMaterial))
         .onAppear {
             DispatchQueue.main.async {
                 isCommandFocused = true
@@ -291,7 +292,7 @@ struct BroadcastCommandBarView: View {
                 .foregroundStyle(isSelected ? .primary : .secondary)
                 .padding(.horizontal, 7)
                 .padding(.vertical, 3)
-                .background(isSelected ? Color(nsColor: .controlBackgroundColor) : Color.clear)
+                .background(isSelected ? chrome.cardBg : Color.clear)
                 .clipShape(RoundedRectangle(cornerRadius: 4))
                 .shadow(color: isSelected ? .black.opacity(0.06) : .clear, radius: 1, y: 0.5)
         }

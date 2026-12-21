@@ -97,6 +97,10 @@ targets:
       - path: Orbit
         excludes:
           - "**/.DS_Store"
+          - "Fonts/**"
+      - path: Orbit/Fonts
+        buildPhase: resources
+        type: folder
     dependencies:
       - package: SwiftTerm
       - package: Sparkle

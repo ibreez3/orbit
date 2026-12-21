@@ -3,6 +3,7 @@ import SwiftUI
 struct BatchExecutionView: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject var inventoryState: InventoryState
+    @Environment(\.orbitThemeChrome) private var chrome
     let appState: AppState
     @State private var selectedServerIds: Set<String> = []
     @State private var commandText: String = ""
@@ -67,7 +68,7 @@ struct BatchExecutionView: View {
             Spacer()
         }
         .frame(minWidth: 460, minHeight: 540)
-        .background(Color(NSColor.controlBackgroundColor))
+        .background(chrome.surfaceBg)
     }
 
     private var header: some View {

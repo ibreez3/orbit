@@ -118,7 +118,7 @@ test('local terminal, split panes, search and settings preserve live sessions', 
 
 test('server editing sends null secrets so stored credentials are retained', async ({ page }) => {
   await page.getByRole('button', { name: '资产与凭据管理' }).click();
-  await page.getByLabel('管理服务器').selectOption('server-1');
+  await page.getByLabel('选择主机 开发服务器').check();
   await page.getByRole('button', { name: '编辑连接' }).click();
   await page.getByLabel('名称', { exact: true }).fill('改名服务器');
   await page.getByRole('button', { name: '保存服务器' }).click();
@@ -533,6 +533,52 @@ test('bundled terminal fonts load offline and preserve custom font preferences',
   await page.getByRole('button', { name: '设置', exact: true }).click();
   await page.getByRole('button', { name: '终端', exact: true }).click();
   await expect(page.getByLabel('终端字体', { exact: true })).toHaveValue('My Custom Mono');
+});
+
+test('catppuccin 4-flavor full UI themes, bundled Maple Mono, and ligatures toggle persist', async ({ page }) => {
+  await expect(page.getByRole('button', { name: '设置', exact: true })).toBeVisible();
+  const mapleStatuses = await page.evaluate(async () => {
+    const faces = await Promise.all([400, 700].flatMap(weight => ['normal', 'italic'].map(style => document.fonts.load(`${style} ${weight} 14px "Maple Mono"`))));
+    return faces.map(result => result.some(face => face.status === 'loaded'));
+  });
+  expect(mapleStatuses).toEqual([true, true, true, true]);
+
+  const cases = [
+    { id: 'catppuccin-latte', scheme: 'light', accent: '#8839ef', bg: '#eff1f5' },
+    { id: 'catppuccin-frappe', scheme: 'dark', accent: '#ca9ee6', bg: '#303446' },
+    { id: 'catppuccin-macchiato', scheme: 'dark', accent: '#c6a0f6', bg: '#24273a' },
+    { id: 'catppuccin-mocha', scheme: 'dark', accent: '#cba6f7', bg: '#1e1e2e' },
+  ];
+  for (const item of cases) {
+    await page.getByRole('button', { name: '设置', exact: true }).click();
+    await page.getByRole('button', { name: `选择主题 ${item.id}`, exact: true }).click();
+    await page.getByRole('button', { name: '保存设置' }).click();
+    const state = await page.evaluate(() => {
+      const app = document.querySelector('.app')!;
+      const cs = getComputedStyle(app);
+      return {
+        scheme: app.getAttribute('data-scheme'),
+        theme: app.getAttribute('data-theme'),
+        accent: cs.getPropertyValue('--accent').trim().toLowerCase(),
+        bg: cs.getPropertyValue('--bg-app').trim().toLowerCase(),
+      };
+    });
+    expect(state).toEqual({ scheme: item.scheme, theme: item.id, accent: item.accent, bg: item.bg });
+  }
+
+  await page.getByRole('button', { name: '设置', exact: true }).click();
+  await page.getByLabel('终端主题').selectOption('nord');
+  await page.getByRole('button', { name: '终端', exact: true }).click();
+  const ligatureCheckbox = page.getByLabel(/启用字体连字/);
+  await expect(ligatureCheckbox).toBeChecked();
+  await ligatureCheckbox.uncheck();
+  await page.getByRole('button', { name: '保存设置' }).click();
+
+  await expect(page.locator('.app')).not.toHaveAttribute('data-theme', /.+/);
+  await expect(page.locator('.app')).toHaveAttribute('data-ligatures', 'off');
+  await page.reload();
+  await expect(page.locator('.app')).toHaveAttribute('data-ligatures', 'off');
+  await expect(page.locator('.app')).not.toHaveAttribute('data-theme', /.+/);
 });
 
 test('updater separates download and install confirmation and reports failures', async ({ page }) => {
@@ -1100,7 +1146,7 @@ test('Unified import dialog previews and imports Xshell sessions with relative f
   await expect(dialog.getByRole('status')).toContainText('新增 1 台，更新 1 台');
   const applyCall = await page.evaluate(() => (window as any).calls.find((c: any) => c.args?.action === 'xshell.apply'));
   expect(applyCall.args.args.input.preserveFolders).toBe(true);
-  expect(applyCall.args.args.input.tagName).toBe('xshell');
+  expect(applyCall.args.args.input.tagNames).toEqual(['xshell']);
 });
 
 test('database panel stacks above active terminal', async ({ page }) => {
@@ -1287,4 +1333,175 @@ test('AI width persists across tabs, monitor command column stays readable at 10
   await page.waitForTimeout(200);
   const deltaResize = await page.evaluate(b => (window as any).calls.filter((c: any) => c.command === 'resize').length - b, beforeResize);
   expect(deltaResize).toBeLessThanOrEqual(3);
+});
+
+test('server dialog creates and persists tags, and agent panel batch-exposes by tag', async ({ page }) => {
+  await page.evaluate(() => {
+    const state: any = {
+      servers: [
+        { id: 's-1', name: '测试节点A', host: '10.0.1.1', port: 22, username: 'dev', auth_type: 'password', jump_server_id: '', folder_id: 'f-1' },
+        { id: 's-2', name: '测试节点B', host: '10.0.1.2', port: 22, username: 'dev', auth_type: 'password', jump_server_id: '', folder_id: 'f-1' },
+        { id: 's-3', name: '生产核心', host: '10.0.2.1', port: 22, username: 'ops', auth_type: 'password', jump_server_id: '', folder_id: null },
+      ],
+      org: {
+        folders: [{ id: 'f-1', name: '测试集群', parent_id: null, sort_order: 0 }],
+        tags: [{ id: 't-prod', name: '生产主机' }],
+        tag_links: [{ server_id: 's-3', tag_id: 't-prod' }],
+      },
+      exposed: [] as string[],
+      seq: 1,
+    };
+    (window as any).__tagTestState = state;
+    const internals = (window as any).__TAURI_INTERNALS__;
+    const original = internals.invoke;
+    internals.invoke = async (command: string, args: any, options: unknown) => {
+      if (command === 'servers') return state.servers;
+      if (command === 'add_server') {
+        const id = `s-new-${state.seq++}`;
+        state.servers.push({ ...args.input, id });
+        return id;
+      }
+      if (command === 'gateway_snapshot') {
+        return { enabled: true, redactSecrets: true, exposed: [...state.exposed], approvals: [], sessions: [], audit: [] };
+      }
+      if (command === 'gateway_expose') {
+        state.exposed = args.enabled
+          ? Array.from(new Set([...state.exposed, args.id]))
+          : state.exposed.filter((id: string) => id !== args.id);
+        return null;
+      }
+      if (command === 'gateway_expose_batch') {
+        state.exposed = args.enabled
+          ? Array.from(new Set([...state.exposed, ...args.ids]))
+          : state.exposed.filter((id: string) => !args.ids.includes(id));
+        return null;
+      }
+      if (command === 'request') {
+        if (args.action === 'organization.list') return JSON.parse(JSON.stringify(state.org));
+        if (args.action === 'credentials.list') return [];
+        if (args.action === 'tag.create') {
+          const tag = { id: `t-${state.seq++}`, name: args.args.name.trim() };
+          state.org.tags.push(tag);
+          return tag;
+        }
+        if (args.action === 'server.tags') {
+          state.org.tag_links = state.org.tag_links.filter((l: any) => l.server_id !== args.args.id);
+          for (const tid of args.args.tag_ids) {
+            state.org.tag_links.push({ server_id: args.args.id, tag_id: tid });
+          }
+          return null;
+        }
+        if (args.action === 'server.batch_tags') {
+          const { server_ids, add_tag_ids = [], remove_tag_ids = [] } = args.args;
+          for (const sid of server_ids) {
+            state.org.tag_links = state.org.tag_links.filter((l: any) => !(l.server_id === sid && remove_tag_ids.includes(l.tag_id)));
+            for (const tid of add_tag_ids) {
+              if (!state.org.tag_links.some((l: any) => l.server_id === sid && l.tag_id === tid)) {
+                state.org.tag_links.push({ server_id: sid, tag_id: tid });
+              }
+            }
+          }
+          return { updated: server_ids.length };
+        }
+        if (args.action === 'server.update') return null;
+      }
+      return original(command, args, options);
+    };
+  });
+
+  await page.getByLabel('资产与凭据管理').click();
+  const manager = page.getByRole('dialog', { name: '资产管理' });
+  await manager.getByRole('button', { name: '全选当前筛选' }).click();
+  await manager.getByLabel('按目录筛选').selectOption('f-1');
+  await manager.getByRole('button', { name: '取消全选' }).click();
+  await manager.getByRole('button', { name: '全选当前筛选' }).click();
+  await manager.getByLabel('快速新建标签').fill('测试主机');
+  await manager.getByRole('button', { name: '新建并选中' }).click();
+  await expect(manager.getByRole('button', { name: '✓ 测试主机' })).toBeVisible();
+  await manager.getByRole('button', { name: '批量添加标签 (2)' }).click();
+  await expect(manager).toContainText('已为 2 台主机添加 1 个标签');
+  await manager.getByRole('button', { name: '关闭' }).click();
+
+  await page.getByLabel('工作区操作').click();
+  await page.locator('.workspace-menu').getByRole('button', { name: 'Agent', exact: true }).click();
+  await expect(page.getByRole('button', { name: '测试主机 (0/2)' })).toBeVisible();
+  await page.getByRole('button', { name: '测试主机 (0/2)' }).click();
+  await expect(page.getByText('当前 2 台 · 已开放 0 台')).toBeVisible();
+  await page.getByRole('button', { name: '开放「测试主机」' }).click();
+  await expect(page.getByText('当前 2 台 · 已开放 2 台')).toBeVisible();
+  await expect.poll(() => page.evaluate(() => (window as any).__tagTestState.exposed.slice().sort())).toEqual(['s-1', 's-2']);
+  await page.getByRole('button', { name: '撤销「测试主机」' }).click();
+  await expect(page.getByText('当前 2 台 · 已开放 0 台')).toBeVisible();
+});
+
+test('xshell import sends custom tagNames and folder context menu tags subtree', async ({ page }) => {
+  await page.evaluate(() => {
+    const state: any = {
+      servers: [
+        { id: 's-1', name: '子目录主机', host: '10.0.5.1', port: 22, username: 'root', auth_type: 'password', jump_server_id: '', folder_id: 'f-child' },
+      ],
+      org: {
+        folders: [
+          { id: 'f-root', name: '导入根目录', parent_id: null, sort_order: 0 },
+          { id: 'f-child', name: '测试环境', parent_id: 'f-root', sort_order: 0 },
+        ],
+        tags: [{ id: 't-1', name: '测试主机' }],
+        tag_links: [],
+      },
+      lastImportInput: null as any,
+      lastBatchTags: null as any,
+    };
+    (window as any).__importTagState = state;
+    const internals = (window as any).__TAURI_INTERNALS__;
+    const original = internals.invoke;
+    internals.invoke = async (command: string, args: any, options: unknown) => {
+      if (command === 'servers') return state.servers;
+      if (command === 'request') {
+        if (args.action === 'organization.list') return JSON.parse(JSON.stringify(state.org));
+        if (args.action === 'xshell.preview') {
+          return {
+            sourcePath: 'C:/Sessions',
+            warnings: [],
+            candidates: [{ candidateKey: 'c1', alias: 'app-test-1', host: '10.0.9.1', port: 22, username: 'root', authType: 'password', status: 'new', defaultSelected: true, warnings: [] }],
+          };
+        }
+        if (args.action === 'xshell.apply') {
+          state.lastImportInput = args.args.input;
+          return { importedCount: 1, updatedCount: 0, skippedCount: 0 };
+        }
+        if (args.action === 'server.batch_tags') {
+          state.lastBatchTags = args.args;
+          return { updated: args.args.server_ids.length };
+        }
+      }
+      return original(command, args, options);
+    };
+  });
+
+  await page.getByRole('button', { name: '导入 Xshell / SSH' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByText('app-test-1')).toBeVisible();
+  await dialog.getByLabel('导入附加标签').fill('测试主机');
+  await dialog.getByRole('button', { name: '添加标签' }).click();
+  await dialog.getByRole('button', { name: '开始导入 (1)' }).click();
+  await expect.poll(() => page.evaluate(() => (window as any).__importTagState.lastImportInput?.tagNames)).toEqual(['xshell', '测试主机']);
+  await dialog.getByRole('button', { name: '关闭', exact: true }).click();
+
+  await page.getByLabel('新增', { exact: true }).click();
+  await page.locator('.new-menu').getByRole('button', { name: '添加服务器', exact: true }).click();
+  const srvDialog = page.getByRole('dialog');
+  await srvDialog.getByRole('button', { name: '测试主机' }).click();
+  await expect(srvDialog.getByRole('button', { name: '✓ 测试主机' })).toBeVisible();
+  await srvDialog.getByRole('button', { name: '取消' }).click();
+
+  const rootFolder = page.locator('.asset-folder > .asset-row').filter({ hasText: '导入根目录' });
+  await rootFolder.click({ button: 'right' });
+  const menu = page.getByRole('menu', { name: '导入根目录 批量操作' });
+  await expect(menu).toBeVisible();
+  await menu.getByRole('menuitem', { name: '测试主机 (0/1)' }).click();
+  await expect.poll(() => page.evaluate(() => (window as any).__importTagState.lastBatchTags)).toEqual({
+    server_ids: ['s-1'],
+    add_tag_ids: ['t-1'],
+    remove_tag_ids: [],
+  });
 });

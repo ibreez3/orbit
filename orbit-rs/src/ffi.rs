@@ -14,8 +14,8 @@ use crate::database::{DatabaseConnectionInput, DatabaseManager, DatabaseStore};
 use crate::models::*;
 use crate::monitor;
 use crate::server_organization::{
-    FolderDeleteInput, FolderInput, FolderMoveInput, ServerMoveInput, ServerPinInput,
-    ServerTagsInput,
+    BatchServerTagsInput, FolderDeleteInput, FolderInput, FolderMoveInput, ServerMoveInput,
+    ServerPinInput, ServerTagsInput,
 };
 use crate::sftp;
 use crate::sftp::SftpManager;
@@ -447,6 +447,36 @@ pub extern "C" fn orbit_set_server_tags(
         app,
         "设置服务器标签",
         app.db.set_server_tags(server_id, &input.tag_ids),
+    )
+}
+
+#[no_mangle]
+pub extern "C" fn orbit_batch_update_server_tags(
+    app: *mut OrbitApp,
+    json_input: *const c_char,
+) -> i32 {
+    if app.is_null() {
+        return -1;
+    }
+    let app = unsafe { &*app };
+    app.clear_error();
+    if json_input.is_null() {
+        app.set_error("批量设置服务器标签参数为空");
+        return -1;
+    }
+    let input = match parse_json_input_with_error::<BatchServerTagsInput>(json_input) {
+        Ok(input) => input,
+        Err(error) => {
+            app.set_error(format!("解析批量设置服务器标签 JSON 失败: {}", error));
+            return -2;
+        }
+    };
+    server_organization_status_result(
+        app,
+        "批量设置服务器标签",
+        app.db
+            .batch_update_server_tags(&input.server_ids, &input.add_tag_ids, &input.remove_tag_ids)
+            .map(|_| ()),
     )
 }
 

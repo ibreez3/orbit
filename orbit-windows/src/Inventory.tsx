@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { open } from '@tauri-apps/plugin-dialog';
 import { Credential, message, Organization, request, Server } from './api';
@@ -74,12 +74,38 @@ export function ServerDialog({ servers, server, credential, credentialsOnly = fa
   const [proxyType, setProxyType] = useState(server?.proxy_type || '');
   const [groups, setGroups] = useState<Credential[]>([]);
   const [org, setOrg] = useState<Organization>({ folders: [], tags: [], tag_links: [] });
+  const [selectedTagIds, setSelectedTagIds] = useState<string[]>([]);
+  const [newTagName, setNewTagName] = useState('');
+  const tagsInitialized = useRef(false);
 
   useEffect(() => {
     if (credentialsOnly) return;
     void request<Credential[]>('credentials.list').then(value => setGroups(value || [])).catch(error => setError(message(error)));
-    void request<Organization>('organization.list').then(value => { if (value) setOrg(value); }).catch(() => {});
-  }, [credentialsOnly]);
+    void request<Organization>('organization.list').then(value => {
+      if (!value) return;
+      setOrg(value);
+      if (server && !tagsInitialized.current) {
+        tagsInitialized.current = true;
+        setSelectedTagIds(value.tag_links.filter(link => link.server_id === server.id).map(link => link.tag_id));
+      }
+    }).catch(() => {});
+  }, [credentialsOnly, server]);
+
+  async function createTag() {
+    const trimmed = newTagName.trim();
+    if (!trimmed) return;
+    setError('');
+    try {
+      const tag = await request<{ id: string; name: string }>('tag.create', { name: trimmed });
+      const nextOrg = await request<Organization>('organization.list');
+      if (nextOrg) setOrg(nextOrg);
+      if (tag?.id) setSelectedTagIds(prev => (prev.includes(tag.id) ? prev : [...prev, tag.id]));
+      setNewTagName('');
+      window.dispatchEvent(new Event('orbit-assets-changed'));
+    } catch (err) {
+      setError(message(err));
+    }
+  }
 
   function buildInput(form: HTMLFormElement) {
     const data = new FormData(form);
@@ -123,8 +149,15 @@ export function ServerDialog({ servers, server, credential, credentialsOnly = fa
         return;
       }
       if (credentialsOnly) await request('credentials.save', { id: credential?.id, input });
-      else if (server) await request('server.update', { id: server.id, input });
-      else await invoke('add_server', { input });
+      else if (server) {
+        await request('server.update', { id: server.id, input });
+        await request('server.tags', { id: server.id, tag_ids: selectedTagIds });
+      } else {
+        const createdId = await invoke<string>('add_server', { input });
+        if (selectedTagIds.length > 0 && createdId) {
+          await request('server.tags', { id: createdId, tag_ids: selectedTagIds });
+        }
+      }
       created();
       close();
     } catch (error) {
@@ -182,10 +215,43 @@ export function ServerDialog({ servers, server, credential, credentialsOnly = fa
               )}
             </div>
             {!credentialsOnly && (
-              <div className="form-row">
-                <label htmlFor="srv-group-name">分组名称</label>
-                <input id="srv-group-name" name="group_name" placeholder="可选备注分组" defaultValue={server?.group_name} />
-              </div>
+              <>
+                <div className="form-row">
+                  <label htmlFor="srv-group-name">分组名称</label>
+                  <input id="srv-group-name" name="group_name" placeholder="可选备注分组" defaultValue={server?.group_name} />
+                </div>
+                <div className="form-row align-top">
+                  <span className="row-label">标签</span>
+                  <div className="tag-editor">
+                    <div className="tag-chip-list">
+                      {org.tags.length === 0 ? <small className="muted">暂无标签</small> : [...org.tags].sort((a, b) => a.name.localeCompare(b.name)).map(tag => {
+                        const active = selectedTagIds.includes(tag.id);
+                        return (
+                          <button
+                            type="button"
+                            key={tag.id}
+                            className="tag-chip"
+                            aria-pressed={active}
+                            onClick={() => setSelectedTagIds(prev => active ? prev.filter(id => id !== tag.id) : [...prev, tag.id])}
+                          >
+                            {active ? '✓ ' : ''}{tag.name}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div className="tag-inline-create">
+                      <input
+                        aria-label="新建标签"
+                        placeholder="新建标签（如：测试主机）"
+                        value={newTagName}
+                        onChange={e => setNewTagName(e.target.value)}
+                        onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); void createTag(); } }}
+                      />
+                      <button type="button" disabled={!newTagName.trim()} onClick={() => void createTag()}>添加</button>
+                    </div>
+                  </div>
+                </div>
+              </>
             )}
           </div>
 
@@ -349,16 +415,39 @@ export function ImportDialog({ initialSource = 'xshell', close, imported }: {
   const [folderChoice, setFolderChoice] = useState<string>('__new__');
   const [newFolderName, setNewFolderName] = useState<string>(initialSource === 'xshell' ? 'Xshell 导入' : 'SSH Config 导入');
   const [preserveFolders, setPreserveFolders] = useState<boolean>(true);
-  const [attachTag, setAttachTag] = useState<boolean>(true);
+  const [importTags, setImportTags] = useState<string[]>([initialSource === 'xshell' ? 'xshell' : 'ssh-config']);
+  const [customTagInput, setCustomTagInput] = useState('');
   const [filter, setFilter] = useState('');
   const [folders, setFolders] = useState<Organization['folders']>([]);
+  const [existingTags, setExistingTags] = useState<Organization['tags']>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [resultMsg, setResultMsg] = useState('');
 
   useEffect(() => {
-    void request<Organization>('organization.list').then(org => { if (org?.folders) setFolders(org.folders); }).catch(() => {});
+    void request<Organization>('organization.list').then(org => {
+      if (org?.folders) setFolders(org.folders);
+      if (org?.tags) setExistingTags(org.tags);
+    }).catch(() => {});
   }, []);
+
+  function addImportTag(raw: string) {
+    const parts = raw.split(/[,，]/).map(item => item.trim()).filter(Boolean);
+    if (!parts.length) return;
+    setImportTags(prev => {
+      const next = [...prev];
+      const seen = new Set(prev.map(item => item.toLowerCase()));
+      for (const part of parts) {
+        const norm = part.toLowerCase();
+        if (!seen.has(norm)) {
+          seen.add(norm);
+          next.push(part);
+        }
+      }
+      return next;
+    });
+    setCustomTagInput('');
+  }
 
   async function scan(kind: ImportSourceKind, path?: string, keepResultMsg = false) {
     setBusy(true);
@@ -391,9 +480,16 @@ export function ImportDialog({ initialSource = 'xshell', close, imported }: {
 
   function switchSource(nextKind: ImportSourceKind) {
     if (nextKind === sourceKind) return;
+    const prevDefault = sourceKind === 'xshell' ? 'xshell' : 'ssh-config';
+    const nextDefault = nextKind === 'xshell' ? 'xshell' : 'ssh-config';
     setSourceKind(nextKind);
     setCustomPath(undefined);
     setNewFolderName(nextKind === 'xshell' ? 'Xshell 导入' : 'SSH Config 导入');
+    setImportTags(prev => {
+      if (!prev.some(t => t.toLowerCase() === prevDefault)) return prev;
+      const replaced = prev.map(t => (t.toLowerCase() === prevDefault ? nextDefault : t));
+      return replaced.filter((t, i) => replaced.findIndex(item => item.toLowerCase() === t.toLowerCase()) === i);
+    });
     void scan(nextKind, undefined);
   }
 
@@ -443,7 +539,8 @@ export function ImportDialog({ initialSource = 'xshell', close, imported }: {
           selections,
           folderId: folderChoice === '' || folderChoice === '__new__' ? null : folderChoice,
           createFolderName: folderChoice === '__new__' ? newFolderName : null,
-          tagName: attachTag ? (sourceKind === 'xshell' ? 'xshell' : 'ssh-config') : null,
+          tagName: null,
+          tagNames: importTags,
           preserveFolders: sourceKind === 'xshell' ? preserveFolders : null,
         },
       });
@@ -579,7 +676,47 @@ export function ImportDialog({ initialSource = 'xshell', close, imported }: {
             {sourceKind === 'xshell' && (
               <label className="check"><input type="checkbox" checked={preserveFolders} onChange={e => setPreserveFolders(e.target.checked)} />保留 Xshell 目录层级</label>
             )}
-            <label className="check"><input type="checkbox" checked={attachTag} onChange={e => setAttachTag(e.target.checked)} />添加 {sourceKind === 'xshell' ? 'xshell' : 'ssh-config'} 标签</label>
+          </div>
+          <div className="import-tag-row">
+            <span className="row-label">导入标签</span>
+            <div className="tag-editor">
+              <div className="tag-chip-list">
+                {importTags.map(tag => (
+                  <button
+                    type="button"
+                    key={tag}
+                    className="tag-pill removable"
+                    aria-label={`移除导入标签 ${tag}`}
+                    onClick={() => setImportTags(prev => prev.filter(item => item !== tag))}
+                  >
+                    {tag} ×
+                  </button>
+                ))}
+                {existingTags
+                  .filter(t => !importTags.some(item => item.toLowerCase() === t.name.toLowerCase()))
+                  .map(t => (
+                    <button
+                      type="button"
+                      key={t.id}
+                      className="tag-chip"
+                      aria-pressed={false}
+                      onClick={() => addImportTag(t.name)}
+                    >
+                      + {t.name}
+                    </button>
+                  ))}
+              </div>
+              <div className="tag-inline-create">
+                <input
+                  aria-label="导入附加标签"
+                  placeholder="输入自定义标签后回车，如：测试主机"
+                  value={customTagInput}
+                  onChange={e => setCustomTagInput(e.target.value)}
+                  onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addImportTag(customTagInput); } }}
+                />
+                <button type="button" disabled={!customTagInput.trim()} onClick={() => addImportTag(customTagInput)}>添加标签</button>
+              </div>
+            </div>
           </div>
           {resultMsg && <p className="success-banner" role="status">{resultMsg}</p>}
         </div>
@@ -598,9 +735,15 @@ export function ImportDialog({ initialSource = 'xshell', close, imported }: {
 export function AssetManager({ servers, changed, close, edit }: { servers: Server[]; changed: () => void; close: () => void; edit: (server: Server) => void }) {
   const [organization, setOrganization] = useState<Organization>({ folders: [], tags: [], tag_links: [] });
   const [credentials, setCredentials] = useState<Credential[]>([]);
-  const [selected, setSelected] = useState('');
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [pickedTagIds, setPickedTagIds] = useState<string[]>([]);
+  const [folderFilter, setFolderFilter] = useState('all');
+  const [tagFilter, setTagFilter] = useState('all');
+  const [search, setSearch] = useState('');
+  const [quickTagName, setQuickTagName] = useState('');
   const [credential, setCredential] = useState<Credential | 'new' | null>(null);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
   const [name, setName] = useState('');
   const [parent, setParent] = useState('');
@@ -612,12 +755,102 @@ export function AssetManager({ servers, changed, close, edit }: { servers: Serve
   };
 
   useEffect(() => { void load().catch(error => setError(message(error))); }, []);
-  const run = async (action: string, args: Record<string, unknown>) => {
+  const run = async (action: string, args: Record<string, unknown>, successText?: string) => {
     setBusy(true);
     setError('');
-    try { await request(action, args); await load(); changed(); } catch (error) { setError(message(error)); } finally { setBusy(false); }
+    setNotice('');
+    try {
+      await request(action, args);
+      await load();
+      changed();
+      window.dispatchEvent(new Event('orbit-assets-changed'));
+      if (successText) setNotice(successText);
+    } catch (error) {
+      setError(message(error));
+    } finally {
+      setBusy(false);
+    }
   };
-  const server = servers.find(server => server.id === selected);
+
+  const folderSubtreeIds = (rootId: string) => {
+    const ids = new Set([rootId]);
+    const queue = [rootId];
+    while (queue.length) {
+      const current = queue.pop()!;
+      for (const folder of organization.folders) {
+        if (folder.parent_id === current && !ids.has(folder.id)) {
+          ids.add(folder.id);
+          queue.push(folder.id);
+        }
+      }
+    }
+    return ids;
+  };
+
+  const folderLabel = (folderId: string) => {
+    const byId = new Map(organization.folders.map(f => [f.id, f]));
+    const folder = byId.get(folderId);
+    if (!folder) return '';
+    const parts = [folder.name];
+    const visited = new Set([folder.id]);
+    let current = folder;
+    while (current.parent_id && byId.has(current.parent_id) && !visited.has(current.parent_id)) {
+      const parent = byId.get(current.parent_id)!;
+      visited.add(parent.id);
+      parts.push(parent.name);
+      current = parent;
+    }
+    return parts.reverse().join(' / ');
+  };
+
+  const tagsByServerId = useMemo(() => {
+    const byId = new Map(organization.tags.map(t => [t.id, t]));
+    const map = new Map<string, { id: string; name: string }[]>();
+    for (const link of organization.tag_links) {
+      const tag = byId.get(link.tag_id);
+      if (!tag) continue;
+      const list = map.get(link.server_id);
+      if (list) list.push(tag);
+      else map.set(link.server_id, [tag]);
+    }
+    return map;
+  }, [organization.tags, organization.tag_links]);
+
+  const sortedTags = useMemo(() => [...organization.tags].sort((a, b) => a.name.localeCompare(b.name)), [organization.tags]);
+
+  const filteredServers = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const subtree = folderFilter !== 'all' && folderFilter !== 'uncategorized' ? folderSubtreeIds(folderFilter) : null;
+    return servers.filter(server => {
+      if (folderFilter === 'uncategorized' && server.folder_id) return false;
+      if (subtree && (!server.folder_id || !subtree.has(server.folder_id))) return false;
+      const serverTags = tagsByServerId.get(server.id) || [];
+      if (tagFilter === 'untagged' && serverTags.length > 0) return false;
+      if (tagFilter !== 'all' && tagFilter !== 'untagged' && !serverTags.some(t => t.id === tagFilter)) return false;
+      if (!q) return true;
+      return `${server.name} ${server.host} ${server.username} ${serverTags.map(t => t.name).join(' ')}`.toLowerCase().includes(q);
+    });
+  }, [servers, organization.folders, folderFilter, tagFilter, search, tagsByServerId]);
+
+  const singleServer = selectedIds.length === 1 ? servers.find(s => s.id === selectedIds[0]) : undefined;
+
+  const createQuickTag = async () => {
+    const trimmed = quickTagName.trim();
+    if (!trimmed) return;
+    setBusy(true);
+    setError('');
+    try {
+      const tag = await request<{ id: string; name: string }>('tag.create', { name: trimmed });
+      await load();
+      window.dispatchEvent(new Event('orbit-assets-changed'));
+      if (tag?.id) setPickedTagIds(prev => (prev.includes(tag.id) ? prev : [...prev, tag.id]));
+      setQuickTagName('');
+    } catch (err) {
+      setError(message(err));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   return (
     <ModalScrim dismissible={!busy} onClose={close}>
@@ -627,44 +860,109 @@ export function AssetManager({ servers, changed, close, edit }: { servers: Serve
           <button disabled={busy} onClick={close}>关闭</button>
         </div>
         {error && <p className="error" role="alert">{error}</p>}
+        {notice && <p className="success-banner" role="status">{notice}</p>}
         <fieldset disabled={busy}>
-          <legend>服务器</legend>
-          <select aria-label="管理服务器" value={selected} onChange={event => setSelected(event.target.value)}>
-            <option value="">选择服务器</option>
-            {servers.map(server => <option key={server.id} value={server.id}>{server.name}</option>)}
-          </select>
-          {server && (
-            <div className="stack">
-              <div className="toolbar">
-                <button onClick={() => edit(server)}>编辑连接</button>
-                <button onClick={() => void run('server.duplicate', { id: server.id, name: `${server.name} 副本` })}>复制服务器</button>
-                <button onClick={() => void run('server.test', { id: server.id })}>测试连接</button>
-                <button onClick={() => void run('server.pin', { id: server.id, is_pinned: !server.is_pinned })}>{server.is_pinned ? '取消置顶' : '置顶'}</button>
-              </div>
-              <label>
-                目录
-                <select value={server.folder_id || ''} onChange={event => void run('server.move', { id: server.id, folder_id: event.target.value || null })}>
-                  <option value="">根目录</option>
-                  {organization.folders.map(folder => <option key={folder.id} value={folder.id}>{folder.name}</option>)}
-                </select>
-              </label>
-              <div className="toolbar">
-                {organization.tags.map(tag => (
-                  <label className="check" key={tag.id}>
+          <legend>批量打标签与服务器管理</legend>
+          <div className="toolbar">
+            <select aria-label="按目录筛选" value={folderFilter} onChange={e => setFolderFilter(e.target.value)}>
+              <option value="all">全部目录</option>
+              <option value="uncategorized">未分类</option>
+              {organization.folders.map(folder => <option key={folder.id} value={folder.id}>{folderLabel(folder.id)}</option>)}
+            </select>
+            <select aria-label="按标签筛选" value={tagFilter} onChange={e => setTagFilter(e.target.value)}>
+              <option value="all">全部标签</option>
+              <option value="untagged">未打标</option>
+              {sortedTags.map(tag => <option key={tag.id} value={tag.id}>{tag.name}</option>)}
+            </select>
+            <input aria-label="筛选主机" placeholder="筛选主机名或地址…" value={search} onChange={e => setSearch(e.target.value)} />
+          </div>
+          <div className="toolbar">
+            <button type="button" onClick={() => setSelectedIds(filteredServers.map(s => s.id))}>全选当前筛选</button>
+            <button type="button" onClick={() => setSelectedIds([])}>取消全选</button>
+            <span className="spacer" />
+            <small className="muted">已选 {selectedIds.length} / {filteredServers.length} 台</small>
+          </div>
+          <div className="bulk-server-list">
+            {filteredServers.length === 0 ? <p className="muted">无匹配服务器</p> : filteredServers.map(server => {
+              const checked = selectedIds.includes(server.id);
+              const serverTags = tagsByServerId.get(server.id) || [];
+              return (
+                <div className="bulk-server-row" key={server.id}>
+                  <label className="check bulk-server-check">
                     <input
                       type="checkbox"
-                      checked={organization.tag_links.some(link => link.server_id === server.id && link.tag_id === tag.id)}
-                      onChange={event => {
-                        const ids = organization.tag_links.filter(link => link.server_id === server.id && link.tag_id !== tag.id).map(link => link.tag_id);
-                        if (event.target.checked) ids.push(tag.id);
-                        void run('server.tags', { id: server.id, tag_ids: ids });
-                      }}
+                      aria-label={`选择主机 ${server.name}`}
+                      checked={checked}
+                      onChange={e => setSelectedIds(prev => e.target.checked ? [...prev, server.id] : prev.filter(id => id !== server.id))}
                     />
-                    {tag.name}
+                    <span className="bulk-server-name">{server.name}</span>
+                    <small className="muted">{server.host}</small>
+                    <span className="agent-server-badges">
+                      {serverTags.map(tag => <span className="tag-pill" key={tag.id}>{tag.name}</span>)}
+                    </span>
                   </label>
-                ))}
+                  <button type="button" onClick={() => edit(server)}>编辑</button>
+                </div>
+              );
+            })}
+          </div>
+          <div className="bulk-tag-bar">
+            <div className="tag-chip-list">
+              {sortedTags.map(tag => {
+                const active = pickedTagIds.includes(tag.id);
+                return (
+                  <button
+                    type="button"
+                    key={tag.id}
+                    className="tag-chip"
+                    aria-pressed={active}
+                    onClick={() => setPickedTagIds(prev => active ? prev.filter(id => id !== tag.id) : [...prev, tag.id])}
+                  >
+                    {active ? '✓ ' : ''}{tag.name}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="toolbar">
+              <input
+                aria-label="快速新建标签"
+                placeholder="新建标签（如：生产主机）"
+                value={quickTagName}
+                onChange={e => setQuickTagName(e.target.value)}
+                onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); void createQuickTag(); } }}
+              />
+              <button type="button" disabled={!quickTagName.trim()} onClick={() => void createQuickTag()}>新建并选中</button>
+              <span className="spacer" />
+              <button
+                type="button"
+                className="primary"
+                disabled={!selectedIds.length || !pickedTagIds.length}
+                onClick={() => void run('server.batch_tags', { server_ids: selectedIds, add_tag_ids: pickedTagIds, remove_tag_ids: [] }, `已为 ${selectedIds.length} 台主机添加 ${pickedTagIds.length} 个标签`)}
+              >
+                批量添加标签 ({selectedIds.length})
+              </button>
+              <button
+                type="button"
+                disabled={!selectedIds.length || !pickedTagIds.length}
+                onClick={() => void run('server.batch_tags', { server_ids: selectedIds, add_tag_ids: [], remove_tag_ids: pickedTagIds }, `已从 ${selectedIds.length} 台主机移除 ${pickedTagIds.length} 个标签`)}
+              >
+                批量移除标签 ({selectedIds.length})
+              </button>
+            </div>
+          </div>
+          {singleServer && (
+            <div className="stack">
+              <div className="toolbar">
+                <button onClick={() => edit(singleServer)}>编辑连接</button>
+                <button onClick={() => void run('server.duplicate', { id: singleServer.id, name: `${singleServer.name} 副本` })}>复制服务器</button>
+                <button onClick={() => void run('server.test', { id: singleServer.id })}>测试连接</button>
+                <button onClick={() => void run('server.pin', { id: singleServer.id, is_pinned: !singleServer.is_pinned })}>{singleServer.is_pinned ? '取消置顶' : '置顶'}</button>
+                <select aria-label="移动目录" value={singleServer.folder_id || ''} onChange={event => void run('server.move', { id: singleServer.id, folder_id: event.target.value || null })}>
+                  <option value="">根目录</option>
+                  {organization.folders.map(folder => <option key={folder.id} value={folder.id}>{folderLabel(folder.id)}</option>)}
+                </select>
               </div>
-              <p className="muted">最近连接：{server.last_connected_at || '尚未连接'} · {server.last_connection_result || ''} {server.last_connection_error || ''}</p>
+              <p className="muted">最近连接：{singleServer.last_connected_at || '尚未连接'} · {singleServer.last_connection_result || ''} {singleServer.last_connection_error || ''}</p>
             </div>
           )}
         </fieldset>

@@ -4,6 +4,7 @@ struct ServerTreeSection: View {
     @ObservedObject var appState: AppState
     @EnvironmentObject private var inventoryState: InventoryState
     @EnvironmentObject private var uiState: UIState
+    @Environment(\.orbitThemeChrome) private var chrome
 
     var searchQuery = ""
     var showsHeader = true
@@ -13,6 +14,8 @@ struct ServerTreeSection: View {
     @State private var folderName = ""
     @State private var emptyDeletion: ServerFolder?
     @State private var populatedDeletion: ServerFolder?
+    @State private var batchTagSheetTarget: BatchTagSheetTarget?
+    @State private var tagPendingDeletion: ServerTag?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -75,6 +78,25 @@ struct ServerTreeSection: View {
         } message: {
             Text("请选择服务器的目标目录，或连同服务器一起删除。")
         }
+        .sheet(item: $batchTagSheetTarget) { target in
+            BatchTagServersSheet(appState: appState, initialFolderId: target.folderId)
+                .environmentObject(inventoryState)
+                .applyOrbitThemeChrome(chrome)
+        }
+        .alert("删除标签", isPresented: Binding(
+            get: { tagPendingDeletion != nil },
+            set: { if !$0 { tagPendingDeletion = nil } }
+        )) {
+            Button("删除", role: .destructive) {
+                if let tag = tagPendingDeletion {
+                    appState.deleteServerTag(tag)
+                }
+                tagPendingDeletion = nil
+            }
+            Button("取消", role: .cancel) { tagPendingDeletion = nil }
+        } message: {
+            Text("确定删除标签「\(tagPendingDeletion?.name ?? "")」？此操作不会删除主机。")
+        }
     }
 
     private var projection: ServerTreeProjection {
@@ -115,6 +137,17 @@ struct ServerTreeSection: View {
             .foregroundStyle(.secondary)
             .help("新建一级目录")
             .accessibilityLabel("新建一级目录")
+            Button {
+                batchTagSheetTarget = BatchTagSheetTarget(folderId: nil)
+            } label: {
+                Image(systemName: "tag")
+                    .font(.system(size: 11))
+                    .frame(width: 22, height: 22)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+            .help("批量打标签")
+            .accessibilityLabel("批量打标签")
             Text("\(inventoryState.servers.count)")
                 .font(.system(size: 10))
                 .foregroundStyle(.tertiary)
@@ -215,6 +248,37 @@ struct ServerTreeSection: View {
                     Button("新建子目录") { beginCreatingFolder(parentId: node.id) }
                 }
                 Button("重命名") { beginRenamingFolder(node.folder) }
+                let subtreeServerIds = folderSubtreeServerIds(of: node.id)
+                Menu("批量打标签") {
+                    if subtreeServerIds.isEmpty {
+                        Text("此目录暂无主机")
+                    } else {
+                        ForEach(projection.tags) { tag in
+                            let taggedSet = Set(projection.servers(tagged: tag.id).map(\.id))
+                            let count = subtreeServerIds.filter { taggedSet.contains($0) }.count
+                            let allHave = count == subtreeServerIds.count
+                            Button {
+                                appState.batchApplyTagToServers(
+                                    serverIds: subtreeServerIds,
+                                    tagId: tag.id,
+                                    attach: !allHave
+                                )
+                            } label: {
+                                if allHave {
+                                    Label("\(tag.name) (\(count)/\(subtreeServerIds.count))", systemImage: "checkmark")
+                                } else {
+                                    Text("\(tag.name) (\(count)/\(subtreeServerIds.count))")
+                                }
+                            }
+                        }
+                        if !projection.tags.isEmpty {
+                            Divider()
+                        }
+                    }
+                    Button("批量管理此目录标签…") {
+                        batchTagSheetTarget = BatchTagSheetTarget(folderId: node.id)
+                    }
+                }
                 Divider()
                 Button("上移") { appState.reorderServerFolder(node.folder, direction: -1) }
                 Button("下移") { appState.reorderServerFolder(node.folder, direction: 1) }
@@ -272,6 +336,15 @@ struct ServerTreeSection: View {
                     .background(uiState.selectedServerTagId == tag.id ? Color.accentColor.opacity(0.12) : Color.clear)
                 }
                 .buttonStyle(.plain)
+                .contextMenu {
+                    Button("批量打标签…") {
+                        batchTagSheetTarget = BatchTagSheetTarget(folderId: nil)
+                    }
+                    Divider()
+                    Button("删除标签", role: .destructive) {
+                        tagPendingDeletion = tag
+                    }
+                }
 
                 if uiState.selectedServerTagId == tag.id {
                     ForEach(projection.servers(tagged: tag.id)) { server in
@@ -377,6 +450,13 @@ struct ServerTreeSection: View {
         projection.path(forFolderId: folder.id) ?? folder.name
     }
 
+    private func folderSubtreeServerIds(of folderId: String) -> [String] {
+        let ids = subtreeIds(of: folderId)
+        return inventoryState.servers
+            .filter { server in server.folder_id.map(ids.contains) == true }
+            .map(\.id)
+    }
+
     private func title(for view: ServerSystemView) -> String {
         switch view {
         case .all: return "全部服务器"
@@ -394,6 +474,11 @@ struct ServerTreeSection: View {
         case .uncategorized: return "tray"
         }
     }
+}
+
+private struct BatchTagSheetTarget: Identifiable {
+    let id = UUID()
+    let folderId: String?
 }
 
 private enum FolderEditor {

@@ -620,6 +620,69 @@ class AppState: ObservableObject {
         return tag
     }
 
+    func deleteServerTag(_ tag: ServerTag) {
+        Task {
+            do {
+                try await bridge.deleteServerTagAsync(id: tag.id)
+                let snapshot = try await workspaceBridge.listServerOrganizationAsync()
+                await MainActor.run {
+                    if uiState.selectedServerTagId == tag.id {
+                        uiState.selectedServerTagId = nil
+                    }
+                    serverOrganization = snapshot
+                }
+            } catch {
+                await showServerOrganizationError(title: "删除标签失败", error: error)
+            }
+        }
+    }
+
+    func batchUpdateServerTags(
+        serverIds: [String],
+        addTagIds: [String],
+        removeTagIds: [String]
+    ) async throws {
+        try await workspaceBridge.batchUpdateServerTagsAsync(
+            serverIds: serverIds,
+            addTagIds: addTagIds,
+            removeTagIds: removeTagIds
+        )
+        let snapshot = try await workspaceBridge.listServerOrganizationAsync()
+        await MainActor.run { serverOrganization = snapshot }
+    }
+
+    func toggleServerTag(serverId: String, tagId: String) {
+        let hasTag = serverOrganization.tag_links.contains {
+            $0.server_id == serverId && $0.tag_id == tagId
+        }
+        Task {
+            do {
+                try await batchUpdateServerTags(
+                    serverIds: [serverId],
+                    addTagIds: hasTag ? [] : [tagId],
+                    removeTagIds: hasTag ? [tagId] : []
+                )
+            } catch {
+                await showServerOrganizationError(title: "更新标签失败", error: error)
+            }
+        }
+    }
+
+    func batchApplyTagToServers(serverIds: [String], tagId: String, attach: Bool) {
+        guard !serverIds.isEmpty else { return }
+        Task {
+            do {
+                try await batchUpdateServerTags(
+                    serverIds: serverIds,
+                    addTagIds: attach ? [tagId] : [],
+                    removeTagIds: attach ? [] : [tagId]
+                )
+            } catch {
+                await showServerOrganizationError(title: "批量更新标签失败", error: error)
+            }
+        }
+    }
+
     func saveServer(_ input: ServerInput, tagIds: [String], editingId: String?) async throws -> Server {
         let saved: Server
         if let editingId {

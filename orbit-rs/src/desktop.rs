@@ -295,6 +295,11 @@ impl DesktopCore {
             "tag.create" => return Ok(serde_json::to_value(self.app.db.create_server_tag(text("name")?)?)?),
             "tag.delete" => self.app.db.delete_server_tag(id()?)?,
             "server.tags" => self.app.db.set_server_tags(id()?, &serde_json::from_value::<Vec<String>>(args["tag_ids"].clone())?)?,
+            "server.batch_tags" => {
+                let input: crate::server_organization::BatchServerTagsInput = serde_json::from_value(args)?;
+                let updated = self.app.db.batch_update_server_tags(&input.server_ids, &input.add_tag_ids, &input.remove_tag_ids)?;
+                return Ok(json!({ "updated": updated }));
+            }
             "server.move" => self.app.db.move_server(id()?, args["folder_id"].as_str())?,
             "server.pin" => { self.app.db.set_server_pin(id()?, args["is_pinned"].as_bool().ok_or_else(|| anyhow::anyhow!("缺少 is_pinned"))?, args["pin_order"].as_i64())?; }
             "credentials.list" => {

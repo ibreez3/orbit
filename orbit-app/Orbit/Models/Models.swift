@@ -491,6 +491,9 @@ struct AppTheme: RawRepresentable, Hashable, Identifiable, CaseIterable {
 
     static let light = AppTheme(canonical: "light")
     static let dark = AppTheme(canonical: "dark")
+    static let catppuccinLatte = AppTheme(canonical: "catppuccinLatte")
+    static let catppuccinFrappe = AppTheme(canonical: "catppuccinFrappe")
+    static let catppuccinMacchiato = AppTheme(canonical: "catppuccinMacchiato")
     static let catppuccinMocha = AppTheme(canonical: "catppuccinMocha")
     static let dracula = AppTheme(canonical: "dracula")
     static let tokyoNight = AppTheme(canonical: "tokyoNight")
@@ -501,6 +504,9 @@ struct AppTheme: RawRepresentable, Hashable, Identifiable, CaseIterable {
     static let allCases: [AppTheme] = [
         .light,
         .dark,
+        .catppuccinLatte,
+        .catppuccinFrappe,
+        .catppuccinMacchiato,
         .catppuccinMocha,
         .dracula,
         .tokyoNight,
