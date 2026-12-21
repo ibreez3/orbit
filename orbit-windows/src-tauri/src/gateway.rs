@@ -4,7 +4,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use orbit_core::{agent::AgentJob, desktop::DesktopCore};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use tauri::{Emitter, State};
+use tauri::{Emitter, Manager, State, UserAttentionType};
 use uuid::Uuid;
 use crate::error;
 
@@ -61,6 +61,31 @@ impl Gateway {
 
     fn changed(&self) { let _ = self.app.emit("agent-changed", ()); }
 
+    fn present_approval(&self) {
+        let app = self.app.clone();
+        let _ = self.app.run_on_main_thread(move || {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.show();
+                if window.is_minimized().unwrap_or(false) {
+                    let _ = window.unminimize();
+                }
+                let _ = window.set_always_on_top(true);
+                let _ = window.set_focus();
+                let _ = window.set_always_on_top(false);
+                let _ = window.request_user_attention(Some(UserAttentionType::Critical));
+            }
+        });
+    }
+
+    fn clear_attention(&self) {
+        let app = self.app.clone();
+        let _ = self.app.run_on_main_thread(move || {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.request_user_attention(None);
+            }
+        });
+    }
+
     fn record(&self, inner: &mut Inner, event: Value) {
         inner.audit.push(event);
         if inner.audit.len() > 500 { inner.audit.drain(..inner.audit.len() - 500); }
@@ -90,6 +115,7 @@ impl Gateway {
             inner.approvals.clear();
         }
         self.changed();
+        self.clear_attention();
     }
 
     pub fn snapshot(&self) -> Result<Value, String> {
@@ -104,22 +130,36 @@ impl Gateway {
         Ok(session)
     }
 
-    fn approve_write(&self, inner: &mut Inner, session_id: &str, server: &str, command: &str) -> Result<(), Value> {
+    fn upsert_write_approval(inner: &mut Inner, session_id: &str, server: &str, command: &str) -> Result<Option<(Approval, bool)>, Value> {
         let session = inner.sessions.get(session_id).ok_or_else(|| failure("unauthorized", "会话已撤销"))?;
-        if session.writes.contains(server) { return Ok(()); }
-        let approval = if let Some(approval) = inner.approvals.values().find(|approval| approval.kind == "write" && approval.session_id.as_deref() == Some(session_id) && approval.server_id.as_deref() == Some(server) && approval.status == "pending") { approval.clone() } else {
-            if inner.approvals.len() >= 64 { return Err(failure("invalid_request", "待处理授权过多")); }
-            let approval = Approval { request_id: Uuid::new_v4().to_string(), kind: "write".into(), agent_name: session.name.clone(), session_id: Some(session_id.into()), server_id: Some(server.into()), command: command.into(), status: "pending".into(), created: Some(Instant::now()), credential: None };
-            inner.approvals.insert(approval.request_id.clone(), approval.clone()); self.changed(); approval
-        };
-        Err(json!({"pending":true,"requestId":approval.request_id}))
+        if session.writes.contains(server) { return Ok(None); }
+        if let Some(approval) = inner.approvals.values().find(|approval| approval.kind == "write" && approval.session_id.as_deref() == Some(session_id) && approval.server_id.as_deref() == Some(server) && approval.status == "pending") {
+            return Ok(Some((approval.clone(), false)));
+        }
+        if inner.approvals.len() >= 64 { return Err(failure("invalid_request", "待处理授权过多")); }
+        let approval = Approval { request_id: Uuid::new_v4().to_string(), kind: "write".into(), agent_name: session.name.clone(), session_id: Some(session_id.into()), server_id: Some(server.into()), command: command.into(), status: "pending".into(), created: Some(Instant::now()), credential: None };
+        inner.approvals.insert(approval.request_id.clone(), approval.clone());
+        Ok(Some((approval, true)))
+    }
+
+    fn approve_write(&self, inner: &mut Inner, session_id: &str, server: &str, command: &str) -> Result<(), Value> {
+        if let Some((approval, created)) = Self::upsert_write_approval(inner, session_id, server, command)? {
+            return Err(json!({"pending":true,"requestId":approval.request_id,"created":created}));
+        }
+        Ok(())
     }
 
     pub fn handle(&self, request: Request) -> Value {
         let result = self.call(&request);
         match result {
             Ok(result) => json!({"id":request.id,"ok":true,"result":result}),
-            Err(error) if error["pending"].as_bool() == Some(true) => json!({"id":request.id,"ok":true,"result":{"status":"pending_approval","requestId":error["requestId"],"message":"请在 Orbit 中批准后重试相同操作"}}),
+            Err(error) if error["pending"].as_bool() == Some(true) => {
+                if error["created"].as_bool() == Some(true) {
+                    self.changed();
+                    self.present_approval();
+                }
+                json!({"id":request.id,"ok":true,"result":{"status":"pending_approval","requestId":error["requestId"],"message":"请在 Orbit 中批准后重试相同操作"}})
+            }
             Err(error) => json!({"id":request.id,"ok":false,"error":error}),
         }
     }
@@ -135,7 +175,9 @@ impl Gateway {
             let name = request.args["clientName"].as_str().filter(|name| !name.trim().is_empty() && name.len() <= 128).ok_or_else(|| invalid("缺少客户端名称"))?;
             let id = Uuid::new_v4().to_string();
             inner.approvals.insert(id.clone(), Approval { request_id: id.clone(), kind: "admission".into(), agent_name: name.into(), session_id: None, server_id: None, command: String::new(), status: "pending".into(), created: Some(Instant::now()), credential: None });
+            drop(inner);
             self.changed();
+            self.present_approval();
             return Ok(json!({"status":"pending_approval","requestId":id}));
         }
         if request.op == "admission_status" {
@@ -298,8 +340,9 @@ pub fn gateway_approve(gateway: State<'_, Arc<Gateway>>, id: String, approved: b
     }
     let value = inner.approvals.get_mut(&id).ok_or("授权请求已失效")?;
     value.status = if approved { "approved" } else { "denied" }.into(); value.credential = credential;
+    let has_pending = inner.approvals.values().any(|approval| approval.status == "pending");
     gateway.record(&mut inner, json!({"timestamp":now(),"type":approval.kind,"agent":approval.agent_name,"serverId":approval.server_id,"result":if approved {"approved"}else{"denied"}}));
-    drop(inner); gateway.changed(); Ok(())
+    drop(inner); gateway.changed(); if !has_pending { gateway.clear_attention(); } Ok(())
 }
 
 #[tauri::command]
@@ -320,7 +363,8 @@ pub fn gateway_expose(gateway: State<'_, Arc<Gateway>>, id: String, enabled: boo
         for session in inner.sessions.values_mut() { session.writes.remove(&id); session.shells.retain(|_, shell| { if shell.server == id { shell.stop(); false } else { true } }); for job in session.jobs.values().filter(|job| job.server == id) { job.value.cancel(); } }
         inner.approvals.retain(|_, approval| approval.server_id.as_deref() != Some(&id));
     }
-    drop(inner); gateway.changed(); Ok(())
+    let has_pending = inner.approvals.values().any(|approval| approval.status == "pending");
+    drop(inner); gateway.changed(); if !has_pending { gateway.clear_attention(); } Ok(())
 }
 
 #[tauri::command]
@@ -372,6 +416,7 @@ pub async fn gateway_enable(gateway: State<'_, Arc<Gateway>>, enabled: bool) -> 
                 inner.approvals.clear();
             }
             shared.changed();
+            shared.clear_attention();
         }));
         drop(listener); gateway.changed(); Ok(())
     }
@@ -393,5 +438,17 @@ mod tests {
         assert!(Gateway::authenticated(&mut inner, &request).is_err());
         request.token = Some("secret".into()); assert!(Gateway::authenticated(&mut inner, &request).is_ok());
         Gateway::revoke_locked(&mut inner, "session"); assert!(Gateway::authenticated(&mut inner, &request).is_err());
+    }
+    #[test]
+    fn write_approval_signals_creation_only_once_until_granted() {
+        let mut inner = Inner::default();
+        inner.sessions.insert("s1".into(), Session { token: "t".into(), name: "agent".into(), created: Instant::now(), touched: Instant::now(), created_at: now(), writes: HashSet::new(), jobs: HashMap::new(), idempotency: HashMap::new(), shells: HashMap::new() });
+        let (first, created_first) = Gateway::upsert_write_approval(&mut inner, "s1", "srv", "rm -rf /tmp/x").unwrap().unwrap();
+        assert!(created_first);
+        let (second, created_second) = Gateway::upsert_write_approval(&mut inner, "s1", "srv", "rm -rf /tmp/x").unwrap().unwrap();
+        assert!(!created_second);
+        assert_eq!(first.request_id, second.request_id);
+        inner.sessions.get_mut("s1").unwrap().writes.insert("srv".into());
+        assert!(Gateway::upsert_write_approval(&mut inner, "s1", "srv", "rm -rf /tmp/x").unwrap().is_none());
     }
 }

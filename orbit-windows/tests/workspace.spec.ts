@@ -1394,3 +1394,44 @@ test('AI width persists across tabs, monitor command column stays readable at 10
   const deltaResize = await page.evaluate(b => (window as any).calls.filter((c: any) => c.command === 'resize').length - b, beforeResize);
   expect(deltaResize).toBeLessThanOrEqual(3);
 });
+
+test('Agent approval modal refreshes on window focus and submits gateway_approve', async ({ page }) => {
+  await page.evaluate(() => {
+    const internals = (window as any).__TAURI_INTERNALS__, original = internals.invoke;
+    let pending = false;
+    (window as any).__triggerPendingAgent = () => { pending = true; };
+    internals.invoke = (command: string, args: any, options: unknown) => {
+      if (command === 'gateway_snapshot') {
+        return Promise.resolve({
+          enabled: true,
+          redactSecrets: true,
+          exposed: [],
+          approvals: pending ? [{ requestId: 'req-1', kind: 'admission', agentName: 'Codex', serverId: null, command: '' }] : [],
+          sessions: [],
+          audit: [],
+        });
+      }
+      if (command === 'gateway_approve') {
+        (window as any).calls.push({ command, args });
+        pending = false;
+        return Promise.resolve(null);
+      }
+      return original(command, args, options);
+    };
+  });
+
+  await page.getByLabel('工作区操作').click();
+  await page.getByRole('button', { name: 'Agent', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'Agent 授权请求' })).toHaveCount(0);
+  await page.evaluate(() => {
+    (window as any).__triggerPendingAgent();
+    window.dispatchEvent(new Event('focus'));
+  });
+  const dialog = page.getByRole('dialog', { name: 'Agent 授权请求' });
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText('允许客户端连接？');
+  await dialog.getByRole('button', { name: '批准' }).click();
+  await expect(dialog).toHaveCount(0);
+  const approveCall = await page.evaluate(() => (window as any).calls.find((c: any) => c.command === 'gateway_approve'));
+  expect(approveCall.args).toEqual({ id: 'req-1', approved: true });
+});

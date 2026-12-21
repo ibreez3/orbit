@@ -13,9 +13,18 @@ export function Agent({ servers, visible, close }: { servers: Server[]; visible:
   const refresh = async () => setSnapshot(await invoke<Snapshot>('gateway_snapshot') || empty);
   useEffect(() => {
     let disposed = false; let off: (() => void) | undefined;
+    const onVisible = () => { if (document.visibilityState === 'visible') void refresh().catch(() => {}); };
+    const onFocus = () => { void refresh().catch(() => {}); };
     void listen('agent-changed', () => void refresh().catch(error => setError(message(error)))).then(unlisten => { if (disposed) unlisten(); else off = unlisten; }).catch(error => setError(message(error)));
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', onFocus);
     void refresh().catch(error => setError(message(error)));
-    return () => { disposed = true; off?.(); };
+    return () => {
+      disposed = true;
+      off?.();
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', onFocus);
+    };
   }, []);
   const run = async (command: string, args: Record<string, unknown>) => { setBusy(true); setError(''); try { await invoke(command, args); await refresh(); } catch (error) { setError(message(error)); } finally { setBusy(false); } };
   const approval = snapshot.approvals[0];
