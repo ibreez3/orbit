@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Added
+- **OPP Plugin Host Extensions (Rust, macOS & Windows)**: Added per-plugin isolated data directories (`ORBIT_PLUGIN_DATA_DIR` / `initialize.dataDir`, cleaned on uninstall), reverse callbacks `host.servers.list` (`servers.read`), `host.sftp.upload` and `host.sftp.download` (`sftp.transfer`, confined to the plugin data dir), guarded `openPath` local report opening, `autoRefreshSec` panel polling, and full `form` field rendering (`text`, `number`, `textarea`, `select`, `boolean`, `file` with `multiple`/`extensions`).
+- **Built-in JMeter Load Test Console (`com.orbit.jmeter`)**: Added an official built-in plugin for remote single-node and distributed (Master-Slave) non-GUI JMeter tests over SSH/SFTP, with environment checks, node group management, precheck/upload flow, live `summary =` progress refresh, `statistics.json` parsing, and one-click local HTML report pullback/opening. See [docs/jmeter-plugin.md](docs/jmeter-plugin.md).
+
+### Fixed
+- **Plugin Form Default Value Submission (macOS & Windows)**: Merged every field's `default` value into submitted form payloads even when untouched.
+
 ## [v0.1.14] - 2026-12-15
 
 ### Fixed

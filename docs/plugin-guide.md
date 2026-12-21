@@ -38,6 +38,7 @@ Orbit 默认连接 GitHub 官方插件集合仓库：
 - **Docker 容器管理 (`com.orbit.docker`)**：基于当前 SSH 会话一站式管理远程 Docker 容器（进终端、日志、实时日志流、Inspect 详情、Stats 快照、启停/重启/删除与多选批量操作）、镜像（拉取、层历史、清理未使用镜像、批量删除）、Compose 编排（兼容 v2/v1）、数据卷/网络（批量删除且自动保护内置网络）与磁盘空间清理（`docker system df` + 一键深度清理）。
 - **阿里云 ECS 与安全组 (`com.orbit.aliyun`)**：同步阿里云 ECS 到左侧资产树（Region 映射文件夹、云标签映射 Tag），支持复用 `~/.aliyun/config.json` 或 Vault AK/SK，支持一键放行本机公网 IP 到安全组与实例重启。
 - **腾讯云 CVM 与安全组 (`com.orbit.tencent`)**：原生 `TC3-HMAC-SHA256` 签名（零第三方 Python 依赖），支持同步 CVM 实例到资产树与生命周期操作。
+- **JMeter 压测控制台 (`com.orbit.jmeter`)**：通过 SSH/SFTP 编排单机与分布式（Master-Slave）JMeter 非 GUI 压测，支持实时进度刷新与一键拉回本地打开 HTML 报告（详见 [docs/jmeter-plugin.md](jmeter-plugin.md)）。
 - **日志高亮与排查片段包 (`com.orbit.log-pack`)**：L1 纯 YAML 零代码插件，自动注入错误/警告高亮与常用排障命令片段。
 
 当官方或社区发布新版本时，在线市场与已安装列表会自动展示 **「更新至 vX.Y.Z」** 按钮，一键在线热更新，无需升级 Orbit 主程序。
@@ -274,13 +275,20 @@ for raw in sys.stdin:
 | :--- | :--- | :--- |
 | `host.secrets.get` | 无需额外声明（自动隔离到本插件） | 读取 Vault 中当前插件的加密密钥：`{"key": "accessKeySecret"}` |
 | `host.storage.get` / `host.storage.set` | 无需额外声明（自动隔离到本插件） | 持久化插件本地状态（如上次选中的页签、筛选条件） |
+| `host.servers.list` | `servers.read` | 获取已保存服务器列表（仅含 `id/name/host/port/username/groupName`，绝不暴露密码或私钥） |
+| `host.sftp.upload` | `sftp.transfer` | 将本地绝对路径普通文件上传到远端绝对路径，返回 `{"ok": true, "bytes": N}` |
+| `host.sftp.download` | `sftp.transfer` | 将远端文件或目录（`directory: true`）下载到插件专属数据目录 `<dataDir>/<localSubdir>/` 下，禁止路径穿越 |
 | `host.ssh.exec` | `ssh.exec` | 在已保存的 SSH 服务器上执行隔离命令并返回 `{stdout, stderr, exitCode}`（自动应用脱敏策略） |
 | `host.ui.toast` | 无 | 向当前面板推送提示消息：`{"level": "info\|success\|warning\|error", "message": "..."}` |
 
-### 4.5 `panel.action` 支持的返回值字段
-- `panel`：刷新渲染的新 `PluginPanelDocument`
+每个插件在 `initialize.params.dataDir` 与环境变量 `ORBIT_PLUGIN_DATA_DIR` 中都会获得独立的持久化数据目录（`<pluginsDir>/.data/<pluginId>/`），升级重装时会保留，卸载时一并清理。
+
+### 4.5 `panel.action` 支持的返回值字段与表单能力
+- `panel`：刷新渲染的新 `PluginPanelDocument`（支持可选 `autoRefreshSec >= 3` 自动轮询）
 - `toast`：`{"level": "success|info|warning|error", "message": "..."}`
 - `insertCommand`：向当前活跃 SSH 终端直接插入交互命令（如 `docker exec -it ...`、`docker logs -f ...`）
+- `openPath`：使用系统默认应用打开本地文件（宿主强制校验该路径必须解析到插件数据目录 `<dataDir>` 内的普通文件）
+- `form` 控件支持 `text`、`number`、`textarea`、`select`、`boolean`、`file`（支持 `multiple` 与 `extensions`）；提交时所有字段值均以字符串传递（多选文件路径以 `\n` 分隔，布尔值为 `"true"`/`"false"`），未编辑字段自动带入 `default`。
 
 ---
 
