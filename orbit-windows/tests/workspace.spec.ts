@@ -1047,6 +1047,112 @@ test('Plugin declarative tables support select-all checkboxes and bulk actions',
   await expect(page.locator('.plugin-toast')).toContainText('已批量删除 2 个容器');
 });
 
+test('plugin forms submit defaults and open local reports', async ({ page }) => {
+  await page.evaluate(() => {
+    const internals = (window as any).__TAURI_INTERNALS__, original = internals.invoke;
+    (window as any).__submittedPayload = null;
+    (window as any).__openedLocalPath = null;
+    const catalog = {
+      pluginsDir: 'C:\\plugins',
+      installed: [{
+        id: 'com.orbit.jmeter',
+        path: 'C:\\plugins\\com.orbit.jmeter',
+        enabled: true,
+        pinned: true,
+        pinOrder: 0,
+        config: {},
+        configuredSecrets: [],
+        manifest: {
+          apiVersion: 'orbit.plugin/v1',
+          id: 'com.orbit.jmeter',
+          name: 'JMeter 压测控制台',
+          version: '1.0.0',
+          author: 'Orbit Official',
+          description: 'JMeter',
+          runtime: { type: 'process', command: 'python', args: ['bin/main.py'], timeoutMs: 120000 },
+          configSchema: [],
+          secrets: [],
+          permissions: ['panel.render', 'ssh.exec', 'sftp.transfer', 'servers.read'],
+          contributes: {
+            panels: [{ id: 'jmeter-console', title: 'JMeter 压测', icon: 'gauge.with.dots.needle.67percent', location: 'right_dock', scope: 'ssh_session' }],
+            highlights: [],
+            snippets: []
+          }
+        }
+      }],
+      templates: []
+    };
+    const renderDoc = () => ({
+      title: 'JMeter · 开发服务器',
+      blocks: [
+        {
+          type: 'form',
+          title: '新建压测任务',
+          submitAction: 'precheck',
+          submitLabel: '执行预检并上传',
+          fields: [
+            {
+              key: 'mode',
+              label: '压测模式',
+              type: 'select',
+              default: 'local',
+              options: [
+                { label: '单机', value: 'local' },
+                { label: '分布式', value: 'distributed' }
+              ]
+            },
+            { key: 'report', label: '生成 HTML 报告', type: 'boolean', default: true },
+            { key: 'threads', label: '并发线程数', type: 'number', default: 10 },
+            { key: 'jmxLocal', label: '本地 .jmx 文件', type: 'file', extensions: ['jmx'] }
+          ]
+        },
+        {
+          type: 'action_bar',
+          actions: [{ id: 'open_report', label: '打开报告', style: 'primary' }]
+        }
+      ]
+    });
+    internals.invoke = async (command: string, args: any, options: unknown) => {
+      if (command === 'open_local_path') {
+        (window as any).__openedLocalPath = args?.path;
+        return null;
+      }
+      if (command === 'request' && args?.action === 'plugins.list') return catalog;
+      if (command === 'request' && args?.action === 'plugins.fetch_registry') return { sources: [], plugins: [], errors: [], fetchedAt: '' };
+      if (command === 'request' && args?.action === 'plugins.call' && args?.args?.method === 'panel.render') {
+        return { toasts: [], result: renderDoc() };
+      }
+      if (command === 'request' && args?.action === 'plugins.call' && args?.args?.method === 'panel.action') {
+        if (args?.args?.params?.actionId === 'precheck') {
+          (window as any).__submittedPayload = args?.args?.params?.payload;
+          return { toasts: [], result: { panel: renderDoc() } };
+        }
+        if (args?.args?.params?.actionId === 'open_report') {
+          return { toasts: [], result: { openPath: 'C:\\data\\report\\index.html' } };
+        }
+      }
+      return original(command, args, options);
+    };
+  });
+
+  await page.getByRole('button', { name: '设置', exact: true }).click();
+  await page.getByRole('button', { name: '插件', exact: true }).click();
+  await page.getByRole('button', { name: '重新扫描', exact: true }).click();
+  await page.getByRole('button', { name: '关闭', exact: true }).click();
+
+  await page.getByRole('button', { name: 'JMeter 压测', exact: true }).click();
+  await expect(page.locator('.plugin-drawer-panel')).toBeVisible();
+  await page.getByRole('button', { name: '执行预检并上传', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => (window as any).__submittedPayload)).toEqual({
+    mode: 'local',
+    report: 'true',
+    threads: '10',
+    jmxLocal: ''
+  });
+  await page.getByRole('button', { name: '打开报告', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => (window as any).__openedLocalPath)).toBe('C:\\data\\report\\index.html');
+});
+
 test('Unified import dialog previews and imports Xshell sessions with relative folder hierarchy', async ({ page }) => {
   await page.evaluate(() => {
     const internals = (window as any).__TAURI_INTERNALS__, original = internals.invoke;

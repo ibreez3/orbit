@@ -525,7 +525,7 @@ fn copy_dir_no_symlinks(src: &Path, dst: &Path) -> Result<()> {
     Ok(())
 }
 
-fn validate_safe_plugin_id(id: &str) -> Result<()> {
+pub(crate) fn validate_safe_plugin_id(id: &str) -> Result<()> {
     if id.is_empty()
         || id.contains('/')
         || id.contains('\\')

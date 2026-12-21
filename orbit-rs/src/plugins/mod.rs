@@ -114,6 +114,10 @@ impl PluginHost {
         &self.plugins_dir
     }
 
+    pub fn data_dir_for(&self, plugin_id: &str) -> PathBuf {
+        self.plugins_dir.join(".data").join(plugin_id)
+    }
+
     pub fn append_log(&self, plugin_id: &str, line: String) {
         if let Ok(mut guard) = self.logs.lock() {
             let entry = guard.entry(plugin_id.to_string()).or_default();
@@ -367,6 +371,12 @@ impl PluginHost {
         if target.is_dir() {
             std::fs::remove_dir_all(&target)?;
         }
+        let data_dir = self.data_dir_for(plugin_id);
+        if let Err(err) = std::fs::remove_dir_all(&data_dir) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                return Err(err.into());
+            }
+        }
         db.delete_plugin_data(plugin_id)?;
         self.list_catalog(db)
     }
@@ -380,6 +390,7 @@ impl PluginHost {
         method: &str,
         params: Value,
     ) -> Result<PluginRpcOutcome> {
+        registry::validate_safe_plugin_id(plugin_id)?;
         let catalog = self.list_catalog(db)?;
         let plugin = catalog
             .installed
@@ -393,12 +404,16 @@ impl PluginHost {
             bail!("插件 {} 当前已禁用", plugin.manifest.name);
         }
 
+        let data_dir = self.data_dir_for(&plugin.id);
+        std::fs::create_dir_all(&data_dir)?;
+
         let logs_ref = Arc::clone(&self.logs);
         let pid_owned = plugin.id.clone();
-        rpc::invoke_plugin(
+        let mut outcome = rpc::invoke_plugin(
             Path::new(&plugin.path),
             &plugin.manifest,
             &plugin.config,
+            &data_dir,
             method,
             params,
             db,
@@ -413,7 +428,36 @@ impl PluginHost {
                     entry.push_back(line);
                 }
             },
-        )
+        )?;
+
+        if method == "panel.action" {
+            if let Some(open_path) = outcome
+                .result
+                .get("openPath")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+            {
+                let allowed = Path::new(&open_path).is_absolute()
+                    && std::fs::canonicalize(&data_dir)
+                        .and_then(|canon_dir| {
+                            std::fs::canonicalize(&open_path).map(|canon_file| {
+                                canon_file.is_file() && canon_file.starts_with(&canon_dir)
+                            })
+                        })
+                        .unwrap_or(false);
+                if !allowed {
+                    if let Some(obj) = outcome.result.as_object_mut() {
+                        obj.remove("openPath");
+                    }
+                    outcome.toasts.push(rpc::PluginToast {
+                        level: "error".to_string(),
+                        message: "已拒绝打开插件数据目录之外的路径".to_string(),
+                    });
+                }
+            }
+        }
+
+        Ok(outcome)
     }
 
     pub fn sync_inventory(
@@ -872,5 +916,189 @@ permissions: []
         assert!(host.remove_registry_source(&db, registry::DEFAULT_REGISTRY_URL).is_err());
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn host_callbacks_enforce_permissions_and_data_dir() {
+        let db = Database::new(":memory:").unwrap();
+        let pool = SessionPool::new();
+        let srv = db
+            .add_server(&ServerInput {
+                name: "load-01".to_string(),
+                host: "10.0.0.50".to_string(),
+                port: Some(22),
+                username: "ops".to_string(),
+                password: Some("secret-pass".to_string()),
+                group_name: Some("perf".to_string()),
+                ..Default::default()
+            })
+            .unwrap();
+
+        let temp_dir = std::env::temp_dir().join(format!("orbit-plugin-cb-{}", uuid::Uuid::new_v4()));
+        let host = PluginHost::new(temp_dir.clone());
+
+        let py_script = r#"import json, os, sys
+init_data_dir = ""
+cb_seq = 0
+def send(o):
+    sys.stdout.write(json.dumps(o) + "\n")
+    sys.stdout.flush()
+def call_host(method, params):
+    global cb_seq
+    cb_seq += 1
+    rid = f"cb-{cb_seq}"
+    send({"jsonrpc": "2.0", "id": rid, "method": method, "params": params})
+    while True:
+        msg = json.loads(sys.stdin.readline())
+        if msg.get("id") == rid:
+            return msg
+for line in sys.stdin:
+    msg = json.loads(line)
+    m = msg.get("method")
+    if m == "shutdown":
+        break
+    if m == "initialize":
+        init_data_dir = (msg.get("params") or {}).get("dataDir", "")
+        send({"jsonrpc": "2.0", "id": msg["id"], "result": {"ok": True}})
+    elif m == "panel.render":
+        p = msg.get("params") or {}
+        mode = p.get("mode", "list")
+        if mode == "bad_dl":
+            r = call_host("host.sftp.download", {"serverId": "fake", "remotePath": "/tmp/a", "localSubdir": "../x"})
+            send({"jsonrpc": "2.0", "id": msg["id"], "result": {"resp": r}})
+        else:
+            r = call_host("host.servers.list", {})
+            send({"jsonrpc": "2.0", "id": msg["id"], "result": {
+                "resp": r,
+                "envDataDir": os.environ.get("ORBIT_PLUGIN_DATA_DIR", ""),
+                "initDataDir": init_data_dir,
+            }})
+    elif m == "panel.action":
+        p = msg.get("params") or {}
+        if p.get("kind") == "valid":
+            f = os.path.join(init_data_dir, "report.html")
+            with open(f, "w", encoding="utf-8") as fh:
+                fh.write("<h1>ok</h1>")
+            send({"jsonrpc": "2.0", "id": msg["id"], "result": {"openPath": f}})
+        else:
+            send({"jsonrpc": "2.0", "id": msg["id"], "result": {"openPath": "/etc/hosts"}})
+"#;
+
+        let ok_dir = temp_dir.join("com.test.permok");
+        std::fs::create_dir_all(&ok_dir).unwrap();
+        std::fs::write(
+            ok_dir.join("manifest.yaml"),
+            r#"apiVersion: orbit.plugin/v1
+id: com.test.permok
+name: Perm OK
+version: 1.0.0
+runtime:
+  type: process
+  command: python3
+  args: ["main.py"]
+permissions:
+  - servers.read
+  - sftp.transfer
+  - panel.render
+"#,
+        )
+        .unwrap();
+        std::fs::write(ok_dir.join("main.py"), py_script).unwrap();
+
+        let no_dir = temp_dir.join("com.test.noperm");
+        std::fs::create_dir_all(&no_dir).unwrap();
+        std::fs::write(
+            no_dir.join("manifest.yaml"),
+            r#"apiVersion: orbit.plugin/v1
+id: com.test.noperm
+name: No Perm
+version: 1.0.0
+runtime:
+  type: process
+  command: python3
+  args: ["main.py"]
+permissions:
+  - panel.render
+"#,
+        )
+        .unwrap();
+        std::fs::write(no_dir.join("main.py"), py_script).unwrap();
+
+        let res_ok = host
+            .call_plugin(&db, &pool, true, "com.test.permok", "panel.render", json!({"mode": "list"}))
+            .unwrap();
+        let expected_data_dir = host.data_dir_for("com.test.permok");
+        assert_eq!(res_ok.result["envDataDir"], expected_data_dir.to_string_lossy().as_ref());
+        assert_eq!(res_ok.result["initDataDir"], expected_data_dir.to_string_lossy().as_ref());
+        let servers = res_ok.result["resp"]["result"]["servers"].as_array().unwrap();
+        let found = servers.iter().find(|s| s["id"] == srv.id).unwrap();
+        assert_eq!(found["name"], "load-01");
+        assert!(found.get("password").is_none());
+        assert!(found.get("privateKey").is_none());
+        assert!(found.get("private_key").is_none());
+
+        let res_no = host
+            .call_plugin(&db, &pool, true, "com.test.noperm", "panel.render", json!({"mode": "list"}))
+            .unwrap();
+        assert!(res_no.result["resp"].get("error").is_some());
+
+        let res_bad_dl = host
+            .call_plugin(&db, &pool, true, "com.test.permok", "panel.render", json!({"mode": "bad_dl"}))
+            .unwrap();
+        assert!(res_bad_dl.result["resp"]["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("localSubdir 非法"));
+
+        let res_open_ok = host
+            .call_plugin(&db, &pool, true, "com.test.permok", "panel.action", json!({"kind": "valid"}))
+            .unwrap();
+        assert!(res_open_ok.result["openPath"].as_str().unwrap().ends_with("report.html"));
+        assert!(res_open_ok.toasts.is_empty());
+
+        let res_open_bad = host
+            .call_plugin(&db, &pool, true, "com.test.permok", "panel.action", json!({"kind": "outside"}))
+            .unwrap();
+        assert!(res_open_bad.result.get("openPath").is_none());
+        assert!(!res_open_bad.toasts.is_empty());
+        assert_eq!(res_open_bad.toasts[0].level, "error");
+
+        assert!(expected_data_dir.is_dir());
+        host.uninstall(&db, "com.test.permok").unwrap();
+        assert!(!expected_data_dir.exists());
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn jmeter_template_installs_and_renders_without_session() {
+        let db = Database::new(":memory:").unwrap();
+        let pool = SessionPool::new();
+        let temp_dir = std::env::temp_dir().join(format!("orbit-jmeter-tpl-{}", uuid::Uuid::new_v4()));
+        let host = PluginHost::new(temp_dir.clone());
+
+        let cat = host.install_template(&db, "com.orbit.jmeter").unwrap();
+        let jm = cat.installed.iter().find(|p| p.id == "com.orbit.jmeter").unwrap();
+        assert!(jm.load_error.is_none(), "load_error: {:?}", jm.load_error);
+        assert!(jm.manifest.runtime.platforms.contains_key("windows-x64"));
+        assert!(jm.manifest.has_permission("ssh.exec"));
+        assert!(jm.manifest.has_permission("sftp.transfer"));
+        assert!(jm.manifest.has_permission("servers.read"));
+        assert!(jm.manifest.has_permission("panel.render"));
+
+        let render = host
+            .call_plugin(
+                &db,
+                &pool,
+                true,
+                "com.orbit.jmeter",
+                "panel.render",
+                json!({"panelId": "jmeter-console", "sessionContext": {}}),
+            )
+            .unwrap();
+        assert!(render.result["title"].as_str().unwrap().contains("JMeter"));
+        assert_eq!(render.result["blocks"][0]["type"], "empty_state");
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
     }
 }
