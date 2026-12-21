@@ -30,7 +30,7 @@ export function Icon({ name }: { name: string }) {
   return <svg className="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name] || paths.terminal}</svg>;
 }
 
-export function AssetSidebar({ servers, current, ready, connect, add, manage, database, snippets, remove, connected, edit, changed, collapsed = false, onExpand }: {
+export function AssetSidebar({ servers, current, ready, connect, add, manage, database, snippets, remove, connected, edit, changed, collapsed = false, onExpand, width = 245, onResize }: {
   edit: (server: Server) => void;
   changed: () => void;
   servers: Server[];
@@ -45,6 +45,8 @@ export function AssetSidebar({ servers, current, ready, connect, add, manage, da
   snippets: () => void;
   collapsed?: boolean;
   onExpand?: () => void;
+  width?: number;
+  onResize?: (width: number) => void;
 }) {
   const [menu, setMenu] = useState('');
   const [busy, setBusy] = useState(false);
@@ -158,7 +160,7 @@ export function AssetSidebar({ servers, current, ready, connect, add, manage, da
     .filter(server => filter === 'recent' ? !!server.last_connected_at : filter.startsWith('tag:') ? org.tag_links.some(link => link.server_id === server.id && link.tag_id === filter.slice(4)) : !server.folder_id);
 
   return (
-    <aside className="sidebar">
+    <aside className="sidebar" style={{ width }}>
       <label className="asset-search">
         <Icon name="search" />
         <input aria-label="搜索服务器" placeholder="筛选左侧资产…" value={query} onChange={event => setQuery(event.target.value)} />
@@ -216,6 +218,30 @@ export function AssetSidebar({ servers, current, ready, connect, add, manage, da
         ))}
       </nav>
       {notice && <p className="asset-notice" role="status">{notice}</p>}
+      <div
+        className="sidebar-resizer"
+        role="separator"
+        aria-label="调整资产栏宽度"
+        aria-orientation="vertical"
+        tabIndex={0}
+        aria-valuenow={width}
+        aria-valuemin={180}
+        aria-valuemax={480}
+        onKeyDown={event => {
+          if (event.key === 'ArrowLeft') onResize?.(width - 20);
+          if (event.key === 'ArrowRight') onResize?.(width + 20);
+        }}
+        onPointerDown={event => {
+          event.preventDefault();
+          event.currentTarget.setPointerCapture(event.pointerId);
+        }}
+        onPointerMove={event => {
+          if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+            onResize?.(event.clientX - event.currentTarget.parentElement!.getBoundingClientRect().left);
+          }
+        }}
+        onPointerUp={event => event.currentTarget.releasePointerCapture(event.pointerId)}
+      />
     </aside>
   );
 }

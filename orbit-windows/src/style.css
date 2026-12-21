@@ -186,7 +186,6 @@ input[type="checkbox"], input[type="radio"] {
   padding: 0 8px 0 12px;
   background: var(--bg-sidebar);
   border-right: 1px solid var(--border);
-  transition: width 0.15s ease;
 }
 .topbar-brand.collapsed {
   width: 48px;
@@ -443,6 +442,7 @@ input[type="checkbox"], input[type="radio"] {
 
 /* Left Asset Sidebar */
 .sidebar {
+  position: relative;
   width: 245px;
   flex-shrink: 0;
   border-right: 1px solid var(--border);
@@ -456,6 +456,8 @@ input[type="checkbox"], input[type="radio"] {
   padding: 8px 0;
   gap: 6px;
 }
+.sidebar-resizer { position: absolute; top: 0; right: -3px; bottom: 0; width: 6px; cursor: col-resize; touch-action: none; z-index: 5; }
+.sidebar-resizer:hover, .sidebar-resizer:focus-visible { background: var(--accent-soft); }
 .rail-btn {
   width: 34px;
   height: 34px;

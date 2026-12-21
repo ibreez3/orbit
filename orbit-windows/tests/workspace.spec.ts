@@ -201,6 +201,19 @@ test('workspace matches native layout and quick connection retains sessions', as
   expect(await page.evaluate(() => (window as any).calls.filter((call: any) => call.command === 'connect').length)).toBe(1);
 });
 
+test('asset sidebar can be resized and persists width', async ({ page }) => {
+  const handle = await page.getByRole('separator', { name: '调整资产栏宽度' }).boundingBox();
+  await page.mouse.move(handle!.x + handle!.width / 2, handle!.y + 200);
+  await page.mouse.down();
+  await page.mouse.move(handle!.x + handle!.width / 2 + 100, handle!.y + 200, { steps: 5 });
+  await page.mouse.up();
+  const sidebar = await page.locator('.sidebar').boundingBox();
+  const brand = await page.locator('.topbar-brand').boundingBox();
+  expect(Math.abs(sidebar!.width - 345)).toBeLessThanOrEqual(2);
+  expect(brand!.width).toBe(sidebar!.width);
+  expect(await page.evaluate(() => localStorage.getItem('orbit-sidebar-width'))).toBe(String(Math.round(sidebar!.width)));
+});
+
 
 test('quick address entry opens temporary connection and settings use native categories', async ({ page }) => {
   await page.getByLabel('快速连接').fill('dev@example.test:2222');
@@ -226,7 +239,7 @@ test('nested split layout belongs to its tab and closes only the focused pane', 
   await page.keyboard.press('Control+Alt+D');
   await expect(page.locator('.terminal-pane.active')).toHaveCount(3);
   await expect(page.getByRole('tab')).toHaveCount(1);
-  await expect(page.getByRole('separator')).toHaveCount(2);
+  await expect(page.getByRole('separator', { name: '调整分屏' })).toHaveCount(2);
   await page.getByRole('button', { name: '开发服务器 dev@10.0.0.10' }).click();
   await expect(page.locator('.terminal-pane.active')).toHaveCount(1);
   await page.getByRole('tab', { name: 'PowerShell' }).click();
