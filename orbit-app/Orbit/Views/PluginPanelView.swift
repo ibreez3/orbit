@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct PluginPanelView: View {
     @EnvironmentObject var toolState: ToolState
@@ -21,6 +22,7 @@ struct PluginPanelView: View {
     @State private var pendingConfirmTableIndex: Int?
     @State private var requestSeq: UInt64 = 0
     @State private var activeTask: Task<Void, Never>?
+    @State private var autoRefreshTask: Task<Void, Never>?
     @State private var dragStartWidth: CGFloat?
 
     private var visibleDocument: PluginPanelDocument? {
@@ -140,6 +142,8 @@ struct PluginPanelView: View {
         }
         .onAppear { loadPanel(for: activePanel) }
         .onDisappear {
+            autoRefreshTask?.cancel()
+            autoRefreshTask = nil
             activeTask?.cancel()
             activeTask = nil
             requestSeq &+= 1
@@ -694,25 +698,15 @@ struct PluginPanelView: View {
                     .foregroundStyle(.secondary)
             }
             ForEach(fields) { field in
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(field.label)
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                    TextField(field.placeholder ?? "", text: Binding(
-                        get: { formValues[index]?[field.key] ?? field.default?.stringValue ?? "" },
-                        set: { val in
-                            var dict = formValues[index] ?? [:]
-                            dict[field.key] = val
-                            formValues[index] = dict
-                        }
-                    ))
-                    .textFieldStyle(.roundedBorder)
-                    .font(.system(size: 12))
-                }
+                formFieldView(field, blockIndex: index)
             }
             if let submitAction = block.submitAction {
                 Button(block.submitLabel ?? "提交") {
-                    let values = (formValues[index] ?? [:]).mapValues { JSONValue.string($0) }
+                    var values: [String: JSONValue] = [:]
+                    for field in fields {
+                        let resolved = formValues[index]?[field.key] ?? field.default?.stringValue ?? ""
+                        values[field.key] = .string(resolved)
+                    }
                     executeAction(
                         PluginActionSpec(id: submitAction, label: block.submitLabel ?? "提交", style: "primary", payload: values, confirm: nil),
                         extraPayload: nil
@@ -720,11 +714,116 @@ struct PluginPanelView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
+                .disabled(isLoading)
             }
         }
         .padding(10)
         .background(Color.primary.opacity(0.035))
         .clipShape(RoundedRectangle(cornerRadius: 8))
+    }
+
+    @ViewBuilder
+    private func formFieldView(_ field: PluginFormField, blockIndex index: Int) -> some View {
+        let fieldType = (field.type ?? "text").lowercased()
+        let binding = Binding<String>(
+            get: { formValues[index]?[field.key] ?? field.default?.stringValue ?? "" },
+            set: { val in
+                var dict = formValues[index] ?? [:]
+                dict[field.key] = val
+                formValues[index] = dict
+            }
+        )
+        switch fieldType {
+        case "select":
+            VStack(alignment: .leading, spacing: 3) {
+                Text(field.label)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                Picker("", selection: binding) {
+                    ForEach(field.options ?? [], id: \.value) { opt in
+                        Text(opt.label).tag(opt.value)
+                    }
+                }
+                .pickerStyle(.menu)
+                .labelsHidden()
+            }
+        case "boolean":
+            Toggle(
+                field.label,
+                isOn: Binding<Bool>(
+                    get: {
+                        let raw = binding.wrappedValue.lowercased()
+                        return raw == "true" || raw == "1"
+                    },
+                    set: { binding.wrappedValue = $0 ? "true" : "false" }
+                )
+            )
+            .font(.system(size: 11.5))
+        case "textarea":
+            VStack(alignment: .leading, spacing: 3) {
+                Text(field.label)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                TextEditor(text: binding)
+                    .font(.system(size: 11.5, design: .monospaced))
+                    .frame(height: 72)
+                    .padding(2)
+                    .background(Color(NSColor.textBackgroundColor))
+                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.primary.opacity(0.16), lineWidth: 1))
+            }
+        case "file":
+            let rawValue = binding.wrappedValue
+            let paths = rawValue.split(separator: "\n").map(String.init).filter { !$0.isEmpty }
+            VStack(alignment: .leading, spacing: 3) {
+                Text(field.label)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                HStack(spacing: 6) {
+                    Text(paths.isEmpty ? (field.placeholder ?? "未选择文件") : paths.joined(separator: "；"))
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(paths.isEmpty ? Color.secondary : Color.primary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Button("选择…") {
+                        pickFiles(for: field, into: binding)
+                    }
+                    .controlSize(.small)
+                    if !paths.isEmpty {
+                        Button("清除") {
+                            binding.wrappedValue = ""
+                        }
+                        .controlSize(.small)
+                    }
+                }
+            }
+        default:
+            VStack(alignment: .leading, spacing: 3) {
+                Text(field.label)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                TextField(field.placeholder ?? "", text: binding)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 12))
+            }
+        }
+    }
+
+    private func pickFiles(for field: PluginFormField, into binding: Binding<String>) {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = field.multiple ?? false
+        if let exts = field.extensions, !exts.isEmpty {
+            let types = exts.compactMap { UTType(filenameExtension: $0) }
+            if !types.isEmpty {
+                panel.allowedContentTypes = types
+            }
+        }
+        if panel.runModal() == .OK {
+            binding.wrappedValue = panel.urls.map(\.path).joined(separator: "\n")
+        }
     }
 
     @ViewBuilder
@@ -807,6 +906,8 @@ struct PluginPanelView: View {
     }
 
     private func resetStateForPanelSwitch() {
+        autoRefreshTask?.cancel()
+        autoRefreshTask = nil
         activeTask?.cancel()
         activeTask = nil
         requestSeq &+= 1
@@ -831,8 +932,26 @@ struct PluginPanelView: View {
             && toolState.activePluginPanel?.id == target.id
     }
 
+    private func scheduleAutoRefresh(token: UInt64, target: ActivePluginPanel, sec: Int?) {
+        autoRefreshTask?.cancel()
+        autoRefreshTask = nil
+        guard let sec, sec >= 3 else { return }
+        autoRefreshTask = Task {
+            try? await Task.sleep(nanoseconds: UInt64(sec) * 1_000_000_000)
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                guard self.isRequestCurrent(token: token, target: target),
+                      !self.isLoading,
+                      self.pendingConfirmAction == nil else { return }
+                self.loadPanel(for: target)
+            }
+        }
+    }
+
     private func loadPanel(for target: ActivePluginPanel? = nil) {
         let resolvedTarget = target ?? activePanel
+        autoRefreshTask?.cancel()
+        autoRefreshTask = nil
         activeTask?.cancel()
         requestSeq &+= 1
         let token = requestSeq
@@ -856,6 +975,7 @@ struct PluginPanelView: View {
                     self.documentOwnerId = resolvedTarget.id
                     if let firstToast = outcome.toasts.last { self.toast = firstToast }
                     self.isLoading = false
+                    self.scheduleAutoRefresh(token: token, target: resolvedTarget, sec: doc.autoRefreshSec)
                 }
             } catch {
                 await MainActor.run {
@@ -915,7 +1035,13 @@ struct PluginPanelView: View {
                        let tv = OrbitBridge.shared.terminalView(for: sid) as? OrbitTerminalView {
                         appState.insertSnippetCommand(cmd, into: tv)
                     }
+                    if let openPath = resp.openPath, !openPath.isEmpty {
+                        NSWorkspace.shared.open(URL(fileURLWithPath: openPath))
+                    }
                     self.isLoading = false
+                    if let updatedPanel = resp.panel {
+                        self.scheduleAutoRefresh(token: token, target: target, sec: updatedPanel.autoRefreshSec)
+                    }
                 }
             } catch {
                 await MainActor.run {
