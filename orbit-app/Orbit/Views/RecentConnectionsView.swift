@@ -5,6 +5,7 @@ struct RecentConnectionsView: View {
     @EnvironmentObject var inventoryState: InventoryState
     @EnvironmentObject var tabState: TabState
     @EnvironmentObject var uiState: UIState
+    @Environment(\.orbitThemeChrome) private var chrome
 
     var body: some View {
         let items = displayedRows
@@ -47,7 +48,7 @@ struct RecentConnectionsView: View {
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, minHeight: 88)
-                    .background(Color.primary.opacity(0.025))
+                    .background(chrome.cardBg)
                     .clipShape(RoundedRectangle(cornerRadius: 8))
             } else {
                 VStack(spacing: 0) {
@@ -65,7 +66,7 @@ struct RecentConnectionsView: View {
                         }
                     }
                 }
-                .background(Color.primary.opacity(0.025))
+                .background(chrome.cardBg)
                 .clipShape(RoundedRectangle(cornerRadius: 8))
             }
         }

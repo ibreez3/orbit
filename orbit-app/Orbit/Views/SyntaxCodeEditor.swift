@@ -158,23 +158,37 @@ enum CodeSyntaxHighlighter {
         }
     }
 
-    static func highlight(_ storage: NSTextStorage, language: CodeLanguage, font: NSFont) {
+    static func highlight(_ storage: NSTextStorage, language: CodeLanguage, font: NSFont, chrome: ThemeChrome? = nil) {
         let fullRange = NSRange(location: 0, length: storage.length)
         storage.beginEditing()
         storage.setAttributes([
             .font: font,
-            .foregroundColor: NSColor.textColor
+            .foregroundColor: chrome?.nsEditorText ?? NSColor.textColor
         ], range: fullRange)
 
         if language != .plain, storage.length <= maxHighlightUTF16 {
             let text = storage.string
             for rule in rules(for: language) {
+                let color: NSColor
+                if let chrome {
+                    if rule.color == commentColor { color = chrome.nsSyntaxComment }
+                    else if rule.color == stringColor { color = chrome.nsSyntaxString }
+                    else if rule.color == keywordColor { color = chrome.nsSyntaxKeyword }
+                    else if rule.color == keyColor { color = chrome.nsSyntaxKey }
+                    else if rule.color == numberColor { color = chrome.nsSyntaxNumber }
+                    else if rule.color == errorColor { color = chrome.nsSyntaxError }
+                    else if rule.color == warnColor { color = chrome.nsSyntaxWarn }
+                    else if rule.color == infoColor { color = chrome.nsSyntaxInfo }
+                    else { color = rule.color }
+                } else {
+                    color = rule.color
+                }
                 rule.regex.enumerateMatches(in: text, options: [], range: fullRange) { match, _, _ in
                     guard let match else { return }
                     let range = match.numberOfRanges > 1 && match.range(at: 1).location != NSNotFound
                         ? match.range(at: 1)
                         : match.range
-                    storage.addAttribute(.foregroundColor, value: rule.color, range: range)
+                    storage.addAttribute(.foregroundColor, value: color, range: range)
                 }
             }
         }
@@ -240,6 +254,9 @@ final class LineNumberRulerView: NSRulerView {
     var highlightedLine: Int? {
         didSet { needsDisplay = true }
     }
+    var gutterBackgroundColor: NSColor = NSColor.controlBackgroundColor.withAlphaComponent(0.75)
+    var lineNumberColor: NSColor = NSColor.secondaryLabelColor
+    var highlightColor: NSColor = NSColor.controlAccentColor
 
     init(textView: NSTextView) {
         self.textView = textView
@@ -253,7 +270,7 @@ final class LineNumberRulerView: NSRulerView {
     }
 
     override func drawHashMarksAndLabels(in rect: NSRect) {
-        NSColor.controlBackgroundColor.withAlphaComponent(0.75).setFill()
+        gutterBackgroundColor.setFill()
         rect.fill()
 
         NSColor.separatorColor.setFill()
@@ -296,7 +313,7 @@ final class LineNumberRulerView: NSRulerView {
                 let isHighlighted = highlightedLine == lineNumber
                 let attrs: [NSAttributedString.Key: Any] = [
                     .font: font,
-                    .foregroundColor: isHighlighted ? NSColor.controlAccentColor : NSColor.secondaryLabelColor
+                    .foregroundColor: isHighlighted ? highlightColor : lineNumberColor
                 ]
                 let label = "\(lineNumber)" as NSString
                 let size = label.size(withAttributes: attrs)
@@ -318,6 +335,7 @@ final class LineNumberRulerView: NSRulerView {
 }
 
 struct SyntaxCodeEditorView: NSViewRepresentable {
+    @Environment(\.orbitThemeChrome) private var chrome
     @Binding var text: String
     let language: CodeLanguage
     let isEditable: Bool
@@ -334,7 +352,7 @@ struct SyntaxCodeEditorView: NSViewRepresentable {
         scrollView.hasHorizontalScroller = true
         scrollView.autohidesScrollers = true
         scrollView.drawsBackground = true
-        scrollView.backgroundColor = NSColor.textBackgroundColor
+        scrollView.backgroundColor = chrome.nsEditorBg
 
         let textView = NSTextView()
         textView.isRichText = false
@@ -346,9 +364,11 @@ struct SyntaxCodeEditorView: NSViewRepresentable {
         textView.isEditable = isEditable
         textView.isSelectable = true
         textView.drawsBackground = true
-        textView.backgroundColor = NSColor.textBackgroundColor
+        textView.backgroundColor = chrome.nsEditorBg
+        textView.textColor = chrome.nsEditorText
+        textView.insertionPointColor = chrome.nsEditorCaret
         textView.textContainerInset = NSSize(width: 8, height: 8)
-        textView.font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
+        textView.font = TerminalRenderSettings.codeEditorFont(size: 12.5)
         textView.isHorizontallyResizable = false
         textView.isVerticallyResizable = true
         textView.autoresizingMask = [.width]
@@ -358,12 +378,16 @@ struct SyntaxCodeEditorView: NSViewRepresentable {
         scrollView.documentView = textView
 
         let ruler = LineNumberRulerView(textView: textView)
+        ruler.gutterBackgroundColor = chrome.nsEditorGutterBg
+        ruler.lineNumberColor = chrome.nsSyntaxComment
+        ruler.highlightColor = NSColor(chrome.accentColor)
         scrollView.verticalRulerView = ruler
         scrollView.hasVerticalRuler = true
         scrollView.rulersVisible = true
 
         context.coordinator.textView = textView
         context.coordinator.rulerView = ruler
+        context.coordinator.lastChrome = chrome
 
         NotificationCenter.default.addObserver(
             context.coordinator,
@@ -384,6 +408,25 @@ struct SyntaxCodeEditorView: NSViewRepresentable {
         textView.isEditable = isEditable
         context.coordinator.rulerView?.highlightedLine = highlightedLine
 
+        let chromeChanged = context.coordinator.lastChrome != chrome
+        if chromeChanged {
+            context.coordinator.lastChrome = chrome
+            scrollView.backgroundColor = chrome.nsEditorBg
+            textView.backgroundColor = chrome.nsEditorBg
+            textView.textColor = chrome.nsEditorText
+            textView.insertionPointColor = chrome.nsEditorCaret
+            context.coordinator.rulerView?.gutterBackgroundColor = chrome.nsEditorGutterBg
+            context.coordinator.rulerView?.lineNumberColor = chrome.nsSyntaxComment
+            context.coordinator.rulerView?.highlightColor = NSColor(chrome.accentColor)
+            context.coordinator.rulerView?.needsDisplay = true
+        }
+
+        let desiredFont = TerminalRenderSettings.codeEditorFont(size: 12.5)
+        let fontChanged = textView.font != desiredFont
+        if fontChanged {
+            textView.font = desiredFont
+        }
+
         let languageChanged = context.coordinator.lastLanguage != language
         if textView.string != text && !context.coordinator.isUpdatingFromTextView {
             let selectedRanges = textView.selectedRanges
@@ -400,7 +443,7 @@ struct SyntaxCodeEditorView: NSViewRepresentable {
                 textView.selectedRanges = safeRanges
             }
             context.coordinator.rulerView?.needsDisplay = true
-        } else if languageChanged {
+        } else if languageChanged || chromeChanged || fontChanged {
             context.coordinator.applyHighlighting(language: language)
         }
 
@@ -416,9 +459,9 @@ struct SyntaxCodeEditorView: NSViewRepresentable {
         weak var rulerView: LineNumberRulerView?
         var isUpdatingFromTextView = false
         var lastLanguage: CodeLanguage = .plain
+        var lastChrome: ThemeChrome?
         var lastJumpToken: Int = 0
         private var highlightWorkItem: DispatchWorkItem?
-        private let editorFont = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
 
         init(_ parent: SyntaxCodeEditorView) {
             self.parent = parent
@@ -454,7 +497,8 @@ struct SyntaxCodeEditorView: NSViewRepresentable {
         func applyHighlighting(language: CodeLanguage) {
             lastLanguage = language
             guard let textView, let storage = textView.textStorage else { return }
-            CodeSyntaxHighlighter.highlight(storage, language: language, font: editorFont)
+            let font = TerminalRenderSettings.codeEditorFont(size: 12.5)
+            CodeSyntaxHighlighter.highlight(storage, language: language, font: font, chrome: parent.chrome)
             rulerView?.needsDisplay = true
         }
 

@@ -20,6 +20,17 @@ final class AgentApprovalController: NSObject, AgentApprovalPresenting {
     private var active: Pending?
     private var panel: NSPanel?
     private var timeoutWorkItem: DispatchWorkItem?
+    private var attentionRequestId: Int?
+
+    static func configurePanel(_ panel: NSPanel, title: String) {
+        panel.title = title
+        panel.styleMask = [.titled]
+        panel.isReleasedWhenClosed = false
+        panel.isFloatingPanel = true
+        panel.hidesOnDeactivate = false
+        panel.level = .floating
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+    }
 
     func requestAdmission(_ request: AgentAdmissionRequest) async -> Bool {
         await enqueue(requestId: request.requestId, kind: .admission(request))
@@ -81,11 +92,7 @@ final class AgentApprovalController: NSObject, AgentApprovalPresenting {
         )
 
         let panel = NSPanel(contentViewController: NSHostingController(rootView: view))
-        panel.title = title
-        panel.styleMask = [.titled]
-        panel.isReleasedWhenClosed = false
-        panel.level = .floating
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        Self.configurePanel(panel, title: title)
         panel.centerOverMainWindow()
         self.panel = panel
 
@@ -95,7 +102,10 @@ final class AgentApprovalController: NSObject, AgentApprovalPresenting {
         timeoutWorkItem = workItem
         DispatchQueue.main.asyncAfter(deadline: .now() + 120, execute: workItem)
 
+        NSApp.unhide(nil)
+        attentionRequestId = NSApp.requestUserAttention(.criticalRequest)
         NSApp.activate(ignoringOtherApps: true)
+        panel.orderFrontRegardless()
         panel.makeKeyAndOrderFront(nil)
     }
 
@@ -104,6 +114,10 @@ final class AgentApprovalController: NSObject, AgentApprovalPresenting {
         active = nil
         timeoutWorkItem?.cancel()
         timeoutWorkItem = nil
+        if let attentionRequestId {
+            NSApp.cancelUserAttentionRequest(attentionRequestId)
+            self.attentionRequestId = nil
+        }
         panel?.close()
         panel = nil
         pending.continuation.resume(returning: allowed)

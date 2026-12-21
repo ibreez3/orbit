@@ -2,6 +2,7 @@ import SwiftUI
 
 struct HomeView: View {
     @ObservedObject var appState: AppState
+    @Environment(\.orbitThemeChrome) private var chrome
 
     var body: some View {
         ScrollView {
@@ -43,6 +44,7 @@ struct HomeView: View {
             .frame(maxWidth: .infinity)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(chrome.surfaceBg)
         .onAppear {
             appState.loadServers()
         }

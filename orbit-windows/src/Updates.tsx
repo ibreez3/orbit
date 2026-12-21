@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { check, Update } from '@tauri-apps/plugin-updater';
+import { ModalScrim } from './ModalScrim';
 
 export function useUpdates(automatic: boolean) {
   const [visible, setVisible] = useState(false);
@@ -53,7 +54,7 @@ export function UpdateDialog({ updates }: { updates: ReturnType<typeof useUpdate
   const { visible, phase, update, error, progress } = updates;
   if (!visible) return null;
   const busy = ['checking', 'downloading', 'installing'].includes(phase);
-  return <div className="scrim"><section className="dialog" role="dialog" aria-label="软件更新"><h2>软件更新</h2>
+  return <ModalScrim dismissible={!busy} onClose={updates.close}><section className="dialog" role="dialog" aria-label="软件更新"><h2>软件更新</h2>
     {phase === 'checking' && <p role="status">正在检查更新…</p>}
     {phase === 'current' && <p role="status">当前已是最新版本。</p>}
     {update && <><p>{update.currentVersion} → {update.version}</p><pre className="update-notes">{update.body || '此版本未提供更新说明。'}</pre></>}
@@ -62,5 +63,5 @@ export function UpdateDialog({ updates }: { updates: ReturnType<typeof useUpdate
     {phase === 'installing' && <p role="status">正在启动安装程序，完成后将自动重启…</p>}
     {error && <p className="error" role="alert">{error}</p>}
     <div className="dialog-actions"><button disabled={busy} onClick={updates.close}>稍后</button>{phase === 'available' && <button className="primary" onClick={() => void updates.download()}>下载更新</button>}{phase === 'ready' && <button className="primary" onClick={() => void updates.install()}>安装并重启</button>}{phase === 'error' && <button onClick={() => void updates.checkNow()}>重试检查</button>}</div>
-  </section></div>;
+  </section></ModalScrim>;
 }

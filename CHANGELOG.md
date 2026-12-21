@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+## [v0.1.15] - 2026-12-21
+
+### Added
+- **Catppuccin 4-Flavor Full-UI Theme Suite & Bundled Maple Mono Font (macOS & Windows)**: Added full application UI + terminal theming for Catppuccin Latte, Frappé, Macchiato, and Mocha with Mauve accent (`#8839ef` / `#ca9ee6` / `#c6a0f6` / `#cba6f7`), bundled Maple Mono variable font with ligatures enabled by default in terminal and code editor surfaces, and a 4-card Catppuccin theme selector in Settings.
+- **Server Multi-Tagging & Tag-Based Batch AI Agent Exposure (Rust, macOS & Windows)**: Added multi-tag assignment during Xshell/`~/.ssh/config` import, single-server editing, folder subtree context menus, and a dedicated bulk tagging dialog, plus tag/filter-driven batch AI Agent server authorization (`gateway_expose_batch` / `AgentExposureStore`).
+- **OPP Plugin Host Extensions (Rust, macOS & Windows)**: Added per-plugin isolated data directories (`ORBIT_PLUGIN_DATA_DIR` / `initialize.dataDir`, cleaned on uninstall), reverse callbacks `host.servers.list` (`servers.read`), `host.sftp.upload` and `host.sftp.download` (`sftp.transfer`, confined to the plugin data dir), guarded `openPath`/`open_local_path` local report opening, `autoRefreshSec` panel polling, and full `form` field rendering (`text`, `number`, `textarea`, `select`, `boolean`, `file` with `multiple`/`extensions`).
+- **Built-in JMeter Load Test Console (`com.orbit.jmeter`)**: Added an official built-in plugin for remote single-node and distributed (Master-Slave) non-GUI JMeter tests over SSH/SFTP, with environment checks, node group management, precheck/upload flow, live `summary =` progress refresh, `statistics.json` parsing, and one-click local HTML report pullback/opening. See [docs/jmeter-plugin.md](docs/jmeter-plugin.md).
+
+### Fixed
+- **Minimized-Window AI Approval Wakeup (Windows & macOS)**: Unminimized, surfaced, and requested user attention when an external AI Agent creates a new admission or write approval request while Orbit is minimized, cleared attention once no pending approvals remain, and refreshed approval UI on window visibility/focus.
+- **Windows Workspace UI, Asset Sidebar Resize & Modal Fixes**: Made the asset sidebar splitter resizable and resolved 15 workspace UI, modal scrim, layout, and keyboard/focus bugs on Windows.
+- **macOS Theme Resource Loading & CoreText Ligatures**: Loaded bundled `.orbit-theme` files from both `Themes/` and flat app bundle resources, and applied proper CoreText common-ligatures + contextual-alternates feature selectors so Maple Mono ligatures render cleanly.
+- **Plugin Form Default Value Submission (macOS & Windows)**: Merged every field's `default` value into submitted form payloads even when untouched.
+
 ## [v0.1.14] - 2026-12-15
 
 ### Fixed

@@ -144,17 +144,25 @@ final class AgentGateway {
     }
 
     func applyServerExposureChange(serverId: String, enabled: Bool) {
+        applyServerExposureChange(serverIds: [serverId], enabled: enabled)
+    }
+
+    func applyServerExposureChange(serverIds: [String], enabled: Bool) {
+        let uniqueIds = Set(serverIds)
+        guard !uniqueIds.isEmpty else { return }
         lock.lock()
-        if enabled {
-            disabledServers.remove(serverId)
-        } else {
-            disabledServers.insert(serverId)
+        for serverId in uniqueIds {
+            if enabled {
+                disabledServers.remove(serverId)
+            } else {
+                disabledServers.insert(serverId)
+            }
+            serverGenerations[serverId, default: 0] &+= 1
         }
-        serverGenerations[serverId, default: 0] &+= 1
         let exec = execService
         let shells = shellManager
         let jobs = jobServers
-            .filter { $0.value == serverId }
+            .filter { uniqueIds.contains($0.value) }
             .map(\.key)
         for jobId in jobs {
             jobOwners.removeValue(forKey: jobId)
@@ -162,10 +170,14 @@ final class AgentGateway {
         }
         lock.unlock()
 
-        sessions.revokeServer(serverId: serverId)
+        for serverId in uniqueIds {
+            sessions.revokeServer(serverId: serverId)
+        }
         if !enabled {
             cancelJobs(jobs, using: exec)
-            Task { await shells?.closeAll(serverId: serverId) }
+            for serverId in uniqueIds {
+                Task { await shells?.closeAll(serverId: serverId) }
+            }
         }
     }
 

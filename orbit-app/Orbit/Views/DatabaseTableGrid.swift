@@ -18,6 +18,7 @@ struct DatabaseToolButton: View {
 }
 
 struct DatabaseTableGrid: View {
+    @Environment(\.orbitThemeChrome) private var chrome
     let query: DatabaseTableQuery
     let readOnly: Bool
     @Binding var navigationLocked: Bool
@@ -109,7 +110,7 @@ struct DatabaseTableGrid: View {
                 if loading { ProgressView().controlSize(.small) }
             }
             .disabled(loading)
-            .font(.caption).padding(6).background(.ultraThinMaterial)
+            .font(.caption).padding(6).background(chrome.isCatppuccin ? AnyShapeStyle(chrome.topBarBg) : AnyShapeStyle(.ultraThinMaterial))
             Divider()
             if let error { Text(error).foregroundStyle(.red).textSelection(.enabled).padding(5) }
             ScrollView([.horizontal, .vertical]) {
@@ -142,13 +143,13 @@ struct DatabaseTableGrid: View {
                                     reloadFromStart()
                                 }
                             }
-                        }.background(Color(nsColor: .controlBackgroundColor))
+                        }.background(chrome.sidebarBg)
                     }
                 }
             }
-            .font(.system(size: 11, design: .monospaced))
+            .font(TerminalRenderSettings.swiftUICodeFont(size: 11))
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(Color(nsColor: .textBackgroundColor))
+            .background(chrome.inputBg)
             .id(page)
             Divider()
             HStack(spacing: 6) {

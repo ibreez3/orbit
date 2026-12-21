@@ -1,0 +1,27 @@
+name = Catppuccin Frappé
+
+[palette]
+background = #303446
+foreground = #c6d0f5
+ansi-0 = #51576d
+ansi-1 = #e78284
+ansi-2 = #a6d189
+ansi-3 = #e5c890
+ansi-4 = #8caaee
+ansi-5 = #f4b8e4
+ansi-6 = #81c8be
+ansi-7 = #b5bfe2
+ansi-8 = #626880
+ansi-9 = #e78284
+ansi-10 = #a6d189
+ansi-11 = #e5c890
+ansi-12 = #8caaee
+ansi-13 = #f4b8e4
+ansi-14 = #81c8be
+ansi-15 = #a5adce
+
+[window]
+background = #292c3c
+
+[cursor]
+color = #f2d5cf

@@ -22,6 +22,7 @@ enum NSWindowPositioning {
         return candidates.first { window in
             window !== excluded
                 && window.isVisible
+                && !window.isMiniaturized
                 && !(window is NSPanel)
                 && window.canBecomeMain
         }

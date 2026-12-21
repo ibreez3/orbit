@@ -33,6 +33,15 @@ pub fn list_templates(installed_ids: &HashSet<String>) -> Vec<PluginTemplateSumm
             installed: installed_ids.contains("com.orbit.tencent"),
         },
         PluginTemplateSummary {
+            id: "com.orbit.jmeter".to_string(),
+            name: "JMeter 压测控制台".to_string(),
+            category: "性能测试".to_string(),
+            runtime_type: "process".to_string(),
+            description: "通过 SSH/SFTP 编排单机与分布式（Master-Slave）JMeter 非 GUI 压测，支持实时进度刷新与一键拉回本地打开 HTML 报告。".to_string(),
+            icon: "gauge.with.dots.needle.67percent".to_string(),
+            installed: installed_ids.contains("com.orbit.jmeter"),
+        },
+        PluginTemplateSummary {
             id: "com.orbit.log-pack".to_string(),
             name: "日志高亮与排查片段包".to_string(),
             category: "声明式扩展 (L1)".to_string(),
@@ -64,6 +73,11 @@ pub fn install_template(plugins_dir: &Path, template_id: &str) -> Result<String>
             std::fs::write(target_dir.join("manifest.yaml"), TENCENT_MANIFEST)?;
             std::fs::write(target_dir.join("bin/main.py"), TENCENT_SCRIPT)?;
         }
+        "com.orbit.jmeter" => {
+            std::fs::create_dir_all(target_dir.join("bin"))?;
+            std::fs::write(target_dir.join("manifest.yaml"), JMETER_MANIFEST)?;
+            std::fs::write(target_dir.join("bin/main.py"), JMETER_SCRIPT)?;
+        }
         "com.orbit.log-pack" => {
             std::fs::write(target_dir.join("manifest.yaml"), LOG_PACK_MANIFEST)?;
         }
@@ -72,6 +86,9 @@ pub fn install_template(plugins_dir: &Path, template_id: &str) -> Result<String>
 
     Ok(template_id.to_string())
 }
+
+const JMETER_MANIFEST: &str = include_str!("assets/jmeter/manifest.yaml");
+const JMETER_SCRIPT: &str = include_str!("assets/jmeter/main.py");
 
 const DOCKER_MANIFEST: &str = r#"apiVersion: orbit.plugin/v1
 id: com.orbit.docker

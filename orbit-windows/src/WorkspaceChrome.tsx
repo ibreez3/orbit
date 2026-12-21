@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Organization, Server, request } from './api';
 
 export function Icon({ name }: { name: string }) {
@@ -30,7 +31,7 @@ export function Icon({ name }: { name: string }) {
   return <svg className="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name] || paths.terminal}</svg>;
 }
 
-export function AssetSidebar({ servers, current, ready, connect, add, manage, database, snippets, remove, connected, edit, changed, collapsed = false, onExpand }: {
+export function AssetSidebar({ servers, current, ready, connect, add, manage, database, snippets, remove, connected, edit, changed, collapsed = false, onExpand, width = 245, onResize }: {
   edit: (server: Server) => void;
   changed: () => void;
   servers: Server[];
@@ -45,18 +46,55 @@ export function AssetSidebar({ servers, current, ready, connect, add, manage, da
   snippets: () => void;
   collapsed?: boolean;
   onExpand?: () => void;
+  width?: number;
+  onResize?: (width: number) => void;
 }) {
-  const [menu, setMenu] = useState('');
+  const [menu, setMenu] = useState<{ kind: 'server' | 'folder'; id: string; x: number; y: number; anchorTop?: number } | null>(null);
+  const [menuPos, setMenuPos] = useState({ top: 0, left: 0 });
+  const [folderTagInput, setFolderTagInput] = useState('');
+  const menuRef = useRef<HTMLDivElement>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
 
+  const openMenu = (kind: 'server' | 'folder', id: string, x: number, y: number, anchorTop?: number) => {
+    setMenuPos({ top: y, left: x });
+    setFolderTagInput('');
+    setMenu({ kind, id, x, y, anchorTop });
+  };
+
+  useLayoutEffect(() => {
+    if (!menu || !menuRef.current) return;
+    const { offsetWidth: w, offsetHeight: h } = menuRef.current;
+    const left = Math.max(8, Math.min(menu.x, window.innerWidth - w - 8));
+    const top = menu.y + h <= window.innerHeight - 8
+      ? menu.y
+      : Math.max(8, (menu.anchorTop ?? menu.y) - h - 4);
+    setMenuPos({ top, left });
+  }, [menu]);
+
   useEffect(() => {
-    const dismiss = (event: MouseEvent) => { if (!(event.target as Element).closest('.asset-entry')) setMenu(''); };
-    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') setMenu(''); };
-    window.addEventListener('click', dismiss);
+    if (!menu) return;
+    const dismiss = (event: PointerEvent) => {
+      const target = event.target as Element | null;
+      if (!target?.closest('.asset-menu') && !target?.closest('.asset-delete')) setMenu(null);
+    };
+    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') setMenu(null); };
+    const onResize = () => setMenu(null);
+    const onScroll = (event: Event) => {
+      if ((event.target as Element | null)?.closest?.('.asset-menu')) return;
+      setMenu(null);
+    };
+    window.addEventListener('pointerdown', dismiss);
     window.addEventListener('keydown', escape);
-    return () => { window.removeEventListener('click', dismiss); window.removeEventListener('keydown', escape); };
-  }, []);
+    window.addEventListener('resize', onResize);
+    window.addEventListener('scroll', onScroll, true);
+    return () => {
+      window.removeEventListener('pointerdown', dismiss);
+      window.removeEventListener('keydown', escape);
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('scroll', onScroll, true);
+    };
+  }, [menu]);
 
   async function operate(action: string, args: Record<string, unknown>, success: string) {
     setBusy(true);
@@ -65,7 +103,7 @@ export function AssetSidebar({ servers, current, ready, connect, add, manage, da
       await request(action, args);
       changed();
       setNotice(success);
-      setMenu('');
+      setMenu(null);
     } catch (error) {
       setNotice(String(error));
     } finally {
@@ -92,7 +130,12 @@ export function AssetSidebar({ servers, current, ready, connect, add, manage, da
   }, [servers]);
 
   const [expanded, setExpanded] = useState<string[]>(['databases']);
-  useEffect(() => { void request<Organization>('organization.list').then(value => { if (value) setOrg(value); }).catch(() => {}); }, [servers]);
+  useEffect(() => {
+    const refreshOrg = () => { void request<Organization>('organization.list').then(value => { if (value) setOrg(value); }).catch(() => {}); };
+    refreshOrg();
+    window.addEventListener('orbit-assets-changed', refreshOrg);
+    return () => window.removeEventListener('orbit-assets-changed', refreshOrg);
+  }, [servers]);
 
   if (collapsed) {
     return (
@@ -110,7 +153,7 @@ export function AssetSidebar({ servers, current, ready, connect, add, manage, da
     const isLive = connected.includes(server.id);
     const isSelected = current === server.id;
     return (
-      <div className="asset-entry" key={server.id} onContextMenu={event => { event.preventDefault(); setMenu(server.id); }}>
+      <div className="asset-entry" key={server.id} onContextMenu={event => { event.preventDefault(); openMenu('server', server.id, event.clientX, event.clientY); }}>
         <button className={`asset-server ${isSelected ? 'selected' : ''}`} disabled={!ready} aria-label={`${server.name} ${server.username}@${server.host}`} onClick={() => connect(server)}>
           <i className={`status-dot ${isLive ? 'online' : ''}`} aria-hidden="true" />
           <span>
@@ -118,18 +161,11 @@ export function AssetSidebar({ servers, current, ready, connect, add, manage, da
             <small>{server.username}@{server.host}</small>
           </span>
         </button>
-        <button className="asset-delete" aria-label={`服务器操作 ${server.name}`} aria-expanded={menu === server.id} onClick={() => setMenu(value => value === server.id ? '' : server.id)}>⋯</button>
-        {menu === server.id && (
-          <div className="asset-menu" role="menu" aria-label={`${server.name} 操作`}>
-            <button role="menuitem" onClick={() => { setMenu(''); connect(server); }}>连接</button>
-            <button role="menuitem" onClick={() => { setMenu(''); edit(server); }}>编辑连接</button>
-            <button role="menuitem" disabled={busy} onClick={() => void operate('server.duplicate', { id: server.id, name: `${server.name} 副本` }, '已复制服务器')}>复制服务器</button>
-            <button role="menuitem" disabled={busy} onClick={() => void operate('server.test', { id: server.id }, '连接测试成功')}>测试连接</button>
-            <button role="menuitem" disabled={busy} onClick={() => void operate('server.pin', { id: server.id, is_pinned: !server.is_pinned }, server.is_pinned ? '已取消置顶' : '已置顶')}>{server.is_pinned ? '取消置顶' : '置顶'}</button>
-            <button role="menuitem" onClick={() => void navigator.clipboard.writeText(`${server.username}@${server.host}:${server.port}`).then(() => { setMenu(''); setNotice('已复制连接地址'); }).catch(error => setNotice(String(error)))}>复制连接地址</button>
-            <button role="menuitem" className="danger-item" disabled={busy || connected.includes(server.id)} onClick={() => { setMenu(''); remove(server); }}>删除服务器</button>
-          </div>
-        )}
+        <button className="asset-delete" aria-label={`服务器操作 ${server.name}`} aria-expanded={menu?.kind === 'server' && menu.id === server.id} onClick={event => {
+          if (menu?.kind === 'server' && menu.id === server.id) { setMenu(null); return; }
+          const rect = event.currentTarget.getBoundingClientRect();
+          openMenu('server', server.id, rect.right - 160, rect.bottom + 4, rect.top);
+        }}>⋯</button>
       </div>
     );
   };
@@ -141,7 +177,12 @@ export function AssetSidebar({ servers, current, ready, connect, add, manage, da
     const open = expanded.includes(id) || !!query;
     return (
       <div className="asset-folder" key={id}>
-        <button className="asset-row" aria-expanded={open} onClick={() => setExpanded(value => value.includes(id) ? value.filter(value => value !== id) : [...value, id])}>
+        <button
+          className="asset-row"
+          aria-expanded={open}
+          onClick={() => setExpanded(value => value.includes(id) ? value.filter(value => value !== id) : [...value, id])}
+          onContextMenu={event => { event.preventDefault(); openMenu('folder', id, event.clientX, event.clientY); }}
+        >
           <span className={`disclosure ${open ? 'open' : ''}`}>›</span>
           <Icon name="folder" />
           <strong>{item.name}</strong>
@@ -156,9 +197,47 @@ export function AssetSidebar({ servers, current, ready, connect, add, manage, da
     .sort((a, b) => (filter === 'recent' ? (b.last_connected_at || '').localeCompare(a.last_connected_at || '') : 0) || Number(!!b.is_pinned) - Number(!!a.is_pinned) || (a.pin_order || 0) - (b.pin_order || 0))
     .filter(matches)
     .filter(server => filter === 'recent' ? !!server.last_connected_at : filter.startsWith('tag:') ? org.tag_links.some(link => link.server_id === server.id && link.tag_id === filter.slice(4)) : !server.folder_id);
+  const collectFolderServerIds = (folderId: string): string[] => {
+    const ids = new Set([folderId]);
+    const queue = [folderId];
+    while (queue.length) {
+      const current = queue.pop()!;
+      for (const item of org.folders) {
+        if (item.parent_id === current && !ids.has(item.id)) {
+          ids.add(item.id);
+          queue.push(item.id);
+        }
+      }
+    }
+    return servers.filter(server => server.folder_id && ids.has(server.folder_id)).map(server => server.id);
+  };
+
+  const applyNewTagToFolder = async (folderId: string, serverIds: string[]) => {
+    const trimmed = folderTagInput.trim();
+    if (!trimmed || !serverIds.length) return;
+    setBusy(true);
+    setNotice('');
+    try {
+      const existing = org.tags.find(tag => tag.name.toLowerCase() === trimmed.toLowerCase());
+      const tag = existing || await request<{ id: string; name: string }>('tag.create', { name: trimmed });
+      await request('server.batch_tags', { server_ids: serverIds, add_tag_ids: [tag.id], remove_tag_ids: [] });
+      changed();
+      setFolderTagInput('');
+      setNotice(`已为目录内 ${serverIds.length} 台主机添加标签「${tag.name}」`);
+      setMenu(null);
+    } catch (error) {
+      setNotice(String(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const menuServer = menu?.kind === 'server' ? servers.find(s => s.id === menu.id) : null;
+  const menuFolder = menu?.kind === 'folder' ? org.folders.find(f => f.id === menu.id) : null;
+  const menuFolderServerIds = menuFolder ? collectFolderServerIds(menuFolder.id) : [];
 
   return (
-    <aside className="sidebar">
+    <aside className="sidebar" style={{ width }}>
       <label className="asset-search">
         <Icon name="search" />
         <input aria-label="搜索服务器" placeholder="筛选左侧资产…" value={query} onChange={event => setQuery(event.target.value)} />
@@ -216,6 +295,119 @@ export function AssetSidebar({ servers, current, ready, connect, add, manage, da
         ))}
       </nav>
       {notice && <p className="asset-notice" role="status">{notice}</p>}
+      <div
+        className="sidebar-resizer"
+        role="separator"
+        aria-label="调整资产栏宽度"
+        aria-orientation="vertical"
+        tabIndex={0}
+        aria-valuenow={width}
+        aria-valuemin={180}
+        aria-valuemax={480}
+        onKeyDown={event => {
+          if (event.key === 'ArrowLeft') onResize?.(width - 20);
+          if (event.key === 'ArrowRight') onResize?.(width + 20);
+        }}
+        onPointerDown={event => {
+          event.preventDefault();
+          event.currentTarget.setPointerCapture(event.pointerId);
+        }}
+        onPointerMove={event => {
+          if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+            onResize?.(event.clientX - event.currentTarget.parentElement!.getBoundingClientRect().left);
+          }
+        }}
+        onPointerUp={event => event.currentTarget.releasePointerCapture(event.pointerId)}
+      />
+      {menuServer && createPortal(
+        <div
+          ref={menuRef}
+          className="asset-menu"
+          role="menu"
+          aria-label={`${menuServer.name} 操作`}
+          style={{ top: menuPos.top, left: menuPos.left }}
+        >
+          <button role="menuitem" onClick={() => { setMenu(null); connect(menuServer); }}>连接</button>
+          <button role="menuitem" onClick={() => { setMenu(null); edit(menuServer); }}>编辑连接</button>
+          <button role="menuitem" disabled={busy} onClick={() => void operate('server.duplicate', { id: menuServer.id, name: `${menuServer.name} 副本` }, '已复制服务器')}>复制服务器</button>
+          <button role="menuitem" disabled={busy} onClick={() => void operate('server.test', { id: menuServer.id }, '连接测试成功')}>测试连接</button>
+          <button role="menuitem" disabled={busy} onClick={() => void operate('server.pin', { id: menuServer.id, is_pinned: !menuServer.is_pinned }, menuServer.is_pinned ? '已取消置顶' : '已置顶')}>{menuServer.is_pinned ? '取消置顶' : '置顶'}</button>
+          <button role="menuitem" onClick={() => void navigator.clipboard.writeText(`${menuServer.username}@${menuServer.host}:${menuServer.port}`).then(() => { setMenu(null); setNotice('已复制连接地址'); }).catch(error => setNotice(String(error)))}>复制连接地址</button>
+          <div className="asset-menu-divider" />
+          <div className="asset-menu-label">标签</div>
+          {org.tags.map(tag => {
+            const hasTag = org.tag_links.some(link => link.server_id === menuServer.id && link.tag_id === tag.id);
+            return (
+              <button
+                key={tag.id}
+                role="menuitem"
+                disabled={busy}
+                onClick={() => void operate(
+                  'server.batch_tags',
+                  { server_ids: [menuServer.id], add_tag_ids: hasTag ? [] : [tag.id], remove_tag_ids: hasTag ? [tag.id] : [] },
+                  hasTag ? `已移除标签「${tag.name}」` : `已添加标签「${tag.name}」`,
+                )}
+              >
+                {hasTag ? '✓ ' : ''}{tag.name}
+              </button>
+            );
+          })}
+          <button role="menuitem" onClick={() => { setMenu(null); manage(); }}>批量/管理标签…</button>
+          <div className="asset-menu-divider" />
+          <button role="menuitem" className="danger-item" disabled={busy || connected.includes(menuServer.id)} onClick={() => { setMenu(null); remove(menuServer); }}>删除服务器</button>
+        </div>,
+        document.querySelector('.app') || document.body,
+      )}
+      {menuFolder && createPortal(
+        <div
+          ref={menuRef}
+          className="asset-menu"
+          role="menu"
+          aria-label={`${menuFolder.name} 批量操作`}
+          style={{ top: menuPos.top, left: menuPos.left }}
+        >
+          <div className="asset-menu-label">目录：{menuFolder.name}（{menuFolderServerIds.length} 台）</div>
+          {menuFolderServerIds.length === 0 ? (
+            <div className="asset-menu-label">此目录暂无主机</div>
+          ) : (
+            <>
+              {org.tags.map(tag => {
+                const count = menuFolderServerIds.filter(sid => org.tag_links.some(link => link.server_id === sid && link.tag_id === tag.id)).length;
+                const allHave = count === menuFolderServerIds.length;
+                return (
+                  <button
+                    key={tag.id}
+                    role="menuitem"
+                    disabled={busy}
+                    onClick={() => void operate(
+                      'server.batch_tags',
+                      { server_ids: menuFolderServerIds, add_tag_ids: allHave ? [] : [tag.id], remove_tag_ids: allHave ? [tag.id] : [] },
+                      allHave ? `已从目录移除标签「${tag.name}」` : `已为目录添加标签「${tag.name}」`,
+                    )}
+                  >
+                    {allHave ? '✓ ' : ''}{tag.name} ({count}/{menuFolderServerIds.length})
+                  </button>
+                );
+              })}
+              <form
+                className="asset-menu-inline-form"
+                onSubmit={event => { event.preventDefault(); void applyNewTagToFolder(menuFolder.id, menuFolderServerIds); }}
+              >
+                <input
+                  aria-label="新建标签并打到此目录"
+                  placeholder="新建标签打到此目录"
+                  value={folderTagInput}
+                  onChange={event => setFolderTagInput(event.target.value)}
+                />
+                <button type="submit" disabled={busy || !folderTagInput.trim()}>应用</button>
+              </form>
+            </>
+          )}
+          <div className="asset-menu-divider" />
+          <button role="menuitem" onClick={() => { setMenu(null); manage(); }}>批量/管理标签…</button>
+        </div>,
+        document.querySelector('.app') || document.body,
+      )}
     </aside>
   );
 }

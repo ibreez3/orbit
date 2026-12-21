@@ -5,6 +5,7 @@ import SwiftUI
 struct AIChatView: View {
     @EnvironmentObject var aiState: AIState
     @EnvironmentObject var tabState: TabState
+    @Environment(\.orbitThemeChrome) private var chrome
     let appState: AppState
     @StateObject private var service = OpenAIService()
     @State private var inputText: String = ""
@@ -103,7 +104,7 @@ struct AIChatView: View {
                 }
             }
             .frame(width: aiState.aiPanelWidth)
-            .background(Color(NSColor.controlBackgroundColor))
+            .background(chrome.sidebarBg)
         }
         .onReceive(NotificationCenter.default.publisher(for: .askAI)) { notification in
             guard !isAgentBusy,
@@ -519,7 +520,7 @@ struct AIChatView: View {
                 }
             }
             .padding(10)
-            .background(Color(NSColor.textBackgroundColor))
+            .background(chrome.inputBg)
             .clipShape(RoundedRectangle(cornerRadius: 10))
             .overlay(
                 RoundedRectangle(cornerRadius: 10)
@@ -1585,6 +1586,7 @@ private struct AIAgentMessageRow: View {
 }
 
 private struct AICommandStepCard: View {
+    @Environment(\.orbitThemeChrome) private var chrome
     let step: AIAgentCommandStep
     let onInsert: (String) -> Void
     let onApprove: (String) -> Void
@@ -1723,7 +1725,7 @@ private struct AICommandStepCard: View {
                     .font(.system(size: 11.5, design: .monospaced))
                     .frame(minHeight: 54, maxHeight: 140)
                     .padding(6)
-                    .background(Color(NSColor.textBackgroundColor))
+                    .background(chrome.inputBg)
             } else {
                 ScrollView(.horizontal, showsIndicators: true) {
                     Text(AIMarkdownParser.highlightCode(step.command, language: "bash"))
@@ -1733,7 +1735,7 @@ private struct AICommandStepCard: View {
                         .fixedSize(horizontal: true, vertical: true)
                         .padding(10)
                 }
-                .background(Color(NSColor.textBackgroundColor).opacity(0.85))
+                .background(chrome.inputBg.opacity(0.9))
             }
 
             if step.status == .pending {
@@ -1908,6 +1910,7 @@ private struct AICommandStepCard: View {
 }
 
 struct AIErrorBanner: View {
+    @Environment(\.orbitThemeChrome) private var chrome
     let error: ActiveTabError
     let appState: AppState
 
@@ -1936,7 +1939,7 @@ struct AIErrorBanner: View {
             .padding(.vertical, 6)
             .background(
                 RoundedRectangle(cornerRadius: 8)
-                    .fill(.ultraThinMaterial)
+                    .fill(chrome.isCatppuccin ? AnyShapeStyle(chrome.elevatedBg) : AnyShapeStyle(.ultraThinMaterial))
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 8)

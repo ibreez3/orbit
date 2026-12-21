@@ -3,6 +3,7 @@ import SwiftUI
 
 struct ServerDialog: View {
     @EnvironmentObject var inventoryState: InventoryState
+    @Environment(\.orbitThemeChrome) private var chrome
     @ObservedObject var appState: AppState
     @Environment(\.dismiss) var dismiss
 
@@ -50,7 +51,7 @@ struct ServerDialog: View {
             footer
         }
         .frame(width: 620, height: sheetHeight)
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(chrome.surfaceBg)
         .animation(.easeInOut(duration: 0.18), value: sheetHeight)
         .onAppear {
             if let server = inventoryState.editingServer {
@@ -94,7 +95,7 @@ struct ServerDialog: View {
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 12)
-        .background(Color(nsColor: .controlBackgroundColor))
+        .background(chrome.sidebarBg)
     }
 
     private var footer: some View {
@@ -136,7 +137,7 @@ struct ServerDialog: View {
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 14)
-        .background(Color(nsColor: .controlBackgroundColor))
+        .background(chrome.sidebarBg)
     }
 
     // MARK: - Sections
@@ -408,7 +409,7 @@ struct ServerDialog: View {
                         .scrollContentBackground(.hidden)
                         .padding(6)
                         .frame(height: 96)
-                        .background(Color(nsColor: .textBackgroundColor))
+                        .background(chrome.inputBg)
                         .overlay(
                             RoundedRectangle(cornerRadius: 5)
                                 .stroke(Color(nsColor: .separatorColor))
@@ -509,7 +510,7 @@ struct ServerDialog: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
-        .background(Color(nsColor: .controlBackgroundColor))
+        .background(chrome.sidebarBg)
         .clipShape(RoundedRectangle(cornerRadius: 6))
     }
 
@@ -851,12 +852,13 @@ struct ServerDialog: View {
 }
 
 struct ToggleButtonStyle: ButtonStyle {
+    @Environment(\.orbitThemeChrome) private var chrome
     let isActive: Bool
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
-            .background(isActive ? Color.accentColor.opacity(0.2) : Color(nsColor: .controlBackgroundColor))
+            .background(isActive ? Color.accentColor.opacity(0.2) : chrome.cardBg)
             .foregroundStyle(isActive ? Color.accentColor : .secondary)
             .clipShape(RoundedRectangle(cornerRadius: 6))
             .overlay(

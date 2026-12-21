@@ -4,6 +4,7 @@ struct SftpDrawerView: View {
     let tab: TabItem
     let appState: AppState
     @EnvironmentObject var drawerState: SftpDrawerState
+    @Environment(\.orbitThemeChrome) private var chrome
     @State private var dragStartHeight: CGFloat?
 
     var body: some View {
@@ -12,7 +13,7 @@ struct SftpDrawerView: View {
             SftpView(tab: tab, appState: appState, compact: true)
         }
         .frame(height: drawerState.height)
-        .background(.ultraThinMaterial)
+        .background(chrome.isCatppuccin ? AnyShapeStyle(chrome.sidebarBg) : AnyShapeStyle(.ultraThinMaterial))
     }
 
     private var dragHandle: some View {

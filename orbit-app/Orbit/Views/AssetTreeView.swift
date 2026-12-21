@@ -6,6 +6,7 @@ struct AssetTreeView: View {
     @EnvironmentObject var inventoryState: InventoryState
     @EnvironmentObject var snippetState: SnippetState
     @EnvironmentObject var tabState: TabState
+    @Environment(\.orbitThemeChrome) private var chrome
 
     @State private var databasesExpanded: Bool = true
     @State private var credentialsExpanded: Bool = false
@@ -20,10 +21,11 @@ struct AssetTreeView: View {
                 expandedTree
             }
         }
-        .background(Color(NSColor.controlBackgroundColor))
+        .background(chrome.sidebarBg)
         .sheet(isPresented: $snippetState.snippetEditorOpen) {
             SnippetEditorView(appState: appState)
                 .environmentObject(appState.snippetState)
+                .applyOrbitThemeChrome(chrome)
         }
     }
 
@@ -477,6 +479,29 @@ struct ServerNodeRow: View {
                 Button("未分类") { appState.moveServer(server, toFolderId: nil) }
                 ForEach(appState.serverOrganization.folders.sorted(by: folderOrder)) { folder in
                     Button(folderPath(folder)) { appState.moveServer(server, toFolderId: folder.id) }
+                }
+            }
+            Menu("标签") {
+                let tags = appState.serverOrganization.tags.sorted {
+                    $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
+                }
+                if tags.isEmpty {
+                    Text("暂无标签")
+                } else {
+                    ForEach(tags) { tag in
+                        let hasTag = appState.serverOrganization.tag_links.contains {
+                            $0.server_id == server.id && $0.tag_id == tag.id
+                        }
+                        Button {
+                            appState.toggleServerTag(serverId: server.id, tagId: tag.id)
+                        } label: {
+                            if hasTag {
+                                Label(tag.name, systemImage: "checkmark")
+                            } else {
+                                Text(tag.name)
+                            }
+                        }
+                    }
                 }
             }
             Divider()

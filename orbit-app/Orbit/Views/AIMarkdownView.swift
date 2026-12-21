@@ -237,7 +237,7 @@ enum AIMarkdownParser {
                     flushPlain()
                     let codeText = String(chars[(i + 1)..<end])
                     var attr = AttributedString(" \(codeText) ")
-                    attr.font = .system(size: max(11, baseSize - 1), design: .monospaced)
+                    attr.font = TerminalRenderSettings.swiftUICodeFont(size: max(11, baseSize - 1))
                     attr.backgroundColor = Color.primary.opacity(0.08)
                     result.append(attr)
                     i = end + 1
@@ -690,6 +690,7 @@ struct AIMarkdownView: View {
 }
 
 struct AICodeBlockView: View {
+    @Environment(\.orbitThemeChrome) private var chrome
     let language: String
     let code: String
     var canRunShellCommands: Bool = false
@@ -774,18 +775,18 @@ struct AICodeBlockView: View {
 
             ScrollView(.horizontal, showsIndicators: true) {
                 Text(AIMarkdownParser.highlightCode(code, language: normalizedLanguage))
-                    .font(.system(size: 11.5, design: .monospaced))
+                    .font(TerminalRenderSettings.swiftUICodeFont(size: 11.5))
                     .lineSpacing(3)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: true, vertical: true)
                     .padding(10)
             }
         }
-        .background(Color(NSColor.textBackgroundColor).opacity(0.75))
+        .background(chrome.inputBg.opacity(0.92))
         .clipShape(RoundedRectangle(cornerRadius: 8))
         .overlay(
             RoundedRectangle(cornerRadius: 8)
-                .stroke(Color.primary.opacity(0.1), lineWidth: 1)
+                .stroke(chrome.border, lineWidth: 1)
         )
     }
 

@@ -101,7 +101,7 @@ Every message is a single UTF-8 JSON line terminated by `\n`.
 Host sends `initialize` after spawning the plugin process:
 
 ```json
-{"jsonrpc":"2.0","id":"init","method":"initialize","params":{"protocolVersion":"1.0","pluginId":"com.orbit.aliyun","config":{"regions":"cn-hangzhou"}}}
+{"jsonrpc":"2.0","id":"init","method":"initialize","params":{"protocolVersion":"1.0","pluginId":"com.orbit.aliyun","dataDir":"/path/to/plugins/.data/com.orbit.aliyun","config":{"regions":"cn-hangzhou"}}}
 ```
 
 Plugin responds:
@@ -114,8 +114,10 @@ Plugin responds:
 
 - `inventory.sync`: Returns `{ "folders": [...], "servers": [...] }`. Orbit upserts external assets under the provider namespace while preserving local user bindings (`credential_group_id`, `jump_server_id`, proxy overrides).
 - `connection.resolve`: Given `{ "externalId", "metadata" }`, resolves dynamic host/port/jump/ephemeral credential or local tunnel endpoint.
-- `panel.render`: Given `{ "panelId", "sessionContext" }`, returns a Layer 3 UI document `{ "title", "subtitle?", "refreshAction?", "blocks": [...] }`.
-- `panel.action`: Given `{ "panelId", "actionId", "payload", "sessionContext" }`, executes the action and returns `{ "toast"?: {...}, "panel"?: {...}, "insertCommand"?: "..." }`.
+- `panel.render`: Given `{ "panelId", "sessionContext" }`, returns a Layer 3 UI document `{ "title", "subtitle?", "refreshAction?", "autoRefreshSec?", "blocks": [...] }`.
+  - When `autoRefreshSec >= 3`, hosts automatically re-invoke `panel.render` after that delay (cancelled on panel switch, unmount, or while a confirmation prompt is open).
+- `panel.action`: Given `{ "panelId", "actionId", "payload", "sessionContext" }`, executes the action and returns `{ "toast"?: {...}, "panel"?: {...}, "insertCommand"?: "...", "openPath"?: "..." }`.
+  - `openPath`: Absolute path to a regular file inside the plugin's isolated `dataDir` (`ORBIT_PLUGIN_DATA_DIR`, i.e., `<pluginsDir>/.data/<pluginId>/`). Hosts reject and strip any path outside `dataDir` (or symlinks resolving outside it) and emit an error toast.
 - `command.execute`: Invoked from the command palette (`Cmd+K`).
 - `sftp.action`: Invoked from SFTP context actions.
 - `ai.invokeTool`: Invoked by Orbit AI Agent for read-only cloud/platform diagnostics.
@@ -126,8 +128,13 @@ While handling any request, a plugin may send JSON-RPC requests back to the host
 
 - `host.secrets.get`: `{ "key": "accessKeySecret" }` — returns `{ "value": "..." }` strictly scoped to this plugin's encrypted Vault namespace.
 - `host.storage.get` / `host.storage.set`: Plugin-scoped KV persistence.
+- `host.servers.list`: `{}` — requires `servers.read` permission; returns `{ "servers": [{ "id", "name", "host", "port", "username", "groupName" }] }` without any password, private key, or passphrase fields.
+- `host.sftp.upload`: `{ "serverId": "...", "localPath": "...", "remotePath": "...", "overwrite"?: true }` — requires `sftp.transfer` permission; `localPath` must be an absolute path to an existing regular file, `remotePath` must start with `/` without NUL/newlines. Returns `{ "ok": true, "bytes": N }`.
+- `host.sftp.download`: `{ "serverId": "...", "remotePath": "...", "localSubdir": "...", "directory"?: false }` — requires `sftp.transfer` permission; `remotePath` must be an absolute POSIX path and `localSubdir` must be a relative path containing only normal components (no `..`, root, prefix, backslashes, or control characters). Downloads into `<dataDir>/<localSubdir>/<basename>` (never outside `dataDir`) and returns `{ "localPath": "..." }`.
 - `host.ssh.exec`: `{ "serverId": "...", "command": "..." }` — requires `ssh.exec` permission; executes via `orbit-rs` isolated `agentExec` with automatic secret redaction.
 - `host.ui.toast`: `{ "level": "info|success|warning|error", "message": "..." }`.
+
+Each plugin process also receives its isolated persistent data directory via both `initialize.params.dataDir` and the `ORBIT_PLUGIN_DATA_DIR` environment variable.
 
 ## 5. Layer 3 Declarative UI Schema
 
@@ -141,7 +148,8 @@ Supported block types in `panel.blocks`:
 - `code_block`: `{ "type": "code_block", "title"?, "language": "bash", "code": "..." }`
 - `table`: `{ "type": "table", "title"?, "searchable"?: true, "columns": [{ "key", "title" }], "bulkActions"?: [{ "id", "label", "style"?, "confirm"?: { "title", "message" } }], "rows": [{ "id", "cells": {...}, "rowActions"?: [...], "selectable"?: true }] }`
   - When `bulkActions` is non-empty, hosts render header select-all and per-row checkboxes (respecting `selectable: false`), display a contextual bulk action bar when `>= 1` rows are checked, substitute `{{count}}` in `confirm` prompts, and pass `{"ids": [...], "count": N}` in `panel.action` payload.
-- `form`: `{ "type": "form", "title"?, "submitAction": "...", "submitLabel": "提交", "fields": [{ "key", "label", "type": "text|select|boolean", "default"?, "placeholder"?, "options"?: [...] }] }`
+- `form`: `{ "type": "form", "title"?, "submitAction": "...", "submitLabel": "提交", "fields": [{ "key", "label", "type": "text|number|textarea|select|boolean|file", "default"?, "placeholder"?, "options"?: [{ "label", "value" }], "multiple"?: false, "extensions"?: ["jmx"] }] }`
+  - All field values are submitted as strings (booleans as `"true"`/`"false"`, multi-file selections joined by `\n`), and hosts merge every field's `default` into the submitted payload even if the user did not edit that field.
 - `empty_state`: `{ "type": "empty_state", "title", "message", "action"?: {...} }`
 
 ## 6. Online Plugin Registry (`registry.json`) & Installation Security

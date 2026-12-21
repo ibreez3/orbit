@@ -282,6 +282,8 @@ struct PluginFormField: Codable, Identifiable, Equatable {
     let `default`: JSONValue?
     let placeholder: String?
     let options: [PluginConfigOption]?
+    let multiple: Bool?
+    let extensions: [String]?
 
     var id: String { key }
 }
@@ -365,6 +367,7 @@ struct PluginPanelDocument: Codable, Equatable {
     let title: String
     let subtitle: String?
     let refreshAction: String?
+    let autoRefreshSec: Int?
     let blocks: [PluginUIBlock]
 }
 
@@ -372,6 +375,7 @@ struct PluginActionResponse: Codable {
     let toast: PluginToast?
     let panel: PluginPanelDocument?
     let insertCommand: String?
+    let openPath: String?
 }
 
 struct PluginRegistrySource: Codable, Identifiable, Equatable {

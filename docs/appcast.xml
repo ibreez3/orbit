@@ -7,25 +7,20 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <description>Orbit macOS stable updates</description>
     <language>zh-CN</language>
     <item>
-      <title>Orbit 0.1.13</title>
+      <title>Orbit 0.1.14</title>
       <description sparkle:format="markdown"><![CDATA[## Fixes
 
-- **Windows `id_ed25519` & OpenSSH Private Key Authentication (`Session error: unknown error`)**: Enabled `ssh2/openssl-on-win32` so Windows links against the vendored OpenSSL backend instead of WinCNG (which lacked Ed25519/ECDSA and `OPENSSH PRIVATE KEY` support).
-- **Windows File Logging (`orbit.log`)**: Initialized daily rolling log files (`orbit.log.YYYY-MM-DD`) in `DesktopCore::new` under `%LOCALAPPDATA%\com.orbit.terminal.windows\` and added `orbit_core` and `orbit_windows` targets to the default log filters.
-
-## Improvements
-
-- **Key Path & Format Diagnostics**: Added Windows `~\` tilde path expansion, UTF-8 BOM and CRLF normalization for private keys, and clear Chinese error hints when proprietary Xshell `.pri` (`NSSSH`) or PuTTY `.ppk` files are selected.
+- **Windows Flashing Black Console Window (`CREATE_NO_WINDOW`)**: Applied `CREATE_NO_WINDOW` (`0x08000000`) to all background subprocess invocations (`curl`, `tar`, L2 out-of-process plugin RPC commands, and `pg_dump`) on Windows, and lazy-mounted the Plugins settings tab so opening Settings or running plugins/transfers never flashes a transient black console window.
 
 ## Upgrade Note
 
 - Users upgrading from **v0.0.8 or earlier** need a one-time manual DMG install due to Sparkle public key rotation; subsequent updates will deliver automatically via Sparkle.]]></description>
-      <sparkle:fullReleaseNotesLink>https://github.com/ibreez3/orbit/releases/tag/v0.1.13</sparkle:fullReleaseNotesLink>
-      <pubDate>Tue, 15 Dec 2026 08:45:08 +0000</pubDate>
-      <enclosure url="https://github.com/ibreez3/orbit/releases/download/v0.1.13/Orbit-v0.1.13-AppleSilicon.dmg" sparkle:version="29" sparkle:shortVersionString="0.1.13" sparkle:minimumSystemVersion="13.0" sparkle:edSignature="N8BU5EPPu3Lb+ntvUAqpB8rnRO8Z4XHTbBUg+BMp7PLh6JVc7ewpK5tkr5cEn5gMaCzCNckUi+CAbi0dZtz1Dw==" length="19089155" type="application/x-apple-diskimage"></enclosure>
+      <sparkle:fullReleaseNotesLink>https://github.com/ibreez3/orbit/releases/tag/v0.1.14</sparkle:fullReleaseNotesLink>
+      <pubDate>Tue, 15 Dec 2026 09:10:09 +0000</pubDate>
+      <enclosure url="https://github.com/ibreez3/orbit/releases/download/v0.1.14/Orbit-v0.1.14-AppleSilicon.dmg" sparkle:version="30" sparkle:shortVersionString="0.1.14" sparkle:minimumSystemVersion="13.0" sparkle:edSignature="Pkq+SZ5BZnb4UPs9pNZct74emfHB6dNbz2TITgJ40Qzt1UHbQToF5RPpDNXJeubS4n6szCeXGK++EzeuzgeOBA==" length="19052503" type="application/x-apple-diskimage"></enclosure>
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: vTXhj8z3pKvqcMD/uGac+LhdP1eAztN0rWGaWiEHSbRdOag2puAXJa/S2ya8UThBJ4XIbeQWB3JdVTyIOHepAw==
-length: 2260
+edSignature: llLX45BgyIkO9+BwyrVAIe8ICxLRfFnRb+uD9/4ZdKvwc9KrzJmpS7tTQsNT8R2FPHcoah3tuLTlDJLJ4QVkBw==
+length: 1855
 -->

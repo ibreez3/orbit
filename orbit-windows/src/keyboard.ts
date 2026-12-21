@@ -1,5 +1,5 @@
 export const keyActions = {
-  quickConnect: ['快速连接', 'Ctrl+K'], commandPalette: ['命令面板', 'Ctrl+Shift+P'], settings: ['设置', 'Ctrl+,'],
+  quickConnect: ['快速连接', 'Ctrl+Shift+K'], commandPalette: ['命令面板', 'Ctrl+Shift+P'], settings: ['设置', 'Ctrl+,'],
   newTerminal: ['本地终端', 'Ctrl+Shift+T'], toggleSftp: ['文件管理', 'Ctrl+Alt+F'], findInTerminal: ['搜索终端', 'Ctrl+Shift+F'],
   clearScreen: ['清屏', 'Ctrl+Shift+L'], reconnect: ['重新连接', 'Ctrl+Shift+R'], splitHorizontal: ['左右分屏', 'Ctrl+Shift+D'],
   splitVertical: ['上下分屏', 'Ctrl+Alt+D'], closePane: ['关闭面板', 'Ctrl+Shift+W'], navPrevPane: ['上一个面板', 'Ctrl+Alt+ArrowLeft'],

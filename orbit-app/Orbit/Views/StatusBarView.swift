@@ -5,6 +5,7 @@ struct StatusBarView: View {
     @EnvironmentObject private var tabState: TabState
     @EnvironmentObject private var broadcastState: BroadcastState
     @EnvironmentObject private var sftpDrawer: SftpDrawerState
+    @Environment(\.orbitThemeChrome) private var chrome
     @ObservedObject private var keyBindings = KeyBindings.shared
     @State private var sshTraffic: (read: UInt64, written: UInt64)?
     private let trafficTimer = Timer.publish(every: 2, on: .main, in: .common).autoconnect()
@@ -106,7 +107,7 @@ struct StatusBarView: View {
         .foregroundStyle(.secondary)
         .padding(.horizontal, 12)
         .padding(.vertical, 4)
-        .background(.ultraThinMaterial)
+        .background(chrome.isCatppuccin ? AnyShapeStyle(chrome.topBarBg) : AnyShapeStyle(.ultraThinMaterial))
         .onReceive(trafficTimer) { _ in
             refreshTraffic()
         }
@@ -170,13 +171,13 @@ struct StatusBarView: View {
     private func statusColor(for context: ActiveSessionContext) -> Color {
         switch context.connectionStatus {
         case .connected:
-            return .green
+            return chrome.success
         case .connecting:
-            return .orange
+            return chrome.warning
         case .failed:
-            return .red
+            return chrome.danger
         case .closing:
-            return .yellow
+            return chrome.warning
         case .disconnected:
             return .secondary
         }

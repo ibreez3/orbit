@@ -193,13 +193,21 @@ class ThemeManager {
 
     func loadThemes() {
         var loaded: [OrbitTheme] = []
+        var seenIds = Set<String>()
 
-        // 1. Built-in themes from bundle
-        if let bundleThemes = Bundle.main.urls(forResourcesWithExtension: OrbitTheme.fileExtension, subdirectory: "Themes") {
-            for url in bundleThemes {
-                if let theme = OrbitTheme(from: url) {
-                    loaded.append(theme)
-                }
+        let bundles = [Bundle.main, Bundle(for: ThemeManager.self)]
+        var candidateURLs: [URL] = []
+        for bundle in bundles {
+            if let urls = bundle.urls(forResourcesWithExtension: OrbitTheme.fileExtension, subdirectory: "Themes") {
+                candidateURLs.append(contentsOf: urls)
+            }
+            if let urls = bundle.urls(forResourcesWithExtension: OrbitTheme.fileExtension, subdirectory: nil) {
+                candidateURLs.append(contentsOf: urls)
+            }
+        }
+        for url in candidateURLs {
+            if let theme = OrbitTheme(from: url), seenIds.insert(theme.id).inserted {
+                loaded.append(theme)
             }
         }
 
@@ -417,6 +425,69 @@ extension OrbitTheme {
         )
     )
 
+    static let builtInCatppuccinLatte = OrbitTheme(
+        id: "catppuccinLatte",
+        name: "Catppuccin Latte",
+        colors: ThemeColors(
+            background: (0.937, 0.945, 0.961),
+            foreground: (0.298, 0.310, 0.412),
+            windowBg: (0.902, 0.914, 0.937),
+            cursor: (0.863, 0.541, 0.471),
+            ansi: [
+                (0x5C5C, 0x5F5F, 0x7777), (0xD2D2, 0x0F0F, 0x3939),
+                (0x4040, 0xA0A0, 0x2B2B), (0xDFDF, 0x8E8E, 0x1D1D),
+                (0x1E1E, 0x6666, 0xF5F5), (0xEAEA, 0x7676, 0xCBCB),
+                (0x1717, 0x9292, 0x9999), (0xACAC, 0xB0B0, 0xBEBE),
+                (0x6C6C, 0x6F6F, 0x8585), (0xD2D2, 0x0F0F, 0x3939),
+                (0x4040, 0xA0A0, 0x2B2B), (0xDFDF, 0x8E8E, 0x1D1D),
+                (0x1E1E, 0x6666, 0xF5F5), (0xEAEA, 0x7676, 0xCBCB),
+                (0x1717, 0x9292, 0x9999), (0xBCBC, 0xC0C0, 0xCCCC),
+            ]
+        )
+    )
+
+    static let builtInCatppuccinFrappe = OrbitTheme(
+        id: "catppuccinFrappe",
+        name: "Catppuccin Frappé",
+        colors: ThemeColors(
+            background: (0.188, 0.204, 0.275),
+            foreground: (0.776, 0.816, 0.961),
+            windowBg: (0.161, 0.173, 0.235),
+            cursor: (0.949, 0.835, 0.812),
+            ansi: [
+                (0x5151, 0x5757, 0x6D6D), (0xE7E7, 0x8282, 0x8484),
+                (0xA6A6, 0xD1D1, 0x8989), (0xE5E5, 0xC8C8, 0x9090),
+                (0x8C8C, 0xAAAA, 0xEEEE), (0xF4F4, 0xB8B8, 0xE4E4),
+                (0x8181, 0xC8C8, 0xBEBE), (0xB5B5, 0xBFBF, 0xE2E2),
+                (0x6262, 0x6868, 0x8080), (0xE7E7, 0x8282, 0x8484),
+                (0xA6A6, 0xD1D1, 0x8989), (0xE5E5, 0xC8C8, 0x9090),
+                (0x8C8C, 0xAAAA, 0xEEEE), (0xF4F4, 0xB8B8, 0xE4E4),
+                (0x8181, 0xC8C8, 0xBEBE), (0xA5A5, 0xADAD, 0xCECE),
+            ]
+        )
+    )
+
+    static let builtInCatppuccinMacchiato = OrbitTheme(
+        id: "catppuccinMacchiato",
+        name: "Catppuccin Macchiato",
+        colors: ThemeColors(
+            background: (0.141, 0.153, 0.227),
+            foreground: (0.792, 0.827, 0.961),
+            windowBg: (0.118, 0.125, 0.188),
+            cursor: (0.957, 0.859, 0.839),
+            ansi: [
+                (0x4949, 0x4D4D, 0x6464), (0xEDED, 0x8787, 0x9696),
+                (0xA6A6, 0xDADA, 0x9595), (0xEEEE, 0xD4D4, 0x9F9F),
+                (0x8A8A, 0xADAD, 0xF4F4), (0xF5F5, 0xBDBD, 0xE6E6),
+                (0x8B8B, 0xD5D5, 0xCACA), (0xB8B8, 0xC0C0, 0xE0E0),
+                (0x5B5B, 0x6060, 0x7878), (0xEDED, 0x8787, 0x9696),
+                (0xA6A6, 0xDADA, 0x9595), (0xEEEE, 0xD4D4, 0x9F9F),
+                (0x8A8A, 0xADAD, 0xF4F4), (0xF5F5, 0xBDBD, 0xE6E6),
+                (0x8B8B, 0xD5D5, 0xCACA), (0xA5A5, 0xADAD, 0xCBCB),
+            ]
+        )
+    )
+
     static let builtInCatppuccinMocha = OrbitTheme(
         id: "catppuccinMocha",
         name: "Catppuccin Mocha",
@@ -424,7 +495,7 @@ extension OrbitTheme {
             background: (0.118, 0.118, 0.180),
             foreground: (0.804, 0.827, 0.957),
             windowBg: (0.067, 0.067, 0.106),
-            cursor: (0.804, 0.827, 0.957),
+            cursor: (0.961, 0.878, 0.863),
             ansi: [
                 (0x4545, 0x4747, 0x5A5A), (0xF3F3, 0x8B8B, 0xA8A8),
                 (0xA6A6, 0xE3E3, 0xA1A1), (0xF9F9, 0xE2E2, 0xAFAF),
@@ -544,7 +615,9 @@ extension OrbitTheme {
     )
 
     static let allBuiltIn: [OrbitTheme] = [
-        .builtInLight, .builtInDark, .builtInCatppuccinMocha,
+        .builtInLight, .builtInDark,
+        .builtInCatppuccinLatte, .builtInCatppuccinFrappe,
+        .builtInCatppuccinMacchiato, .builtInCatppuccinMocha,
         .builtInDracula, .builtInTokyoNight, .builtInNord,
         .builtInSolarizedDark, .builtInGruvboxDark,
     ]

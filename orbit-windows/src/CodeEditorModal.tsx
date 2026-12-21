@@ -1,4 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
+import { ModalScrim } from './ModalScrim';
 
 export type CodeLanguage = 'json' | 'yaml' | 'toml' | 'ini' | 'nginx' | 'shell' | 'dockerfile' | 'sql' | 'code' | 'log' | 'plain';
 
@@ -152,7 +153,7 @@ export function CodeEditorModal({
   const dirty = !editor.readOnlyTail && editor.content !== editor.original;
 
   return (
-    <div className="scrim">
+    <ModalScrim dismissible={!busy} onClose={() => { if (!dirty || window.confirm('放弃未保存的修改？')) onClose(); }}>
       <section className="dialog file-editor code-editor-dialog" role="dialog" aria-label="远程文本编辑">
         <div className="dialog-heading">
           <div className="editor-title-wrap">
@@ -228,6 +229,6 @@ export function CodeEditorModal({
           )}
         </div>
       </section>
-    </div>
+    </ModalScrim>
   );
 }

@@ -66,6 +66,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
 
 struct SettingsView: View {
     let appState: AppState
+    @Environment(\.orbitThemeChrome) private var chrome
     @State private var selectedCategory: SettingsCategory = .appearance
 
     var body: some View {
@@ -77,7 +78,7 @@ struct SettingsView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(NSColor.controlBackgroundColor))
+        .background(chrome.surfaceBg)
     }
 
     private var sidebar: some View {
@@ -124,7 +125,7 @@ struct SettingsView: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 12)
         }
-        .background(Color.primary.opacity(0.02))
+        .background(chrome.sidebarBg)
     }
 
     @ViewBuilder
@@ -162,10 +163,32 @@ private struct AppearancePane: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                SettingsHeader("外观", "选择终端主题配色、导入 Ghostty / iTerm2 主题与背景图片")
+                SettingsHeader("外观", "Catppuccin 四套支持全界面 Mauve 定制皮肤，也支持导入 Ghostty / iTerm2 主题与背景图片")
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Catppuccin 定制系列（全界面皮肤）")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.secondary)
+
+                    LazyVGrid(columns: [
+                        GridItem(.flexible(), spacing: 10),
+                        GridItem(.flexible(), spacing: 10),
+                        GridItem(.flexible(), spacing: 10),
+                        GridItem(.flexible(), spacing: 10),
+                    ], spacing: 10) {
+                        ForEach(CatppuccinFlavor.allCases) { flavor in
+                            CatppuccinThemeCard(
+                                flavor: flavor,
+                                isSelected: CatppuccinFlavor.from(theme: themeState.theme) == flavor
+                            ) {
+                                appState.setTheme(flavor.appTheme)
+                            }
+                        }
+                    }
+                }
 
                 HStack(spacing: 8) {
-                    Text("内置与自定义配色 (\(displayThemes.count))")
+                    Text("其他内置与自定义配色 (\(otherThemes.count))")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(.secondary)
                     Spacer()
@@ -193,7 +216,7 @@ private struct AppearancePane: View {
                 LazyVGrid(columns: [
                     GridItem(.adaptive(minimum: 130, maximum: 160), spacing: 10)
                 ], spacing: 10) {
-                    ForEach(displayThemes) { theme in
+                    ForEach(otherThemes) { theme in
                         ThemeCard(theme: theme, isSelected: AppTheme(themeFileID: theme.id) == themeState.theme) {
                             if let t = AppTheme(themeFileID: theme.id) {
                                 appState.setTheme(t)
@@ -255,6 +278,10 @@ private struct AppearancePane: View {
         return loaded.isEmpty ? OrbitTheme.allBuiltIn : loaded
     }
 
+    private var otherThemes: [OrbitTheme] {
+        displayThemes.filter { !CatppuccinFlavor.isCatppuccinThemeID($0.id) }
+    }
+
     private func openThemesFolder() {
         let path = ThemeManager.shared.userThemesPath
         try? FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
@@ -302,7 +329,7 @@ private struct TerminalPane: View {
     @AppStorage("fontFamily") private var fontFamily: String = TerminalRenderSettings.defaultFontName
     @AppStorage("cursorStyle") private var cursorStyle: String = "bar"
     @AppStorage("backgroundBlur") private var backgroundBlur: Bool = false
-    @AppStorage("fontLigatures") private var fontLigatures: Bool = false
+    @AppStorage("fontLigatures") private var fontLigatures: Bool = true
     @AppStorage("selectToCopy") private var selectToCopy: Bool = true
     @AppStorage("scrollbackLines") private var scrollbackLines: Int = 10000
 
@@ -339,7 +366,7 @@ private struct TerminalPane: View {
                             .foregroundStyle(.secondary)
                             .padding(.top, 4)
 
-                        Text("如果提示符里的图标显示为问号，请选择 MesloLGS NF、JetBrainsMono Nerd Font Mono 或其他 Nerd Font。")
+                        Text("已内置 Maple Mono 作为默认终端与代码字体（支持连字）。如果提示符里的图标显示为问号，可安装 Maple Mono NF、MesloLGS NF 或其他 Nerd Font 作为回退。")
                             .font(.system(size: 11))
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -1005,6 +1032,7 @@ struct SettingsHeader: View {
 }
 
 struct SettingsGroup<Content: View>: View {
+    @Environment(\.orbitThemeChrome) private var chrome
     let title: String
     @ViewBuilder let content: () -> Content
     init(_ title: String, @ViewBuilder content: @escaping () -> Content) {
@@ -1021,11 +1049,11 @@ struct SettingsGroup<Content: View>: View {
             }
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.primary.opacity(0.03))
+            .background(chrome.cardBg)
             .clipShape(RoundedRectangle(cornerRadius: 8))
             .overlay(
                 RoundedRectangle(cornerRadius: 8)
-                    .stroke(Color.primary.opacity(0.06), lineWidth: 1)
+                    .stroke(chrome.border, lineWidth: 1)
             )
         }
     }
@@ -1533,6 +1561,72 @@ private struct AboutSettingsPane: View {
 }
 
 // MARK: - Theme Card
+
+private struct CatppuccinThemeCard: View {
+    let flavor: CatppuccinFlavor
+    let isSelected: Bool
+    let onSelect: () -> Void
+
+    var body: some View {
+        let palette = ThemeChrome.chrome(for: flavor.appTheme)
+        Button(action: onSelect) {
+            VStack(spacing: 6) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 8)
+                        .fill(palette.surfaceBg)
+                        .frame(height: 60)
+                        .overlay(alignment: .top) {
+                            HStack {
+                                Spacer()
+                                Text(flavor.badge)
+                                    .font(.system(size: 9, weight: .semibold))
+                                    .foregroundStyle(palette.onAccent)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 1.5)
+                                    .background(palette.accentColor)
+                                    .clipShape(Capsule())
+                            }
+                            .padding(.horizontal, 6)
+                            .frame(height: 21)
+                            .background(palette.sidebarBg)
+                            .overlay(alignment: .bottom) {
+                                Rectangle().fill(palette.border).frame(height: 1)
+                            }
+                        }
+                        .overlay(alignment: .bottom) {
+                            HStack(spacing: 4) {
+                                ForEach(Array(flavor.previewSwatches.enumerated()), id: \.offset) { _, swatch in
+                                    Circle()
+                                        .fill(swatch)
+                                        .frame(width: 7, height: 7)
+                                }
+                            }
+                            .padding(.bottom, 9)
+                        }
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8)
+                                .stroke(isSelected ? palette.accentColor : palette.border,
+                                        lineWidth: isSelected ? 2 : 1)
+                        )
+
+                    if isSelected {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 14))
+                            .foregroundStyle(palette.accentColor)
+                            .background(Circle().fill(palette.surfaceBg).padding(-2))
+                            .offset(y: -2)
+                    }
+                }
+                Text(flavor.displayName)
+                    .font(.system(size: 11, weight: isSelected ? .semibold : .regular))
+                    .foregroundStyle(isSelected ? .primary : .secondary)
+                    .lineLimit(1)
+            }
+        }
+        .buttonStyle(.plain)
+    }
+}
 
 private struct ThemeCard: View {
     let theme: OrbitTheme

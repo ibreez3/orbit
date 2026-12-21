@@ -7,7 +7,7 @@ use anyhow::{anyhow, bail, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
-use std::path::Path;
+use std::path::{Component, Path};
 use std::process::Stdio;
 use std::sync::mpsc;
 use std::thread;
@@ -79,6 +79,7 @@ pub fn invoke_plugin(
     plugin_dir: &Path,
     manifest: &PluginManifest,
     config: &Value,
+    data_dir: &Path,
     method: &str,
     params: Value,
     db: &Database,
@@ -101,6 +102,7 @@ pub fn invoke_plugin(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .env("ORBIT_PLUGIN_ID", &manifest.id)
+        .env("ORBIT_PLUGIN_DATA_DIR", data_dir)
         .env("ORBIT_PROTOCOL_VERSION", "1.0")
         .env("PYTHONUNBUFFERED", "1");
 
@@ -167,6 +169,7 @@ pub fn invoke_plugin(
                 "platform": current_platform_key(),
                 "locale": "zh-CN",
                 "pluginId": manifest.id,
+                "dataDir": data_dir.to_string_lossy(),
                 "config": config,
             }
         });
@@ -177,6 +180,7 @@ pub fn invoke_plugin(
             "init",
             deadline,
             manifest,
+            data_dir,
             db,
             pool,
             redact_secrets,
@@ -196,6 +200,7 @@ pub fn invoke_plugin(
             "call-1",
             deadline,
             manifest,
+            data_dir,
             db,
             pool,
             redact_secrets,
@@ -251,6 +256,7 @@ fn read_until_response(
     expected_id: &str,
     deadline: Instant,
     manifest: &PluginManifest,
+    data_dir: &Path,
     db: &Database,
     pool: &SessionPool,
     redact_secrets: bool,
@@ -281,6 +287,7 @@ fn read_until_response(
                 callback_method,
                 cb_params,
                 manifest,
+                data_dir,
                 db,
                 pool,
                 redact_secrets,
@@ -320,10 +327,58 @@ fn read_until_response(
     }
 }
 
+fn validate_remote_abs_path(raw: &str) -> Result<&str> {
+    if raw.is_empty()
+        || !raw.starts_with('/')
+        || raw.contains('\0')
+        || raw.contains('\n')
+        || raw.contains('\r')
+    {
+        bail!("remotePath 必须是以 / 开头的合法绝对路径");
+    }
+    Ok(raw)
+}
+
+fn validate_local_subdir(raw: &str) -> Result<&str> {
+    if raw.is_empty()
+        || raw.contains('\0')
+        || raw.contains('\n')
+        || raw.contains('\r')
+        || raw.contains('\\')
+    {
+        bail!("localSubdir 非法");
+    }
+    let path = Path::new(raw);
+    if path.is_absolute() {
+        bail!("localSubdir 非法");
+    }
+    let mut count = 0usize;
+    for comp in path.components() {
+        match comp {
+            Component::Normal(_) => count += 1,
+            _ => bail!("localSubdir 非法"),
+        }
+    }
+    if count == 0 {
+        bail!("localSubdir 非法");
+    }
+    Ok(raw)
+}
+
+fn posix_basename(remote_path: &str) -> Result<&str> {
+    let trimmed = remote_path.trim_end_matches('/');
+    let name = trimmed.rsplit('/').next().unwrap_or("");
+    if name.is_empty() || name == "." || name == ".." {
+        bail!("无法从 remotePath 解析文件名");
+    }
+    Ok(name)
+}
+
 fn handle_host_callback(
     method: &str,
     params: Value,
     manifest: &PluginManifest,
+    data_dir: &Path,
     db: &Database,
     pool: &SessionPool,
     redact_secrets: bool,
@@ -358,6 +413,136 @@ fn handle_host_callback(
             }
             db.set_plugin_storage(&manifest.id, &storage)?;
             Ok(json!({ "ok": true }))
+        }
+        "host.servers.list" => {
+            if !manifest.has_permission("servers.read") {
+                bail!("插件 {} 未声明 servers.read 权限", manifest.id);
+            }
+            let servers: Vec<Value> = db
+                .list_servers()?
+                .into_iter()
+                .map(|s| {
+                    json!({
+                        "id": s.id,
+                        "name": s.name,
+                        "host": s.host,
+                        "port": s.port,
+                        "username": s.username,
+                        "groupName": s.group_name,
+                    })
+                })
+                .collect();
+            Ok(json!({ "servers": servers }))
+        }
+        "host.sftp.upload" => {
+            if !manifest.has_permission("sftp.transfer") {
+                bail!("插件 {} 未声明 sftp.transfer 权限", manifest.id);
+            }
+            let server_id = params
+                .get("serverId")
+                .and_then(Value::as_str)
+                .ok_or_else(|| anyhow!("缺少 serverId"))?;
+            let local_path = params
+                .get("localPath")
+                .and_then(Value::as_str)
+                .ok_or_else(|| anyhow!("缺少 localPath"))?;
+            let remote_path = params
+                .get("remotePath")
+                .and_then(Value::as_str)
+                .ok_or_else(|| anyhow!("缺少 remotePath"))?;
+            let overwrite = params
+                .get("overwrite")
+                .and_then(Value::as_bool)
+                .unwrap_or(true);
+
+            let local = Path::new(local_path);
+            if !local.is_absolute() {
+                bail!("localPath 必须是绝对路径");
+            }
+            let meta = std::fs::metadata(local)
+                .map_err(|e| anyhow!("无法读取本地文件 {}: {}", local_path, e))?;
+            if !meta.is_file() {
+                bail!("localPath 不是普通文件: {}", local_path);
+            }
+            let remote_path = validate_remote_abs_path(remote_path)?;
+            let server = db.get_server(server_id)?;
+            crate::sftp_transfer::transfer(
+                db,
+                &server,
+                &crate::sftp_transfer::TransferRequest {
+                    id: String::new(),
+                    server_id: server.id.clone(),
+                    local_path: local_path.to_string(),
+                    remote_path: remote_path.to_string(),
+                    upload: true,
+                    overwrite,
+                },
+                &crate::sftp_transfer::TransferControl::default(),
+                None,
+            )?;
+            Ok(json!({ "ok": true, "bytes": meta.len() }))
+        }
+        "host.sftp.download" => {
+            if !manifest.has_permission("sftp.transfer") {
+                bail!("插件 {} 未声明 sftp.transfer 权限", manifest.id);
+            }
+            let server_id = params
+                .get("serverId")
+                .and_then(Value::as_str)
+                .ok_or_else(|| anyhow!("缺少 serverId"))?;
+            let remote_path = params
+                .get("remotePath")
+                .and_then(Value::as_str)
+                .ok_or_else(|| anyhow!("缺少 remotePath"))?;
+            let local_subdir = params
+                .get("localSubdir")
+                .and_then(Value::as_str)
+                .ok_or_else(|| anyhow!("缺少 localSubdir"))?;
+            let directory = params
+                .get("directory")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+
+            let remote_path = validate_remote_abs_path(remote_path)?;
+            let local_subdir = validate_local_subdir(local_subdir)?;
+            let basename = posix_basename(remote_path)?;
+
+            let parent = data_dir.join(local_subdir);
+            std::fs::create_dir_all(&parent)?;
+            let server = db.get_server(server_id)?;
+            let target = parent.join(basename);
+            if directory {
+                if let Ok(meta) = std::fs::symlink_metadata(&target) {
+                    if meta.is_dir() {
+                        std::fs::remove_dir_all(&target)?;
+                    } else {
+                        std::fs::remove_file(&target)?;
+                    }
+                }
+                crate::sftp::SftpManager::download_directory_packed(
+                    db,
+                    &server,
+                    remote_path,
+                    &parent.to_string_lossy(),
+                    None,
+                )?;
+            } else {
+                crate::sftp_transfer::transfer(
+                    db,
+                    &server,
+                    &crate::sftp_transfer::TransferRequest {
+                        id: String::new(),
+                        server_id: server.id.clone(),
+                        local_path: target.to_string_lossy().to_string(),
+                        remote_path: remote_path.to_string(),
+                        upload: false,
+                        overwrite: true,
+                    },
+                    &crate::sftp_transfer::TransferControl::default(),
+                    None,
+                )?;
+            }
+            Ok(json!({ "localPath": target.to_string_lossy() }))
         }
         "host.ssh.exec" => {
             if !manifest.has_permission("ssh.exec") {

@@ -2,6 +2,7 @@ import SwiftUI
 
 struct CredentialGroupDialog: View {
     @EnvironmentObject var inventoryState: InventoryState
+    @Environment(\.orbitThemeChrome) private var chrome
     let appState: AppState
     @Environment(\.dismiss) var dismiss
 
@@ -30,7 +31,7 @@ struct CredentialGroupDialog: View {
             footer
         }
         .frame(width: 460)
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(chrome.surfaceBg)
         .onAppear {
             if let cg = inventoryState.editingCg {
                 form = CredentialGroupInput(
@@ -57,7 +58,7 @@ struct CredentialGroupDialog: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
-        .background(Color(nsColor: .controlBackgroundColor))
+        .background(chrome.sidebarBg)
     }
 
     private var groupName: some View {
@@ -187,7 +188,7 @@ struct CredentialGroupDialog: View {
             .foregroundStyle(.secondary)
             .padding(8)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color(nsColor: .controlBackgroundColor))
+            .background(chrome.sidebarBg)
             .clipShape(RoundedRectangle(cornerRadius: 4))
     }
 
@@ -202,7 +203,7 @@ struct CredentialGroupDialog: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
-        .background(Color(nsColor: .controlBackgroundColor))
+        .background(chrome.sidebarBg)
     }
 
     private func handleSave() {

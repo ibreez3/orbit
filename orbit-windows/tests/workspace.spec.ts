@@ -118,7 +118,7 @@ test('local terminal, split panes, search and settings preserve live sessions', 
 
 test('server editing sends null secrets so stored credentials are retained', async ({ page }) => {
   await page.getByRole('button', { name: '资产与凭据管理' }).click();
-  await page.getByLabel('管理服务器').selectOption('server-1');
+  await page.getByLabel('选择主机 开发服务器').check();
   await page.getByRole('button', { name: '编辑连接' }).click();
   await page.getByLabel('名称', { exact: true }).fill('改名服务器');
   await page.getByRole('button', { name: '保存服务器' }).click();
@@ -201,6 +201,19 @@ test('workspace matches native layout and quick connection retains sessions', as
   expect(await page.evaluate(() => (window as any).calls.filter((call: any) => call.command === 'connect').length)).toBe(1);
 });
 
+test('asset sidebar can be resized and persists width', async ({ page }) => {
+  const handle = await page.getByRole('separator', { name: '调整资产栏宽度' }).boundingBox();
+  await page.mouse.move(handle!.x + handle!.width / 2, handle!.y + 200);
+  await page.mouse.down();
+  await page.mouse.move(handle!.x + handle!.width / 2 + 100, handle!.y + 200, { steps: 5 });
+  await page.mouse.up();
+  const sidebar = await page.locator('.sidebar').boundingBox();
+  const brand = await page.locator('.topbar-brand').boundingBox();
+  expect(Math.abs(sidebar!.width - 345)).toBeLessThanOrEqual(2);
+  expect(brand!.width).toBe(sidebar!.width);
+  expect(await page.evaluate(() => localStorage.getItem('orbit-sidebar-width'))).toBe(String(Math.round(sidebar!.width)));
+});
+
 
 test('quick address entry opens temporary connection and settings use native categories', async ({ page }) => {
   await page.getByLabel('快速连接').fill('dev@example.test:2222');
@@ -226,7 +239,7 @@ test('nested split layout belongs to its tab and closes only the focused pane', 
   await page.keyboard.press('Control+Alt+D');
   await expect(page.locator('.terminal-pane.active')).toHaveCount(3);
   await expect(page.getByRole('tab')).toHaveCount(1);
-  await expect(page.getByRole('separator')).toHaveCount(2);
+  await expect(page.getByRole('separator', { name: '调整分屏' })).toHaveCount(2);
   await page.getByRole('button', { name: '开发服务器 dev@10.0.0.10' }).click();
   await expect(page.locator('.terminal-pane.active')).toHaveCount(1);
   await page.getByRole('tab', { name: 'PowerShell' }).click();
@@ -520,6 +533,52 @@ test('bundled terminal fonts load offline and preserve custom font preferences',
   await page.getByRole('button', { name: '设置', exact: true }).click();
   await page.getByRole('button', { name: '终端', exact: true }).click();
   await expect(page.getByLabel('终端字体', { exact: true })).toHaveValue('My Custom Mono');
+});
+
+test('catppuccin 4-flavor full UI themes, bundled Maple Mono, and ligatures toggle persist', async ({ page }) => {
+  await expect(page.getByRole('button', { name: '设置', exact: true })).toBeVisible();
+  const mapleStatuses = await page.evaluate(async () => {
+    const faces = await Promise.all([400, 700].flatMap(weight => ['normal', 'italic'].map(style => document.fonts.load(`${style} ${weight} 14px "Maple Mono"`))));
+    return faces.map(result => result.some(face => face.status === 'loaded'));
+  });
+  expect(mapleStatuses).toEqual([true, true, true, true]);
+
+  const cases = [
+    { id: 'catppuccin-latte', scheme: 'light', accent: '#8839ef', bg: '#eff1f5' },
+    { id: 'catppuccin-frappe', scheme: 'dark', accent: '#ca9ee6', bg: '#303446' },
+    { id: 'catppuccin-macchiato', scheme: 'dark', accent: '#c6a0f6', bg: '#24273a' },
+    { id: 'catppuccin-mocha', scheme: 'dark', accent: '#cba6f7', bg: '#1e1e2e' },
+  ];
+  for (const item of cases) {
+    await page.getByRole('button', { name: '设置', exact: true }).click();
+    await page.getByRole('button', { name: `选择主题 ${item.id}`, exact: true }).click();
+    await page.getByRole('button', { name: '保存设置' }).click();
+    const state = await page.evaluate(() => {
+      const app = document.querySelector('.app')!;
+      const cs = getComputedStyle(app);
+      return {
+        scheme: app.getAttribute('data-scheme'),
+        theme: app.getAttribute('data-theme'),
+        accent: cs.getPropertyValue('--accent').trim().toLowerCase(),
+        bg: cs.getPropertyValue('--bg-app').trim().toLowerCase(),
+      };
+    });
+    expect(state).toEqual({ scheme: item.scheme, theme: item.id, accent: item.accent, bg: item.bg });
+  }
+
+  await page.getByRole('button', { name: '设置', exact: true }).click();
+  await page.getByLabel('终端主题').selectOption('nord');
+  await page.getByRole('button', { name: '终端', exact: true }).click();
+  const ligatureCheckbox = page.getByLabel(/启用字体连字/);
+  await expect(ligatureCheckbox).toBeChecked();
+  await ligatureCheckbox.uncheck();
+  await page.getByRole('button', { name: '保存设置' }).click();
+
+  await expect(page.locator('.app')).not.toHaveAttribute('data-theme', /.+/);
+  await expect(page.locator('.app')).toHaveAttribute('data-ligatures', 'off');
+  await page.reload();
+  await expect(page.locator('.app')).toHaveAttribute('data-ligatures', 'off');
+  await expect(page.locator('.app')).not.toHaveAttribute('data-theme', /.+/);
 });
 
 test('updater separates download and install confirmation and reports failures', async ({ page }) => {
@@ -1034,6 +1093,112 @@ test('Plugin declarative tables support select-all checkboxes and bulk actions',
   await expect(page.locator('.plugin-toast')).toContainText('已批量删除 2 个容器');
 });
 
+test('plugin forms submit defaults and open local reports', async ({ page }) => {
+  await page.evaluate(() => {
+    const internals = (window as any).__TAURI_INTERNALS__, original = internals.invoke;
+    (window as any).__submittedPayload = null;
+    (window as any).__openedLocalPath = null;
+    const catalog = {
+      pluginsDir: 'C:\\plugins',
+      installed: [{
+        id: 'com.orbit.jmeter',
+        path: 'C:\\plugins\\com.orbit.jmeter',
+        enabled: true,
+        pinned: true,
+        pinOrder: 0,
+        config: {},
+        configuredSecrets: [],
+        manifest: {
+          apiVersion: 'orbit.plugin/v1',
+          id: 'com.orbit.jmeter',
+          name: 'JMeter 压测控制台',
+          version: '1.0.0',
+          author: 'Orbit Official',
+          description: 'JMeter',
+          runtime: { type: 'process', command: 'python', args: ['bin/main.py'], timeoutMs: 120000 },
+          configSchema: [],
+          secrets: [],
+          permissions: ['panel.render', 'ssh.exec', 'sftp.transfer', 'servers.read'],
+          contributes: {
+            panels: [{ id: 'jmeter-console', title: 'JMeter 压测', icon: 'gauge.with.dots.needle.67percent', location: 'right_dock', scope: 'ssh_session' }],
+            highlights: [],
+            snippets: []
+          }
+        }
+      }],
+      templates: []
+    };
+    const renderDoc = () => ({
+      title: 'JMeter · 开发服务器',
+      blocks: [
+        {
+          type: 'form',
+          title: '新建压测任务',
+          submitAction: 'precheck',
+          submitLabel: '执行预检并上传',
+          fields: [
+            {
+              key: 'mode',
+              label: '压测模式',
+              type: 'select',
+              default: 'local',
+              options: [
+                { label: '单机', value: 'local' },
+                { label: '分布式', value: 'distributed' }
+              ]
+            },
+            { key: 'report', label: '生成 HTML 报告', type: 'boolean', default: true },
+            { key: 'threads', label: '并发线程数', type: 'number', default: 10 },
+            { key: 'jmxLocal', label: '本地 .jmx 文件', type: 'file', extensions: ['jmx'] }
+          ]
+        },
+        {
+          type: 'action_bar',
+          actions: [{ id: 'open_report', label: '打开报告', style: 'primary' }]
+        }
+      ]
+    });
+    internals.invoke = async (command: string, args: any, options: unknown) => {
+      if (command === 'open_local_path') {
+        (window as any).__openedLocalPath = args?.path;
+        return null;
+      }
+      if (command === 'request' && args?.action === 'plugins.list') return catalog;
+      if (command === 'request' && args?.action === 'plugins.fetch_registry') return { sources: [], plugins: [], errors: [], fetchedAt: '' };
+      if (command === 'request' && args?.action === 'plugins.call' && args?.args?.method === 'panel.render') {
+        return { toasts: [], result: renderDoc() };
+      }
+      if (command === 'request' && args?.action === 'plugins.call' && args?.args?.method === 'panel.action') {
+        if (args?.args?.params?.actionId === 'precheck') {
+          (window as any).__submittedPayload = args?.args?.params?.payload;
+          return { toasts: [], result: { panel: renderDoc() } };
+        }
+        if (args?.args?.params?.actionId === 'open_report') {
+          return { toasts: [], result: { openPath: 'C:\\data\\report\\index.html' } };
+        }
+      }
+      return original(command, args, options);
+    };
+  });
+
+  await page.getByRole('button', { name: '设置', exact: true }).click();
+  await page.getByRole('button', { name: '插件', exact: true }).click();
+  await page.getByRole('button', { name: '重新扫描', exact: true }).click();
+  await page.getByRole('button', { name: '关闭', exact: true }).click();
+
+  await page.getByRole('button', { name: 'JMeter 压测', exact: true }).click();
+  await expect(page.locator('.plugin-drawer-panel')).toBeVisible();
+  await page.getByRole('button', { name: '执行预检并上传', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => (window as any).__submittedPayload)).toEqual({
+    mode: 'local',
+    report: 'true',
+    threads: '10',
+    jmxLocal: ''
+  });
+  await page.getByRole('button', { name: '打开报告', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => (window as any).__openedLocalPath)).toBe('C:\\data\\report\\index.html');
+});
+
 test('Unified import dialog previews and imports Xshell sessions with relative folder hierarchy', async ({ page }) => {
   await page.evaluate(() => {
     const internals = (window as any).__TAURI_INTERNALS__, original = internals.invoke;
@@ -1087,5 +1252,403 @@ test('Unified import dialog previews and imports Xshell sessions with relative f
   await expect(dialog.getByRole('status')).toContainText('新增 1 台，更新 1 台');
   const applyCall = await page.evaluate(() => (window as any).calls.find((c: any) => c.args?.action === 'xshell.apply'));
   expect(applyCall.args.args.input.preserveFolders).toBe(true);
-  expect(applyCall.args.args.input.tagName).toBe('xshell');
+  expect(applyCall.args.args.input.tagNames).toEqual(['xshell']);
+});
+
+test('database panel stacks above active terminal', async ({ page }) => {
+  await page.getByRole('button', { name: '开发服务器 dev@10.0.0.10' }).click();
+  await expect(page.getByText('已连接', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '测试数据库', exact: true }).click();
+  const dbPanel = page.locator('.database-panel:visible');
+  await expect(dbPanel).toBeVisible();
+  const hit = await page.evaluate(() => {
+    const panel = document.querySelector('.database-panel')!;
+    const rect = panel.getBoundingClientRect();
+    const center = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+    const header = document.elementFromPoint(rect.left + 80, rect.top + 20);
+    return { center: panel.contains(center), header: panel.contains(header) };
+  });
+  expect(hit).toEqual({ center: true, header: true });
+});
+
+test('Ctrl+K stays in terminal, Ctrl+Shift+K focuses quick connect, and empty Enter does not connect', async ({ page }) => {
+  await page.getByRole('button', { name: '开发服务器 dev@10.0.0.10' }).click();
+  await expect(page.getByText('已连接', { exact: true })).toBeVisible();
+  await page.locator('.xterm-helper-textarea').focus();
+  await page.keyboard.press('Control+k');
+  await expect(page.getByLabel('快速连接')).not.toBeFocused();
+  await page.keyboard.press('Control+Shift+K');
+  await expect(page.getByLabel('快速连接')).toBeFocused();
+  await expect(page.locator('.quick-results')).toBeVisible();
+  await page.keyboard.press('Enter');
+  expect(await page.evaluate(() => (window as any).calls.filter((c: any) => c.command === 'connect').length)).toBe(1);
+  await page.locator('.workspace').click({ position: { x: 10, y: 10 } });
+  await expect(page.locator('.quick-results')).toHaveCount(0);
+});
+
+test('AI config modal portals to .app above toolbar and SFTP, traps focus, and closes on Escape', async ({ page }) => {
+  await page.getByRole('button', { name: '开发服务器 dev@10.0.0.10' }).click();
+  await expect(page.getByText('已连接', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'AI', exact: true }).click();
+  await page.getByRole('button', { name: '模型配置' }).click();
+  const dialog = page.getByRole('dialog', { name: 'AI 模型配置' });
+  await expect(dialog).toBeVisible();
+  const check = await page.evaluate(() => {
+    const scrim = document.querySelector('.scrim')!;
+    const hit = document.elementFromPoint(100, 18);
+    const toolbarZ = Number(getComputedStyle(document.querySelector('.global-toolbar')!).zIndex) || 0;
+    return {
+      parentIsApp: scrim.parentElement?.classList.contains('app') ?? false,
+      topCoversToolbar: scrim.contains(hit),
+      focusInsideModal: scrim.contains(document.activeElement),
+      zIndex: Number(getComputedStyle(scrim).zIndex),
+      toolbarZ,
+    };
+  });
+  expect(check.parentIsApp).toBe(true);
+  expect(check.topCoversToolbar).toBe(true);
+  expect(check.focusInsideModal).toBe(true);
+  expect(check.zIndex).toBeGreaterThan(check.toolbarZ);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+});
+
+test('settings dialog focuses inside modal, closes on Escape, and updates dynamic shortcut hints', async ({ page }) => {
+  await page.getByRole('button', { name: '开发服务器 dev@10.0.0.10' }).click();
+  await page.locator('.xterm-helper-textarea').focus();
+  await page.keyboard.press('Control+,');
+  const dialog = page.getByRole('dialog', { name: '设置' });
+  await expect(dialog).toBeVisible();
+  expect(await page.evaluate(() => document.querySelector('.scrim')?.contains(document.activeElement) ?? false)).toBe(true);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+
+  await page.getByRole('button', { name: '设置', exact: true }).click();
+  await page.getByRole('button', { name: '快捷键', exact: true }).click();
+  await page.getByLabel('命令面板快捷键').focus();
+  await page.keyboard.press('Control+Alt+P');
+  await page.getByRole('button', { name: '保存设置' }).click();
+  await expect(page.getByRole('button', { name: 'Ctrl Alt P 命令面板' })).toBeVisible();
+});
+
+test('workspace menus are mutually exclusive and close on outside click and Escape', async ({ page }) => {
+  await page.getByLabel('新增', { exact: true }).click();
+  await expect(page.locator('details.workspace-menu[open]')).toHaveCount(1);
+  await page.getByLabel('工作区操作').click();
+  await expect(page.locator('details.workspace-menu[open]')).toHaveCount(1);
+  await expect(page.locator('.new-menu')).not.toHaveAttribute('open', '');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('details.workspace-menu[open]')).toHaveCount(0);
+  await page.getByLabel('工作区操作').click();
+  await expect(page.locator('details.workspace-menu[open]')).toHaveCount(1);
+  await page.locator('.home').click({ position: { x: 20, y: 20 } });
+  await expect(page.locator('details.workspace-menu[open]')).toHaveCount(0);
+});
+
+test('bottom asset context menu stays within viewport and closes on clicking another row', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 640 });
+  await page.evaluate(() => {
+    const internals = (window as any).__TAURI_INTERNALS__, original = internals.invoke;
+    const list = Array.from({ length: 14 }, (_, i) => ({
+      id: `srv-${i}`, name: `节点-${i}`, host: `10.0.1.${i}`, port: 22, username: 'ops', auth_type: 'password', jump_server_id: ''
+    }));
+    internals.invoke = (command: string, args: any, options: unknown) => command === 'servers' ? Promise.resolve(list) : original(command, args, options);
+  });
+  await page.getByRole('button', { name: '首页添加服务器' }).click();
+  await page.getByLabel('名称', { exact: true }).fill('触发刷新');
+  await page.getByLabel('主机地址').fill('10.0.9.9');
+  await page.getByLabel('用户名', { exact: true }).fill('ops');
+  await page.getByLabel('密码', { exact: true }).fill('pw');
+  await page.getByRole('button', { name: '保存服务器' }).click();
+  const lastRow = page.getByRole('button', { name: '节点-13 ops@10.0.1.13' });
+  await lastRow.scrollIntoViewIfNeeded();
+  await lastRow.click({ button: 'right' });
+  const menu = page.getByRole('menu', { name: '节点-13 操作' });
+  await expect(menu).toBeVisible();
+  const box = (await menu.boundingBox())!;
+  expect(box.y).toBeGreaterThanOrEqual(0);
+  expect(box.y + box.height).toBeLessThanOrEqual(640);
+  await page.getByRole('button', { name: '节点-12 ops@10.0.1.12' }).click({ button: 'right' });
+  await expect(page.getByRole('menu', { name: '节点-12 操作' })).toBeVisible();
+  await expect(menu).toHaveCount(0);
+});
+
+test('SFTP bottom dock clamps at 1024x640 and SFTP/Monitor follow tab switch to local PowerShell', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 640 });
+  await page.evaluate(() => {
+    localStorage.setItem('orbit-sftp-dock', 'bottom');
+    localStorage.setItem('orbit-sftp-bottom-height', '540');
+  });
+  await page.reload();
+  await page.getByRole('button', { name: '开发服务器 dev@10.0.0.10' }).click();
+  await page.getByRole('button', { name: '文件', exact: true }).click();
+  const sftpBox = (await page.locator('.files.bottom-dock').boundingBox())!;
+  const wsBox = (await page.locator('.workspace').boundingBox())!;
+  expect(sftpBox.height).toBeLessThanOrEqual(360);
+  expect(wsBox.height).toBeGreaterThanOrEqual(180);
+  expect((await page.locator('.file-list').boundingBox())!.height).toBeGreaterThan(20);
+
+  await page.getByRole('button', { name: '监控', exact: true }).click();
+  await page.getByLabel('新增', { exact: true }).click();
+  await page.locator('.new-menu').getByRole('button', { name: '本地终端', exact: true }).click();
+  await expect(page.locator('.files.bottom-dock:visible')).toHaveCount(0);
+  await expect(page.locator('.monitor-panel:visible')).toHaveCount(0);
+  const localMonitorCalls = await page.evaluate(() => (window as any).calls.filter((c: any) => c.command === 'request' && String(c.args?.action).startsWith('monitor.') && c.args?.args?.server_id === '__local__').length);
+  expect(localMonitorCalls).toBe(0);
+});
+
+test('AI width persists across tabs, monitor command column stays readable at 1024x640, and sidebar drag throttles PTY resize', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 640 });
+  await page.evaluate(() => {
+    const internals = (window as any).__TAURI_INTERNALS__, original = internals.invoke;
+    internals.invoke = (command: string, args: any, options: unknown) => {
+      if (command === 'request' && args?.action === 'monitor.stats') {
+        return Promise.resolve({ cpu_usage: 12, mem_percent: 40, disk_percent: 30, mem_used_mb: 1000, mem_total_mb: 2500, disk_used: '10G', disk_total: '30G', uptime: '1d', load_avg: '0.1', net_rx_bytes: 100, net_tx_bytes: 200, net_interface: 'eth0' });
+      }
+      if (command === 'request' && args?.action === 'monitor.processes') {
+        return Promise.resolve([{ pid: 123, user: 'root', cpu: 1.5, mem: 2.0, rss: 4096, stat: 'S', command: '/usr/sbin/nginx -g daemon off;' }]);
+      }
+      if (command === 'request' && args?.action === 'monitor.ports') return Promise.resolve([]);
+      return original(command, args, options);
+    };
+  });
+  await page.getByRole('button', { name: '开发服务器 dev@10.0.0.10' }).click();
+  await expect(page.getByText('已连接', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'AI', exact: true }).click();
+  const resizer = page.getByRole('separator', { name: '调整 AI 面板宽度' });
+  await resizer.press('ArrowLeft');
+  await expect.poll(() => page.evaluate(() => Number(localStorage.getItem('orbit-ai-width')))).toBe(440);
+  await page.getByRole('button', { name: '开发服务器 dev@10.0.0.10' }).click();
+  await page.getByRole('button', { name: 'AI', exact: true }).click();
+  expect((await page.locator('.ai-panel:visible').boundingBox())!.width).toBeCloseTo(440, 0);
+
+  await page.getByRole('button', { name: '监控', exact: true }).click();
+  await page.getByRole('tab', { name: /进程/ }).click();
+  const cmdWidth = (await page.locator('.process-table th').nth(6).boundingBox())!.width;
+  expect(cmdWidth).toBeGreaterThanOrEqual(180);
+
+  await page.getByRole('button', { name: '返回终端' }).click();
+  await page.waitForTimeout(200);
+  const beforeResize = await page.evaluate(() => (window as any).calls.filter((c: any) => c.command === 'resize').length);
+  const sideResizer = page.getByRole('separator', { name: '调整资产栏宽度' });
+  const sb = (await sideResizer.boundingBox())!;
+  await page.mouse.move(sb.x + sb.width / 2, sb.y + 80);
+  await page.mouse.down();
+  for (let i = 1; i <= 8; i++) await page.mouse.move(sb.x + sb.width / 2 + i * 12, sb.y + 80);
+  await page.mouse.up();
+  await page.waitForTimeout(200);
+  const deltaResize = await page.evaluate(b => (window as any).calls.filter((c: any) => c.command === 'resize').length - b, beforeResize);
+  expect(deltaResize).toBeLessThanOrEqual(3);
+});
+
+test('Agent approval modal refreshes on window focus and submits gateway_approve', async ({ page }) => {
+  await page.evaluate(() => {
+    const internals = (window as any).__TAURI_INTERNALS__, original = internals.invoke;
+    let pending = false;
+    (window as any).__triggerPendingAgent = () => { pending = true; };
+    internals.invoke = (command: string, args: any, options: unknown) => {
+      if (command === 'gateway_snapshot') {
+        return Promise.resolve({
+          enabled: true,
+          redactSecrets: true,
+          exposed: [],
+          approvals: pending ? [{ requestId: 'req-1', kind: 'admission', agentName: 'Codex', serverId: null, command: '' }] : [],
+          sessions: [],
+          audit: [],
+        });
+      }
+      if (command === 'gateway_approve') {
+        (window as any).calls.push({ command, args });
+        pending = false;
+        return Promise.resolve(null);
+      }
+      return original(command, args, options);
+    };
+  });
+
+  await page.getByLabel('工作区操作').click();
+  await page.getByRole('button', { name: 'Agent', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'Agent 授权请求' })).toHaveCount(0);
+  await page.evaluate(() => {
+    (window as any).__triggerPendingAgent();
+    window.dispatchEvent(new Event('focus'));
+  });
+  const dialog = page.getByRole('dialog', { name: 'Agent 授权请求' });
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText('允许客户端连接？');
+  await dialog.getByRole('button', { name: '批准' }).click();
+  await expect(dialog).toHaveCount(0);
+  const approveCall = await page.evaluate(() => (window as any).calls.find((c: any) => c.command === 'gateway_approve'));
+  expect(approveCall.args).toEqual({ id: 'req-1', approved: true });
+});
+
+test('server dialog creates and persists tags, and agent panel batch-exposes by tag', async ({ page }) => {
+  await page.evaluate(() => {
+    const state: any = {
+      servers: [
+        { id: 's-1', name: '测试节点A', host: '10.0.1.1', port: 22, username: 'dev', auth_type: 'password', jump_server_id: '', folder_id: 'f-1' },
+        { id: 's-2', name: '测试节点B', host: '10.0.1.2', port: 22, username: 'dev', auth_type: 'password', jump_server_id: '', folder_id: 'f-1' },
+        { id: 's-3', name: '生产核心', host: '10.0.2.1', port: 22, username: 'ops', auth_type: 'password', jump_server_id: '', folder_id: null },
+      ],
+      org: {
+        folders: [{ id: 'f-1', name: '测试集群', parent_id: null, sort_order: 0 }],
+        tags: [{ id: 't-prod', name: '生产主机' }],
+        tag_links: [{ server_id: 's-3', tag_id: 't-prod' }],
+      },
+      exposed: [] as string[],
+      seq: 1,
+    };
+    (window as any).__tagTestState = state;
+    const internals = (window as any).__TAURI_INTERNALS__;
+    const original = internals.invoke;
+    internals.invoke = async (command: string, args: any, options: unknown) => {
+      if (command === 'servers') return state.servers;
+      if (command === 'add_server') {
+        const id = `s-new-${state.seq++}`;
+        state.servers.push({ ...args.input, id });
+        return id;
+      }
+      if (command === 'gateway_snapshot') {
+        return { enabled: true, redactSecrets: true, exposed: [...state.exposed], approvals: [], sessions: [], audit: [] };
+      }
+      if (command === 'gateway_expose') {
+        state.exposed = args.enabled
+          ? Array.from(new Set([...state.exposed, args.id]))
+          : state.exposed.filter((id: string) => id !== args.id);
+        return null;
+      }
+      if (command === 'gateway_expose_batch') {
+        state.exposed = args.enabled
+          ? Array.from(new Set([...state.exposed, ...args.ids]))
+          : state.exposed.filter((id: string) => !args.ids.includes(id));
+        return null;
+      }
+      if (command === 'request') {
+        if (args.action === 'organization.list') return JSON.parse(JSON.stringify(state.org));
+        if (args.action === 'credentials.list') return [];
+        if (args.action === 'tag.create') {
+          const tag = { id: `t-${state.seq++}`, name: args.args.name.trim() };
+          state.org.tags.push(tag);
+          return tag;
+        }
+        if (args.action === 'server.tags') {
+          state.org.tag_links = state.org.tag_links.filter((l: any) => l.server_id !== args.args.id);
+          for (const tid of args.args.tag_ids) {
+            state.org.tag_links.push({ server_id: args.args.id, tag_id: tid });
+          }
+          return null;
+        }
+        if (args.action === 'server.batch_tags') {
+          const { server_ids, add_tag_ids = [], remove_tag_ids = [] } = args.args;
+          for (const sid of server_ids) {
+            state.org.tag_links = state.org.tag_links.filter((l: any) => !(l.server_id === sid && remove_tag_ids.includes(l.tag_id)));
+            for (const tid of add_tag_ids) {
+              if (!state.org.tag_links.some((l: any) => l.server_id === sid && l.tag_id === tid)) {
+                state.org.tag_links.push({ server_id: sid, tag_id: tid });
+              }
+            }
+          }
+          return { updated: server_ids.length };
+        }
+        if (args.action === 'server.update') return null;
+      }
+      return original(command, args, options);
+    };
+  });
+
+  await page.getByLabel('资产与凭据管理').click();
+  const manager = page.getByRole('dialog', { name: '资产管理' });
+  await manager.getByRole('button', { name: '全选当前筛选' }).click();
+  await manager.getByLabel('按目录筛选').selectOption('f-1');
+  await manager.getByRole('button', { name: '取消全选' }).click();
+  await manager.getByRole('button', { name: '全选当前筛选' }).click();
+  await manager.getByLabel('快速新建标签').fill('测试主机');
+  await manager.getByRole('button', { name: '新建并选中' }).click();
+  await expect(manager.getByRole('button', { name: '✓ 测试主机' })).toBeVisible();
+  await manager.getByRole('button', { name: '批量添加标签 (2)' }).click();
+  await expect(manager).toContainText('已为 2 台主机添加 1 个标签');
+  await manager.getByRole('button', { name: '关闭' }).click();
+
+  await page.getByLabel('工作区操作').click();
+  await page.locator('.workspace-menu').getByRole('button', { name: 'Agent', exact: true }).click();
+  await expect(page.getByRole('button', { name: '测试主机 (0/2)' })).toBeVisible();
+  await page.getByRole('button', { name: '测试主机 (0/2)' }).click();
+  await expect(page.getByText('当前 2 台 · 已开放 0 台')).toBeVisible();
+  await page.getByRole('button', { name: '开放「测试主机」' }).click();
+  await expect(page.getByText('当前 2 台 · 已开放 2 台')).toBeVisible();
+  await expect.poll(() => page.evaluate(() => (window as any).__tagTestState.exposed.slice().sort())).toEqual(['s-1', 's-2']);
+  await page.getByRole('button', { name: '撤销「测试主机」' }).click();
+  await expect(page.getByText('当前 2 台 · 已开放 0 台')).toBeVisible();
+});
+
+test('xshell import sends custom tagNames and folder context menu tags subtree', async ({ page }) => {
+  await page.evaluate(() => {
+    const state: any = {
+      servers: [
+        { id: 's-1', name: '子目录主机', host: '10.0.5.1', port: 22, username: 'root', auth_type: 'password', jump_server_id: '', folder_id: 'f-child' },
+      ],
+      org: {
+        folders: [
+          { id: 'f-root', name: '导入根目录', parent_id: null, sort_order: 0 },
+          { id: 'f-child', name: '测试环境', parent_id: 'f-root', sort_order: 0 },
+        ],
+        tags: [{ id: 't-1', name: '测试主机' }],
+        tag_links: [],
+      },
+      lastImportInput: null as any,
+      lastBatchTags: null as any,
+    };
+    (window as any).__importTagState = state;
+    const internals = (window as any).__TAURI_INTERNALS__;
+    const original = internals.invoke;
+    internals.invoke = async (command: string, args: any, options: unknown) => {
+      if (command === 'servers') return state.servers;
+      if (command === 'request') {
+        if (args.action === 'organization.list') return JSON.parse(JSON.stringify(state.org));
+        if (args.action === 'xshell.preview') {
+          return {
+            sourcePath: 'C:/Sessions',
+            warnings: [],
+            candidates: [{ candidateKey: 'c1', alias: 'app-test-1', host: '10.0.9.1', port: 22, username: 'root', authType: 'password', status: 'new', defaultSelected: true, warnings: [] }],
+          };
+        }
+        if (args.action === 'xshell.apply') {
+          state.lastImportInput = args.args.input;
+          return { importedCount: 1, updatedCount: 0, skippedCount: 0 };
+        }
+        if (args.action === 'server.batch_tags') {
+          state.lastBatchTags = args.args;
+          return { updated: args.args.server_ids.length };
+        }
+      }
+      return original(command, args, options);
+    };
+  });
+
+  await page.getByRole('button', { name: '导入 Xshell / SSH' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByText('app-test-1')).toBeVisible();
+  await dialog.getByLabel('导入附加标签').fill('测试主机');
+  await dialog.getByRole('button', { name: '添加标签' }).click();
+  await dialog.getByRole('button', { name: '开始导入 (1)' }).click();
+  await expect.poll(() => page.evaluate(() => (window as any).__importTagState.lastImportInput?.tagNames)).toEqual(['xshell', '测试主机']);
+  await dialog.getByRole('button', { name: '关闭', exact: true }).click();
+
+  await page.getByLabel('新增', { exact: true }).click();
+  await page.locator('.new-menu').getByRole('button', { name: '添加服务器', exact: true }).click();
+  const srvDialog = page.getByRole('dialog');
+  await srvDialog.getByRole('button', { name: '测试主机' }).click();
+  await expect(srvDialog.getByRole('button', { name: '✓ 测试主机' })).toBeVisible();
+  await srvDialog.getByRole('button', { name: '取消' }).click();
+
+  const rootFolder = page.locator('.asset-folder > .asset-row').filter({ hasText: '导入根目录' });
+  await rootFolder.click({ button: 'right' });
+  const menu = page.getByRole('menu', { name: '导入根目录 批量操作' });
+  await expect(menu).toBeVisible();
+  await menu.getByRole('menuitem', { name: '测试主机 (0/1)' }).click();
+  await expect.poll(() => page.evaluate(() => (window as any).__importTagState.lastBatchTags)).toEqual({
+    server_ids: ['s-1'],
+    add_tag_ids: ['t-1'],
+    remove_tag_ids: [],
+  });
 });
