@@ -3,6 +3,17 @@ import XCTest
 @testable import AgentKit
 
 final class AgentGatewayTests: XCTestCase {
+    @MainActor
+    func testApprovalPanelStaysVisibleWhenAppIsInactive() {
+        let panel = NSPanel(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: true)
+        AgentApprovalController.configurePanel(panel, title: "Test")
+        XCTAssertFalse(panel.hidesOnDeactivate)
+        XCTAssertTrue(panel.isFloatingPanel)
+        XCTAssertEqual(panel.level, .floating)
+        XCTAssertTrue(panel.collectionBehavior.contains(.canJoinAllSpaces))
+        XCTAssertTrue(panel.collectionBehavior.contains(.fullScreenAuxiliary))
+    }
+
     func testIsRunningReflectsStartAndStop() throws {
         let gateway = makeGateway(approver: FakeApprover(result: true))
         XCTAssertFalse(gateway.isRunning)
