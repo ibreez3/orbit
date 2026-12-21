@@ -1102,3 +1102,189 @@ test('Unified import dialog previews and imports Xshell sessions with relative f
   expect(applyCall.args.args.input.preserveFolders).toBe(true);
   expect(applyCall.args.args.input.tagName).toBe('xshell');
 });
+
+test('database panel stacks above active terminal', async ({ page }) => {
+  await page.getByRole('button', { name: '开发服务器 dev@10.0.0.10' }).click();
+  await expect(page.getByText('已连接', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '测试数据库', exact: true }).click();
+  const dbPanel = page.locator('.database-panel:visible');
+  await expect(dbPanel).toBeVisible();
+  const hit = await page.evaluate(() => {
+    const panel = document.querySelector('.database-panel')!;
+    const rect = panel.getBoundingClientRect();
+    const center = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+    const header = document.elementFromPoint(rect.left + 80, rect.top + 20);
+    return { center: panel.contains(center), header: panel.contains(header) };
+  });
+  expect(hit).toEqual({ center: true, header: true });
+});
+
+test('Ctrl+K stays in terminal, Ctrl+Shift+K focuses quick connect, and empty Enter does not connect', async ({ page }) => {
+  await page.getByRole('button', { name: '开发服务器 dev@10.0.0.10' }).click();
+  await expect(page.getByText('已连接', { exact: true })).toBeVisible();
+  await page.locator('.xterm-helper-textarea').focus();
+  await page.keyboard.press('Control+k');
+  await expect(page.getByLabel('快速连接')).not.toBeFocused();
+  await page.keyboard.press('Control+Shift+K');
+  await expect(page.getByLabel('快速连接')).toBeFocused();
+  await expect(page.locator('.quick-results')).toBeVisible();
+  await page.keyboard.press('Enter');
+  expect(await page.evaluate(() => (window as any).calls.filter((c: any) => c.command === 'connect').length)).toBe(1);
+  await page.locator('.workspace').click({ position: { x: 10, y: 10 } });
+  await expect(page.locator('.quick-results')).toHaveCount(0);
+});
+
+test('AI config modal portals to .app above toolbar and SFTP, traps focus, and closes on Escape', async ({ page }) => {
+  await page.getByRole('button', { name: '开发服务器 dev@10.0.0.10' }).click();
+  await expect(page.getByText('已连接', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'AI', exact: true }).click();
+  await page.getByRole('button', { name: '模型配置' }).click();
+  const dialog = page.getByRole('dialog', { name: 'AI 模型配置' });
+  await expect(dialog).toBeVisible();
+  const check = await page.evaluate(() => {
+    const scrim = document.querySelector('.scrim')!;
+    const hit = document.elementFromPoint(100, 18);
+    const toolbarZ = Number(getComputedStyle(document.querySelector('.global-toolbar')!).zIndex) || 0;
+    return {
+      parentIsApp: scrim.parentElement?.classList.contains('app') ?? false,
+      topCoversToolbar: scrim.contains(hit),
+      focusInsideModal: scrim.contains(document.activeElement),
+      zIndex: Number(getComputedStyle(scrim).zIndex),
+      toolbarZ,
+    };
+  });
+  expect(check.parentIsApp).toBe(true);
+  expect(check.topCoversToolbar).toBe(true);
+  expect(check.focusInsideModal).toBe(true);
+  expect(check.zIndex).toBeGreaterThan(check.toolbarZ);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+});
+
+test('settings dialog focuses inside modal, closes on Escape, and updates dynamic shortcut hints', async ({ page }) => {
+  await page.getByRole('button', { name: '开发服务器 dev@10.0.0.10' }).click();
+  await page.locator('.xterm-helper-textarea').focus();
+  await page.keyboard.press('Control+,');
+  const dialog = page.getByRole('dialog', { name: '设置' });
+  await expect(dialog).toBeVisible();
+  expect(await page.evaluate(() => document.querySelector('.scrim')?.contains(document.activeElement) ?? false)).toBe(true);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+
+  await page.getByRole('button', { name: '设置', exact: true }).click();
+  await page.getByRole('button', { name: '快捷键', exact: true }).click();
+  await page.getByLabel('命令面板快捷键').focus();
+  await page.keyboard.press('Control+Alt+P');
+  await page.getByRole('button', { name: '保存设置' }).click();
+  await expect(page.getByRole('button', { name: 'Ctrl Alt P 命令面板' })).toBeVisible();
+});
+
+test('workspace menus are mutually exclusive and close on outside click and Escape', async ({ page }) => {
+  await page.getByLabel('新增', { exact: true }).click();
+  await expect(page.locator('details.workspace-menu[open]')).toHaveCount(1);
+  await page.getByLabel('工作区操作').click();
+  await expect(page.locator('details.workspace-menu[open]')).toHaveCount(1);
+  await expect(page.locator('.new-menu')).not.toHaveAttribute('open', '');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('details.workspace-menu[open]')).toHaveCount(0);
+  await page.getByLabel('工作区操作').click();
+  await expect(page.locator('details.workspace-menu[open]')).toHaveCount(1);
+  await page.locator('.home').click({ position: { x: 20, y: 20 } });
+  await expect(page.locator('details.workspace-menu[open]')).toHaveCount(0);
+});
+
+test('bottom asset context menu stays within viewport and closes on clicking another row', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 640 });
+  await page.evaluate(() => {
+    const internals = (window as any).__TAURI_INTERNALS__, original = internals.invoke;
+    const list = Array.from({ length: 14 }, (_, i) => ({
+      id: `srv-${i}`, name: `节点-${i}`, host: `10.0.1.${i}`, port: 22, username: 'ops', auth_type: 'password', jump_server_id: ''
+    }));
+    internals.invoke = (command: string, args: any, options: unknown) => command === 'servers' ? Promise.resolve(list) : original(command, args, options);
+  });
+  await page.getByRole('button', { name: '首页添加服务器' }).click();
+  await page.getByLabel('名称', { exact: true }).fill('触发刷新');
+  await page.getByLabel('主机地址').fill('10.0.9.9');
+  await page.getByLabel('用户名', { exact: true }).fill('ops');
+  await page.getByLabel('密码', { exact: true }).fill('pw');
+  await page.getByRole('button', { name: '保存服务器' }).click();
+  const lastRow = page.getByRole('button', { name: '节点-13 ops@10.0.1.13' });
+  await lastRow.scrollIntoViewIfNeeded();
+  await lastRow.click({ button: 'right' });
+  const menu = page.getByRole('menu', { name: '节点-13 操作' });
+  await expect(menu).toBeVisible();
+  const box = (await menu.boundingBox())!;
+  expect(box.y).toBeGreaterThanOrEqual(0);
+  expect(box.y + box.height).toBeLessThanOrEqual(640);
+  await page.getByRole('button', { name: '节点-12 ops@10.0.1.12' }).click({ button: 'right' });
+  await expect(page.getByRole('menu', { name: '节点-12 操作' })).toBeVisible();
+  await expect(menu).toHaveCount(0);
+});
+
+test('SFTP bottom dock clamps at 1024x640 and SFTP/Monitor follow tab switch to local PowerShell', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 640 });
+  await page.evaluate(() => {
+    localStorage.setItem('orbit-sftp-dock', 'bottom');
+    localStorage.setItem('orbit-sftp-bottom-height', '540');
+  });
+  await page.reload();
+  await page.getByRole('button', { name: '开发服务器 dev@10.0.0.10' }).click();
+  await page.getByRole('button', { name: '文件', exact: true }).click();
+  const sftpBox = (await page.locator('.files.bottom-dock').boundingBox())!;
+  const wsBox = (await page.locator('.workspace').boundingBox())!;
+  expect(sftpBox.height).toBeLessThanOrEqual(360);
+  expect(wsBox.height).toBeGreaterThanOrEqual(180);
+  expect((await page.locator('.file-list').boundingBox())!.height).toBeGreaterThan(20);
+
+  await page.getByRole('button', { name: '监控', exact: true }).click();
+  await page.getByLabel('新增', { exact: true }).click();
+  await page.locator('.new-menu').getByRole('button', { name: '本地终端', exact: true }).click();
+  await expect(page.locator('.files.bottom-dock:visible')).toHaveCount(0);
+  await expect(page.locator('.monitor-panel:visible')).toHaveCount(0);
+  const localMonitorCalls = await page.evaluate(() => (window as any).calls.filter((c: any) => c.command === 'request' && String(c.args?.action).startsWith('monitor.') && c.args?.args?.server_id === '__local__').length);
+  expect(localMonitorCalls).toBe(0);
+});
+
+test('AI width persists across tabs, monitor command column stays readable at 1024x640, and sidebar drag throttles PTY resize', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 640 });
+  await page.evaluate(() => {
+    const internals = (window as any).__TAURI_INTERNALS__, original = internals.invoke;
+    internals.invoke = (command: string, args: any, options: unknown) => {
+      if (command === 'request' && args?.action === 'monitor.stats') {
+        return Promise.resolve({ cpu_usage: 12, mem_percent: 40, disk_percent: 30, mem_used_mb: 1000, mem_total_mb: 2500, disk_used: '10G', disk_total: '30G', uptime: '1d', load_avg: '0.1', net_rx_bytes: 100, net_tx_bytes: 200, net_interface: 'eth0' });
+      }
+      if (command === 'request' && args?.action === 'monitor.processes') {
+        return Promise.resolve([{ pid: 123, user: 'root', cpu: 1.5, mem: 2.0, rss: 4096, stat: 'S', command: '/usr/sbin/nginx -g daemon off;' }]);
+      }
+      if (command === 'request' && args?.action === 'monitor.ports') return Promise.resolve([]);
+      return original(command, args, options);
+    };
+  });
+  await page.getByRole('button', { name: '开发服务器 dev@10.0.0.10' }).click();
+  await expect(page.getByText('已连接', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'AI', exact: true }).click();
+  const resizer = page.getByRole('separator', { name: '调整 AI 面板宽度' });
+  await resizer.press('ArrowLeft');
+  await expect.poll(() => page.evaluate(() => Number(localStorage.getItem('orbit-ai-width')))).toBe(440);
+  await page.getByRole('button', { name: '开发服务器 dev@10.0.0.10' }).click();
+  await page.getByRole('button', { name: 'AI', exact: true }).click();
+  expect((await page.locator('.ai-panel:visible').boundingBox())!.width).toBeCloseTo(440, 0);
+
+  await page.getByRole('button', { name: '监控', exact: true }).click();
+  await page.getByRole('tab', { name: /进程/ }).click();
+  const cmdWidth = (await page.locator('.process-table th').nth(6).boundingBox())!.width;
+  expect(cmdWidth).toBeGreaterThanOrEqual(180);
+
+  await page.getByRole('button', { name: '返回终端' }).click();
+  await page.waitForTimeout(200);
+  const beforeResize = await page.evaluate(() => (window as any).calls.filter((c: any) => c.command === 'resize').length);
+  const sideResizer = page.getByRole('separator', { name: '调整资产栏宽度' });
+  const sb = (await sideResizer.boundingBox())!;
+  await page.mouse.move(sb.x + sb.width / 2, sb.y + 80);
+  await page.mouse.down();
+  for (let i = 1; i <= 8; i++) await page.mouse.move(sb.x + sb.width / 2 + i * 12, sb.y + 80);
+  await page.mouse.up();
+  await page.waitForTimeout(200);
+  const deltaResize = await page.evaluate(b => (window as any).calls.filter((c: any) => c.command === 'resize').length - b, beforeResize);
+  expect(deltaResize).toBeLessThanOrEqual(3);
+});

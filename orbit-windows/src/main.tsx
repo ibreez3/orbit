@@ -18,7 +18,8 @@ import { AIChat, AuditEvent } from './AI';
 import { ActivePluginPanel, PluginCatalogResponse, PluginDrawerPanel } from './Plugins';
 import { Agent } from './Agent';
 import { ServerDialog, AssetManager, ImportDialog, ImportSourceKind } from './Inventory';
-import { actionFor } from './keyboard';
+import { actionFor, KeyAction, keyActions } from './keyboard';
+import { ModalScrim } from './ModalScrim';
 import { Pane, layout, leaves, splitPane, removePane, resizePane } from './panes';
 import { CommandPalette } from './CommandPalette';
 import { AssetSidebar, Home, Icon } from './WorkspaceChrome';
@@ -101,16 +102,37 @@ function TerminalPane({ tab, active, focused, focus, handles, settings, style, s
         });
       } else { ended = true; session.current = null; setStatus('连接已关闭'); if (preferences.current.reconnect && tab.server.id !== '__local__') reconnectTimer.current = setTimeout(() => { if (!disposed) setAttempt(value => value + 1); }, preferences.current.reconnectInterval * 1000); }
     };
-    const resize = () => {
-      if (!element.current?.offsetWidth) return;
-      addon.fit();
-      if (session.current) void invoke('resize', { id: session.current, cols: term.cols, rows: term.rows }).catch(error => { if (!disposed) report(message(error)); });
+    let fitFrame = 0;
+    let resizeTimer: ReturnType<typeof setTimeout> | undefined;
+    let lastSent = '';
+    const sendResize = (cols: number, rows: number, immediate = false) => {
+      const id = session.current;
+      if (!id) return;
+      const sig = `${id}:${cols}x${rows}`;
+      if (sig === lastSent && !immediate) return;
+      clearTimeout(resizeTimer);
+      const emit = () => {
+        if (disposed || !session.current || session.current !== id) return;
+        lastSent = sig;
+        void invoke('resize', { id, cols, rows }).catch(error => { if (!disposed) report(message(error)); });
+      };
+      if (immediate) emit();
+      else resizeTimer = setTimeout(emit, 100);
     };
-    void Promise.all([400, 700].flatMap(weight => ['normal', 'italic'].map(style => document.fonts.load(`${style} ${weight} ${settings.fontSize}px "Maple Mono Normal"`)))).then(() => { if (!disposed) { resize(); term.refresh(0, term.rows - 1); } }).catch(error => { if (!disposed) report(message(error)); });
-    const observer = new ResizeObserver(resize); observer.observe(element.current);
-    const dimensions = term.onResize(({ cols, rows }) => {
-      if (session.current) void invoke('resize', { id: session.current, cols, rows }).catch(error => { if (!disposed) report(message(error)); });
-    });
+    const resize = (immediate = false) => {
+      if (!element.current?.offsetWidth) return;
+      cancelAnimationFrame(fitFrame);
+      const runFit = () => {
+        if (disposed || !element.current?.offsetWidth) return;
+        addon.fit();
+        sendResize(term.cols, term.rows, immediate);
+      };
+      if (immediate) runFit();
+      else fitFrame = requestAnimationFrame(runFit);
+    };
+    void Promise.all([400, 700].flatMap(weight => ['normal', 'italic'].map(style => document.fonts.load(`${style} ${weight} ${settings.fontSize}px "Maple Mono Normal"`)))).then(() => { if (!disposed) { resize(false); term.refresh(0, term.rows - 1); } }).catch(error => { if (!disposed) report(message(error)); });
+    const observer = new ResizeObserver(() => resize(false)); observer.observe(element.current);
+    const dimensions = term.onResize(({ cols, rows }) => sendResize(cols, rows, false));
     const sendBytes = (text: string) => {
       const id = session.current;
       if (!id) return;
@@ -150,10 +172,10 @@ function TerminalPane({ tab, active, focused, focus, handles, settings, style, s
     setStatus('正在连接');
     void invoke<string>('connect', { token, serverId: tab.server.id, output: channel, temporary: tab.temporary || null }).then(id => {
       if (disposed || ended) { void invoke('disconnect', { token }).catch(() => {}); return; }
-      session.current = id; setStatus('已连接'); resize(); if (focusState.current) term.focus();
+      session.current = id; setStatus('已连接'); resize(true); if (focusState.current) term.focus();
     }).catch(error => { if (!disposed) { setStatus('连接失败'); report(message(error)); } });
     return () => {
-      disposed = true; session.current = null; clearTimeout(reconnectTimer.current); clearTimeout(osc7Timer); osc7Disposable.dispose(); handles.current.delete(tab.token); selection.dispose();
+      disposed = true; session.current = null; cancelAnimationFrame(fitFrame); clearTimeout(resizeTimer); clearTimeout(reconnectTimer.current); clearTimeout(osc7Timer); osc7Disposable.dispose(); handles.current.delete(tab.token); selection.dispose();
       observer.disconnect(); subscription.dispose(); dimensions.dispose(); term.dispose(); terminal.current = null; fit.current = null;
       void invoke('disconnect', { token }).catch(report);
     };
@@ -377,6 +399,7 @@ function Files({
     } catch (error) { setError(message(error)); } finally { setBusy(false); }
   }
 
+  const bottomDrag = useRef<{ startY: number; startH: number } | null>(null);
   const bottomStyle: React.CSSProperties | undefined = dockPlacement === 'bottom'
     ? { height: bottomHeight, display: visible ? undefined : 'none' }
     : { display: visible ? undefined : 'none' };
@@ -388,15 +411,27 @@ function Files({
         role="separator"
         aria-label="调整底部 SFTP 高度"
         aria-orientation="horizontal"
+        aria-valuenow={bottomHeight}
+        aria-valuemin={220}
+        aria-valuemax={540}
+        tabIndex={0}
         onDoubleClick={() => onResizeBottom(280)}
+        onKeyDown={e => {
+          if (e.key === 'ArrowUp') { e.preventDefault(); onResizeBottom(bottomHeight + 20); }
+          if (e.key === 'ArrowDown') { e.preventDefault(); onResizeBottom(bottomHeight - 20); }
+        }}
         onPointerDown={e => {
           e.preventDefault();
-          const startY = e.clientY;
-          const startH = bottomHeight;
-          const onMove = (ev: PointerEvent) => onResizeBottom(Math.max(180, Math.min(540, startH + (startY - ev.clientY))));
-          const onUp = () => { window.removeEventListener('pointermove', onMove); window.removeEventListener('pointerup', onUp); };
-          window.addEventListener('pointermove', onMove);
-          window.addEventListener('pointerup', onUp);
+          bottomDrag.current = { startY: e.clientY, startH: bottomHeight };
+          e.currentTarget.setPointerCapture(e.pointerId);
+        }}
+        onPointerMove={e => {
+          if (!e.currentTarget.hasPointerCapture(e.pointerId) || !bottomDrag.current) return;
+          onResizeBottom(bottomDrag.current.startH + (bottomDrag.current.startY - e.clientY));
+        }}
+        onPointerUp={e => {
+          bottomDrag.current = null;
+          e.currentTarget.releasePointerCapture(e.pointerId);
         }}
       />
     )}
@@ -443,8 +478,13 @@ function App() {
   const [fileContexts, setFileContexts] = useState<Server[]>([]);
   const [syncedDirs, setSyncedDirs] = useState<Record<string, string>>({});
   const [dirCache, setDirCache] = useState<Record<string, Entry[]>>({});
+  const clampSftpBottomHeight = (h: number) => {
+    const max = Math.min(540, Math.max(220, window.innerHeight - 280));
+    return Math.round(Math.min(max, Math.max(220, h)));
+  };
+  const quickRef = useRef<HTMLDivElement>(null);
   const [sftpDock, setSftpDock] = useState<'right' | 'bottom'>(() => (localStorage.getItem('orbit-sftp-dock') === 'bottom' ? 'bottom' : 'right'));
-  const [sftpBottomHeight, setSftpBottomHeight] = useState<number>(() => Number(localStorage.getItem('orbit-sftp-bottom-height')) || 280);
+  const [sftpBottomHeight, setSftpBottomHeight] = useState<number>(() => clampSftpBottomHeight(Number(localStorage.getItem('orbit-sftp-bottom-height')) || 280));
   const [broadcastBarOpen, setBroadcastBarOpen] = useState(false);
   const [syncInputEnabled, setSyncInputEnabled] = useState(false);
   const [broadcastTargetIds, setBroadcastTargetIds] = useState<string[]>([]);
@@ -474,6 +514,7 @@ function App() {
   const [managing, setManaging] = useState(false); const [editing, setEditing] = useState<Server | undefined>();
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [sidebarWidth, setSidebarWidth] = useState(() => Math.min(480, Math.max(180, Number(localStorage.getItem('orbit-sidebar-width')) || 245)));
+  const [aiWidth, setAIWidth] = useState(() => Math.min(720, Math.max(300, Number(localStorage.getItem('orbit-ai-width')) || 420)));
   const [importSource, setImportSource] = useState<ImportSourceKind | null>(null);
   const current = tabs.find(tab => tab.token === active);
   const colorScheme = uiColorScheme(settings);
@@ -546,8 +587,14 @@ function App() {
     });
   }
   function resizeSftpBottom(height: number) {
-    setSftpBottomHeight(height);
-    localStorage.setItem('orbit-sftp-bottom-height', String(height));
+    const next = clampSftpBottomHeight(height);
+    setSftpBottomHeight(next);
+    localStorage.setItem('orbit-sftp-bottom-height', String(next));
+  }
+  function resizeAI(width: number) {
+    const next = Math.round(Math.min(720, Math.max(300, width)));
+    setAIWidth(next);
+    localStorage.setItem('orbit-ai-width', String(next));
   }
   function resizeSidebar(width: number) {
     const next = Math.round(Math.min(480, Math.max(180, width)));
@@ -572,7 +619,7 @@ function App() {
       if (action === 'commandPalette') setPalette(value => !value);
       if (action === 'settings') setSettingsOpen(true);
       if (action === 'quickConnect') document.querySelector<HTMLInputElement>('[aria-label="快速连接"]')?.focus();
-      if (action === 'toggleSftp' && current && current.server.id !== '__local__' && !current.temporary) setFileServer(fileServer ? null : current.server);
+      if (action === 'toggleSftp' && current && current.server.id !== '__local__' && !current.temporary) setFileServer(fileServer?.id === current.server.id ? null : current.server);
       if (action === 'findInTerminal') terminal?.find();
       if (action === 'clearScreen') terminal?.clear();
       if (action === 'reconnect') terminal?.reconnect();
@@ -583,8 +630,60 @@ function App() {
     window.addEventListener('keydown', handler); return () => window.removeEventListener('keydown', handler);
   }, [active, tabs, settings.bindings, fileServer]);
   useEffect(() => { void request('settings.connection', { timeout: settings.timeout, keepalive: settings.keepalive }).catch(error => setError(message(error))); }, [settings.timeout, settings.keepalive]);
+  useEffect(() => {
+    const onResize = () => setSftpBottomHeight(prev => clampSftpBottomHeight(prev));
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+  useEffect(() => {
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Element | null;
+      const keep = target?.closest('details.workspace-menu');
+      document.querySelectorAll<HTMLDetailsElement>('details.workspace-menu[open]').forEach(el => {
+        if (el !== keep) el.open = false;
+      });
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      document.querySelectorAll<HTMLDetailsElement>('details.workspace-menu[open]').forEach(el => { el.open = false; });
+    };
+    const onToggle = (event: Event) => {
+      const el = event.target as HTMLDetailsElement | null;
+      if (!el?.matches('details.workspace-menu[open]')) return;
+      document.querySelectorAll<HTMLDetailsElement>('details.workspace-menu[open]').forEach(other => {
+        if (other !== el) other.open = false;
+      });
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('toggle', onToggle, true);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('toggle', onToggle, true);
+    };
+  }, []);
+  useEffect(() => {
+    if (!quickOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (quickRef.current && !quickRef.current.contains(event.target as Node)) setQuickOpen(false);
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    return () => window.removeEventListener('pointerdown', onPointerDown);
+  }, [quickOpen]);
   const key = hostKeys[0];
   const hasRemoteSession = !!current && current.server.id !== '__local__' && !current.temporary;
+  useEffect(() => {
+    if (fileServer) {
+      if (hasRemoteSession && current) {
+        if (fileServer.id !== current.server.id) setFileServer(current.server);
+      } else {
+        setFileServer(null);
+      }
+    }
+    if (tool === 'monitor' && !hasRemoteSession) setTool(null);
+  }, [active, current?.server.id, hasRemoteSession]);
+  const shortcutHint = (action: KeyAction) => (settings.bindings[action] ?? keyActions[action][1]).replace(/\+/g, ' ');
 
   return <div className="app" data-scheme={colorScheme}><UpdateDialog updates={updates} />
     <header className="global-toolbar">
@@ -611,10 +710,10 @@ function App() {
           </details>
         </div>
         <div className="topbar-spacer" />
-        <div className="quick-connect">
+        <div className="quick-connect" ref={quickRef}>
           <Icon name="search" />
-          <input aria-label="快速连接" placeholder="快速连接或搜索…" value={quick} onFocus={() => setQuickOpen(true)} onChange={event => setQuick(event.target.value)} onKeyDown={event => { if (event.key === 'Escape') setQuickOpen(false); if (event.key === 'Enter') { const match = /^([^@\s]+)@([^:\s]+)(?::(\d+))?$/.exec(quick.trim()); if (match && Number(match[3] || 22) <= 65535 && Number(match[3] || 22) > 0) { setConnectionDefaults({ name: match[2], username: match[1], host: match[2], port: Number(match[3] || 22) }); setTemporaryOpen(true); setQuickOpen(false); } else { const found = servers.find(server => `${server.name} ${server.host}`.toLowerCase().includes(quick.toLowerCase())); if (found) { connect(found); setQuickOpen(false); } } } }} />
-          {!quick && !quickOpen && <kbd className="quick-kbd">Ctrl K</kbd>}
+          <input aria-label="快速连接" placeholder="快速连接或搜索…" value={quick} onFocus={() => setQuickOpen(true)} onChange={event => setQuick(event.target.value)} onKeyDown={event => { if (event.key === 'Escape') { setQuickOpen(false); event.currentTarget.blur(); } if (event.key === 'Enter') { const trimmed = quick.trim(); if (!trimmed) return; const match = /^([^@\s]+)@([^:\s]+)(?::(\d+))?$/.exec(trimmed); if (match && Number(match[3] || 22) <= 65535 && Number(match[3] || 22) > 0) { setConnectionDefaults({ name: match[2], username: match[1], host: match[2], port: Number(match[3] || 22) }); setTemporaryOpen(true); setQuickOpen(false); } else { const found = servers.find(server => `${server.name} ${server.host}`.toLowerCase().includes(trimmed.toLowerCase())); if (found) { connect(found); setQuickOpen(false); setQuick(''); } } } }} />
+          {!quick && !quickOpen && <kbd className="quick-kbd">{shortcutHint('quickConnect')}</kbd>}
           {quickOpen && <div className="quick-results">{servers.filter(server => `${server.name} ${server.host}`.toLowerCase().includes(quick.toLowerCase())).map(server => <button key={server.id} onClick={() => { connect(server); setQuickOpen(false); setQuick(''); }}><Icon name="server" /><span>{server.name}<small>{server.username}@{server.host}:{server.port}</small></span></button>)}<button onClick={() => { setTemporaryOpen(true); setQuickOpen(false); }}>临时连接</button><button onClick={() => setQuickOpen(false)}>关闭</button></div>}
         </div>
         <div className="global-actions">
@@ -635,7 +734,7 @@ function App() {
     <div className="workbench"><AssetSidebar collapsed={sidebarCollapsed} onExpand={() => setSidebarCollapsed(false)} width={sidebarWidth} onResize={resizeSidebar} changed={refresh} edit={server => { setEditing(server); setAdding(true); }} servers={servers} connected={tabs.map(tab => tab.server.id)} remove={server => { if (window.confirm(`删除服务器“${server.name}”？`)) void invoke('delete_server', { id: server.id }).then(refresh).catch(error => setError(message(error))); }} current={current?.server.id} ready={ready} connect={server => connect(server)} add={() => setAdding(true)} manage={() => setManaging(true)} database={connection => connection ? openDatabase(connection) : setTool('database')} snippets={() => setTool('snippets')} />
     <main>
       {error && <div className="notice" role="alert"><span>{error}</span><button aria-label="关闭提示" onClick={() => setError('')}>×</button></div>}
-      <div className="workspace" data-tool={tool || (activePluginPanel ? 'plugin' : '')}>{activePluginPanel && <PluginDrawerPanel key={`${activePluginPanel.pluginId}::${activePluginPanel.panelId}`} activePanel={activePluginPanel} catalog={pluginCatalog} sessionContext={{ kind: active.startsWith('db:') ? 'database' : 'terminal', serverId: current && !current.server.id.startsWith('local') && !current.server.id.startsWith('temporary:') ? current.server.id : undefined, serverName: current?.server.name, host: current?.server.host }} close={() => setActivePluginPanel(null)} onInsert={text => { if (current) handles.current.get(current.focused)?.paste(text); }} onSynced={() => void refresh()} onOpenSettings={() => setSettingsOpen(true)} />}<Agent servers={servers} visible={tool === 'agent'} close={() => setTool(null)} />{aiContexts.filter(id => id === 'home' || tabs.some(tab => tab.token === id) || databaseTabs.some(tab => `db:${tab.id}` === id)).map(id => { const target = tabs.find(tab => tab.token === id); return <AIChat configRequest={aiConfigRequest.id === id ? aiConfigRequest.serial : 0} key={id} audit={event => setAudit(value => ({ ...value, [id]: [...(value[id] || []).slice(-99), event] }))} servers={servers} visible={tool === 'ai' && (active || 'home') === id} contextLabel={id.startsWith('db:') ? '附加当前数据库上下文' : '附加当前终端最近输出'} context={() => target ? handles.current.get(target.focused)?.context() || '' : databaseContexts.current.get(id.slice(3)) || ''} insert={text => { if (target) { handles.current.get(target.focused)?.paste(text); setTool(null); } else setError('请先打开终端'); }} close={() => setTool(null)} />; })}{tool === 'logs' && <section className="tool-panel audit-panel"><div className="dialog-heading"><h2>执行日志</h2><button onClick={() => setTool(null)}>关闭</button></div><p className="muted">当前会话的 AI 命令执行记录</p>{!(audit[active || 'home'] || []).length && <p className="muted">暂无执行记录</p>}{(audit[active || 'home'] || []).slice().reverse().map(event => <details key={event.id}><summary>{event.success ? '成功' : '失败'} · {event.server} · {new Date(event.time).toLocaleTimeString()}</summary><pre className="result-output">$ {event.command}{'\n'}{event.output}</pre></details>)}</section>}{tool === 'snippets' && <Snippets server={current?.server} insert={text => { if (current) { handles.current.get(current.focused)?.paste(text); setTool(null); } else setError('请先打开终端'); }} close={() => setTool(null)} />}{tool === 'forwards' && <Forwards servers={servers} forwards={forwards} setForwards={setForwards} close={() => setTool(null)} />}{openedTools.includes('database') && <Databases context={(id, text) => databaseContexts.current.set(id, text)} servers={servers} settings={settings} visible={tool === 'database'} openConnection={openDatabase} removed={closeDatabase} close={returnToTerminal} />}{databaseTabs.map(tab => <Databases context={(id, text) => databaseContexts.current.set(id, text)} key={tab.id} connectionId={tab.id} servers={servers} settings={settings} visible={active === `db:${tab.id}` && tool !== 'database'} openConnection={openDatabase} removed={closeDatabase} close={returnToTerminal} />)}{openedTools.includes('batch') && <Batch servers={servers} visible={tool === 'batch'} close={() => setTool(null)} />}{tool === 'monitor' && current && <Monitor settings={settings} key={current.server.id} server={current.server} close={() => setTool(null)} />}{tabs.length ? tabs.flatMap(tab => layout(tab.root).panes.map(pane => <TerminalPane key={pane.id} tab={{ ...tab, token: pane.id }} active={tab.token === active} focused={tab.focused === pane.id} focus={() => focusPane(pane.id)} handles={handles} settings={settings} saved={refresh} onDirectory={(sid, dir) => setSyncedDirs(prev => prev[sid] === dir ? prev : { ...prev, [sid]: dir })} onMirrorInput={mirrorInput} style={{ top: `${pane.rect.top}%`, left: `${pane.rect.left}%`, width: `${pane.rect.width}%`, height: `${pane.rect.height}%`, bottom: 'auto', right: 'auto' }} report={setError} />)) : <Home servers={servers} connect={server => connect(server)} local={() => connect(localServer)} add={() => setAdding(true)} palette={() => setPalette(true)} openImport={src => setImportSource(src)} />}{current && layout(current.root).dividers.map(({ node, rect }) => <div key={node.id} role="separator" aria-label="调整分屏" aria-orientation={node.vertical ? 'horizontal' : 'vertical'} aria-valuenow={node.ratio} aria-valuemin={10} aria-valuemax={90} tabIndex={0} className={`pane-divider ${node.vertical ? 'horizontal' : 'vertical'}`} style={node.vertical ? { left: `${rect.left}%`, width: `${rect.width}%`, top: `${rect.top + rect.height * node.ratio / 100}%` } : { top: `${rect.top}%`, height: `${rect.height}%`, left: `${rect.left + rect.width * node.ratio / 100}%` }} onKeyDown={event => { if (['ArrowLeft', 'ArrowUp', 'ArrowRight', 'ArrowDown'].includes(event.key)) { event.preventDefault(); changeRatio(node.id, node.ratio + (['ArrowLeft', 'ArrowUp'].includes(event.key) ? -5 : 5)); } }} onPointerDown={event => { event.preventDefault(); event.currentTarget.setPointerCapture(event.pointerId); }} onPointerMove={event => { if (!event.currentTarget.hasPointerCapture(event.pointerId)) return; const box = event.currentTarget.parentElement!.getBoundingClientRect(); const position = node.vertical ? (event.clientY - box.top) / box.height * 100 : (event.clientX - box.left) / box.width * 100; changeRatio(node.id, (position - (node.vertical ? rect.top : rect.left)) / (node.vertical ? rect.height : rect.width) * 100); }} onPointerUp={event => event.currentTarget.releasePointerCapture(event.pointerId)} />)}{current && leaves(current.root).length > 1 && <button className="merge-panes" onClick={() => setTabs(value => value.map(tab => tab.token === active ? { ...tab, root: tab.focused } : tab))}>合并视图</button>}{sftpDock === 'right' && fileContexts.map(server => <Files key={server.id} server={server} syncedDir={syncedDirs[server.id]} visible={fileServer?.id === server.id} close={() => setFileServer(null)} dockPlacement="right" onToggleDock={toggleSftpDock} bottomHeight={sftpBottomHeight} onResizeBottom={resizeSftpBottom} dirCache={dirCache} onCacheDir={cacheDir} />)}</div>
+      <div className="workspace" data-tool={tool || (activePluginPanel ? 'plugin' : '')}>{activePluginPanel && <PluginDrawerPanel key={`${activePluginPanel.pluginId}::${activePluginPanel.panelId}`} activePanel={activePluginPanel} catalog={pluginCatalog} sessionContext={{ kind: active.startsWith('db:') ? 'database' : 'terminal', serverId: current && !current.server.id.startsWith('local') && !current.server.id.startsWith('temporary:') ? current.server.id : undefined, serverName: current?.server.name, host: current?.server.host }} close={() => setActivePluginPanel(null)} onInsert={text => { if (current) handles.current.get(current.focused)?.paste(text); }} onSynced={() => void refresh()} onOpenSettings={() => setSettingsOpen(true)} />}<Agent servers={servers} visible={tool === 'agent'} close={() => setTool(null)} />{aiContexts.filter(id => id === 'home' || tabs.some(tab => tab.token === id) || databaseTabs.some(tab => `db:${tab.id}` === id)).map(id => { const target = tabs.find(tab => tab.token === id); return <AIChat width={aiWidth} onResize={resizeAI} configRequest={aiConfigRequest.id === id ? aiConfigRequest.serial : 0} key={id} audit={event => setAudit(value => ({ ...value, [id]: [...(value[id] || []).slice(-99), event] }))} servers={servers} visible={tool === 'ai' && (active || 'home') === id} contextLabel={id.startsWith('db:') ? '附加当前数据库上下文' : '附加当前终端最近输出'} context={() => target ? handles.current.get(target.focused)?.context() || '' : databaseContexts.current.get(id.slice(3)) || ''} insert={text => { if (target) { handles.current.get(target.focused)?.paste(text); setTool(null); } else setError('请先打开终端'); }} close={() => setTool(null)} />; })}{tool === 'logs' && <section className="tool-panel audit-panel"><div className="dialog-heading"><h2>执行日志</h2><button onClick={() => setTool(null)}>关闭</button></div><p className="muted">当前会话的 AI 命令执行记录</p>{!(audit[active || 'home'] || []).length && <p className="muted">暂无执行记录</p>}{(audit[active || 'home'] || []).slice().reverse().map(event => <details key={event.id}><summary>{event.success ? '成功' : '失败'} · {event.server} · {new Date(event.time).toLocaleTimeString()}</summary><pre className="result-output">$ {event.command}{'\n'}{event.output}</pre></details>)}</section>}{tool === 'snippets' && <Snippets server={current?.server} insert={text => { if (current) { handles.current.get(current.focused)?.paste(text); setTool(null); } else setError('请先打开终端'); }} close={() => setTool(null)} />}{tool === 'forwards' && <Forwards servers={servers} forwards={forwards} setForwards={setForwards} close={() => setTool(null)} />}{openedTools.includes('database') && <Databases context={(id, text) => databaseContexts.current.set(id, text)} servers={servers} settings={settings} visible={tool === 'database'} openConnection={openDatabase} removed={closeDatabase} close={returnToTerminal} />}{databaseTabs.map(tab => <Databases context={(id, text) => databaseContexts.current.set(id, text)} key={tab.id} connectionId={tab.id} servers={servers} settings={settings} visible={active === `db:${tab.id}` && tool !== 'database'} openConnection={openDatabase} removed={closeDatabase} close={returnToTerminal} />)}{openedTools.includes('batch') && <Batch servers={servers} visible={tool === 'batch'} close={() => setTool(null)} />}{tool === 'monitor' && hasRemoteSession && current && <Monitor settings={settings} key={current.server.id} server={current.server} close={() => setTool(null)} />}{tabs.length ? tabs.flatMap(tab => layout(tab.root).panes.map(pane => <TerminalPane key={pane.id} tab={{ ...tab, token: pane.id }} active={tab.token === active} focused={tab.focused === pane.id} focus={() => focusPane(pane.id)} handles={handles} settings={settings} saved={refresh} onDirectory={(sid, dir) => setSyncedDirs(prev => prev[sid] === dir ? prev : { ...prev, [sid]: dir })} onMirrorInput={mirrorInput} style={{ top: `${pane.rect.top}%`, left: `${pane.rect.left}%`, width: `${pane.rect.width}%`, height: `${pane.rect.height}%`, bottom: 'auto', right: 'auto' }} report={setError} />)) : <Home servers={servers} connect={server => connect(server)} local={() => connect(localServer)} add={() => setAdding(true)} palette={() => setPalette(true)} openImport={src => setImportSource(src)} />}{current && layout(current.root).dividers.map(({ node, rect }) => <div key={node.id} role="separator" aria-label="调整分屏" aria-orientation={node.vertical ? 'horizontal' : 'vertical'} aria-valuenow={node.ratio} aria-valuemin={10} aria-valuemax={90} tabIndex={0} className={`pane-divider ${node.vertical ? 'horizontal' : 'vertical'}`} style={node.vertical ? { left: `${rect.left}%`, width: `${rect.width}%`, top: `${rect.top + rect.height * node.ratio / 100}%` } : { top: `${rect.top}%`, height: `${rect.height}%`, left: `${rect.left + rect.width * node.ratio / 100}%` }} onKeyDown={event => { if (['ArrowLeft', 'ArrowUp', 'ArrowRight', 'ArrowDown'].includes(event.key)) { event.preventDefault(); changeRatio(node.id, node.ratio + (['ArrowLeft', 'ArrowUp'].includes(event.key) ? -5 : 5)); } }} onPointerDown={event => { event.preventDefault(); event.currentTarget.setPointerCapture(event.pointerId); }} onPointerMove={event => { if (!event.currentTarget.hasPointerCapture(event.pointerId)) return; const box = event.currentTarget.parentElement!.getBoundingClientRect(); const position = node.vertical ? (event.clientY - box.top) / box.height * 100 : (event.clientX - box.left) / box.width * 100; changeRatio(node.id, (position - (node.vertical ? rect.top : rect.left)) / (node.vertical ? rect.height : rect.width) * 100); }} onPointerUp={event => event.currentTarget.releasePointerCapture(event.pointerId)} />)}{current && leaves(current.root).length > 1 && <button className="merge-panes" onClick={() => setTabs(value => value.map(tab => tab.token === active ? { ...tab, root: tab.focused } : tab))}>合并视图</button>}{sftpDock === 'right' && fileContexts.map(server => <Files key={server.id} server={server} syncedDir={syncedDirs[server.id]} visible={fileServer?.id === server.id} close={() => setFileServer(null)} dockPlacement="right" onToggleDock={toggleSftpDock} bottomHeight={sftpBottomHeight} onResizeBottom={resizeSftpBottom} dirCache={dirCache} onCacheDir={cacheDir} />)}</div>
       {sftpDock === 'bottom' && fileContexts.map(server => <Files key={server.id} server={server} syncedDir={syncedDirs[server.id]} visible={fileServer?.id === server.id} close={() => setFileServer(null)} dockPlacement="bottom" onToggleDock={toggleSftpDock} bottomHeight={sftpBottomHeight} onResizeBottom={resizeSftpBottom} dirCache={dirCache} onCacheDir={cacheDir} />)}
       {broadcastBarOpen && allBroadcastTargets.length > 0 && (
         <BroadcastBar
@@ -659,7 +758,7 @@ function App() {
             <button type="button" className={syncInputEnabled ? 'status-active' : ''} onClick={() => setSyncInputEnabled(v => !v)}>{syncInputEnabled ? '同步输入: 开' : '同步输入'}</button>
           </>}
         </div>
-        <button onClick={() => setPalette(true)}>Ctrl Shift P 命令面板</button>
+        <button onClick={() => setPalette(true)}>{`${shortcutHint('commandPalette')} 命令面板`}</button>
       </footer>
     </main>
     <aside className="tool-dock" aria-label="会话工具">
@@ -676,7 +775,7 @@ function App() {
           aria-label={item.name}
           aria-pressed={item.value === 'files' ? !!fileServer : tool === item.value}
           disabled={['files', 'monitor'].includes(item.value) && !hasRemoteSession}
-          onClick={() => { if (item.value === 'files') setFileServer(fileServer ? null : current!.server); else setTool(tool === item.value ? null : item.value); }}
+          onClick={() => { if (item.value === 'files') setFileServer(fileServer?.id === current!.server.id ? null : current!.server); else setTool(tool === item.value ? null : item.value); }}
         >
           <Icon name={item.icon} />
         </button>
@@ -746,7 +845,7 @@ function App() {
     {credentialCreating && <ServerDialog servers={servers} credentialsOnly close={() => setCredentialCreating(false)} created={() => window.dispatchEvent(new Event('orbit-assets-changed'))} />}
     {managing && <AssetManager servers={servers} changed={refresh} close={() => setManaging(false)} edit={server => { setEditing(server); setAdding(true); }} />}
     {adding && <ServerDialog servers={servers} server={editing} close={() => { setAdding(false); setEditing(undefined); }} created={refresh} />}
-    {key && <div className="scrim"><div className="dialog" role="dialog" aria-modal="true" aria-labelledby="trust-title"><small>SSH 主机验证 · {key.role}</small><h2 id="trust-title">{key.previous_fingerprint ? '主机指纹发生变化' : '确认服务器身份'}</h2><p>{key.host}:{key.port} · {key.algorithm}</p><label>当前指纹<code className="fingerprint">{key.fingerprint}</code></label>{key.previous_fingerprint && <label>此前指纹<code className="fingerprint">{key.previous_fingerprint}</code></label>}<p className="muted">请与服务器管理员提供的指纹核对，确认一致后再信任。</p><div className="dialog-actions"><button onClick={() => void trust(false)}>拒绝</button><button className="primary" onClick={() => void trust(true)}>信任此指纹</button></div></div></div>}
+    {key && <ModalScrim dismissible={false}><div className="dialog" role="dialog" aria-modal="true" aria-labelledby="trust-title"><small>SSH 主机验证 · {key.role}</small><h2 id="trust-title">{key.previous_fingerprint ? '主机指纹发生变化' : '确认服务器身份'}</h2><p>{key.host}:{key.port} · {key.algorithm}</p><label>当前指纹<code className="fingerprint">{key.fingerprint}</code></label>{key.previous_fingerprint && <label>此前指纹<code className="fingerprint">{key.previous_fingerprint}</code></label>}<p className="muted">请与服务器管理员提供的指纹核对，确认一致后再信任。</p><div className="dialog-actions"><button onClick={() => void trust(false)}>拒绝</button><button className="primary" onClick={() => void trust(true)}>信任此指纹</button></div></div></ModalScrim>}
   </div>;
 }
 

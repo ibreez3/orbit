@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Channel, invoke } from '@tauri-apps/api/core';
 import { message, request, Server } from './api';
+import { ModalScrim } from './ModalScrim';
 
 type ExecutionPolicy = 'ask_every_time' | 'auto_approve_safe' | 'full_auto';
 type CommandStatus = 'pending' | 'running' | 'succeeded' | 'failed' | 'rejected';
@@ -327,8 +328,7 @@ function AIMarkdown({ text, canRun, onInsert, onRun }: { text: string; canRun: b
   return <div className="ai-md">{blocks}</div>;
 }
 
-export function AIChat({ servers, close, visible, context, insert, audit, contextLabel, configRequest }: { servers: Server[]; close: () => void; visible: boolean; context: () => string; insert: (text: string) => void; audit: (event: AuditEvent) => void; contextLabel: string; configRequest: number }) {
-  const [width, setWidth] = useState(420);
+export function AIChat({ servers, close, visible, context, insert, audit, contextLabel, configRequest, width, onResize }: { servers: Server[]; close: () => void; visible: boolean; context: () => string; insert: (text: string) => void; audit: (event: AuditEvent) => void; contextLabel: string; configRequest: number; width: number; onResize: (width: number) => void }) {
   const [sessions, setSessions] = useState<{ id: string; title: string; messages: ChatMessage[]; serverId: string }[]>([]);
   const [sessionId, setSessionId] = useState<string>(() => crypto.randomUUID());
   const [attach, setAttach] = useState(false);
@@ -587,13 +587,16 @@ export function AIChat({ servers, close, visible, context, insert, audit, contex
         aria-valuemin={300}
         aria-valuemax={720}
         onKeyDown={event => {
-          if (event.key === 'ArrowLeft') setWidth(value => Math.min(720, value + 20));
-          if (event.key === 'ArrowRight') setWidth(value => Math.max(300, value - 20));
+          if (event.key === 'ArrowLeft') onResize(width + 20);
+          if (event.key === 'ArrowRight') onResize(width - 20);
         }}
-        onPointerDown={event => event.currentTarget.setPointerCapture(event.pointerId)}
+        onPointerDown={event => {
+          event.preventDefault();
+          event.currentTarget.setPointerCapture(event.pointerId);
+        }}
         onPointerMove={event => {
           if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-            setWidth(Math.max(300, Math.min(720, event.currentTarget.parentElement!.getBoundingClientRect().right - event.clientX)));
+            onResize(event.currentTarget.parentElement!.getBoundingClientRect().right - event.clientX);
           }
         }}
         onPointerUp={event => event.currentTarget.releasePointerCapture(event.pointerId)}
@@ -738,7 +741,7 @@ export function AIChat({ servers, close, visible, context, insert, audit, contex
       </form>
 
       {visible && configOpen && (
-        <div className="scrim">
+        <ModalScrim dismissible={!busy} onClose={() => { setKey(''); setConfigOpen(false); }}>
           <form className="dialog" role="dialog" aria-label="AI 模型配置" onSubmit={event => {
             event.preventDefault();
             setBusy(true);
@@ -765,7 +768,7 @@ export function AIChat({ servers, close, visible, context, insert, audit, contex
               <button disabled={busy}>保存配置</button>
             </div>
           </form>
-        </div>
+        </ModalScrim>
       )}
     </section>
   );

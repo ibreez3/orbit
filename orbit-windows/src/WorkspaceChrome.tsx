@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Organization, Server, request } from './api';
 
 export function Icon({ name }: { name: string }) {
@@ -48,17 +49,50 @@ export function AssetSidebar({ servers, current, ready, connect, add, manage, da
   width?: number;
   onResize?: (width: number) => void;
 }) {
-  const [menu, setMenu] = useState('');
+  const [menu, setMenu] = useState<{ id: string; x: number; y: number; anchorTop?: number } | null>(null);
+  const [menuPos, setMenuPos] = useState({ top: 0, left: 0 });
+  const menuRef = useRef<HTMLDivElement>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
 
+  const openMenu = (id: string, x: number, y: number, anchorTop?: number) => {
+    setMenuPos({ top: y, left: x });
+    setMenu({ id, x, y, anchorTop });
+  };
+
+  useLayoutEffect(() => {
+    if (!menu || !menuRef.current) return;
+    const { offsetWidth: w, offsetHeight: h } = menuRef.current;
+    const left = Math.max(8, Math.min(menu.x, window.innerWidth - w - 8));
+    const top = menu.y + h <= window.innerHeight - 8
+      ? menu.y
+      : Math.max(8, (menu.anchorTop ?? menu.y) - h - 4);
+    setMenuPos({ top, left });
+  }, [menu]);
+
   useEffect(() => {
-    const dismiss = (event: MouseEvent) => { if (!(event.target as Element).closest('.asset-entry')) setMenu(''); };
-    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') setMenu(''); };
-    window.addEventListener('click', dismiss);
+    if (!menu) return;
+    const dismiss = (event: PointerEvent) => {
+      const target = event.target as Element | null;
+      if (!target?.closest('.asset-menu') && !target?.closest('.asset-delete')) setMenu(null);
+    };
+    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') setMenu(null); };
+    const onResize = () => setMenu(null);
+    const onScroll = (event: Event) => {
+      if ((event.target as Element | null)?.closest?.('.asset-menu')) return;
+      setMenu(null);
+    };
+    window.addEventListener('pointerdown', dismiss);
     window.addEventListener('keydown', escape);
-    return () => { window.removeEventListener('click', dismiss); window.removeEventListener('keydown', escape); };
-  }, []);
+    window.addEventListener('resize', onResize);
+    window.addEventListener('scroll', onScroll, true);
+    return () => {
+      window.removeEventListener('pointerdown', dismiss);
+      window.removeEventListener('keydown', escape);
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('scroll', onScroll, true);
+    };
+  }, [menu]);
 
   async function operate(action: string, args: Record<string, unknown>, success: string) {
     setBusy(true);
@@ -67,7 +101,7 @@ export function AssetSidebar({ servers, current, ready, connect, add, manage, da
       await request(action, args);
       changed();
       setNotice(success);
-      setMenu('');
+      setMenu(null);
     } catch (error) {
       setNotice(String(error));
     } finally {
@@ -112,7 +146,7 @@ export function AssetSidebar({ servers, current, ready, connect, add, manage, da
     const isLive = connected.includes(server.id);
     const isSelected = current === server.id;
     return (
-      <div className="asset-entry" key={server.id} onContextMenu={event => { event.preventDefault(); setMenu(server.id); }}>
+      <div className="asset-entry" key={server.id} onContextMenu={event => { event.preventDefault(); openMenu(server.id, event.clientX, event.clientY); }}>
         <button className={`asset-server ${isSelected ? 'selected' : ''}`} disabled={!ready} aria-label={`${server.name} ${server.username}@${server.host}`} onClick={() => connect(server)}>
           <i className={`status-dot ${isLive ? 'online' : ''}`} aria-hidden="true" />
           <span>
@@ -120,18 +154,11 @@ export function AssetSidebar({ servers, current, ready, connect, add, manage, da
             <small>{server.username}@{server.host}</small>
           </span>
         </button>
-        <button className="asset-delete" aria-label={`服务器操作 ${server.name}`} aria-expanded={menu === server.id} onClick={() => setMenu(value => value === server.id ? '' : server.id)}>⋯</button>
-        {menu === server.id && (
-          <div className="asset-menu" role="menu" aria-label={`${server.name} 操作`}>
-            <button role="menuitem" onClick={() => { setMenu(''); connect(server); }}>连接</button>
-            <button role="menuitem" onClick={() => { setMenu(''); edit(server); }}>编辑连接</button>
-            <button role="menuitem" disabled={busy} onClick={() => void operate('server.duplicate', { id: server.id, name: `${server.name} 副本` }, '已复制服务器')}>复制服务器</button>
-            <button role="menuitem" disabled={busy} onClick={() => void operate('server.test', { id: server.id }, '连接测试成功')}>测试连接</button>
-            <button role="menuitem" disabled={busy} onClick={() => void operate('server.pin', { id: server.id, is_pinned: !server.is_pinned }, server.is_pinned ? '已取消置顶' : '已置顶')}>{server.is_pinned ? '取消置顶' : '置顶'}</button>
-            <button role="menuitem" onClick={() => void navigator.clipboard.writeText(`${server.username}@${server.host}:${server.port}`).then(() => { setMenu(''); setNotice('已复制连接地址'); }).catch(error => setNotice(String(error)))}>复制连接地址</button>
-            <button role="menuitem" className="danger-item" disabled={busy || connected.includes(server.id)} onClick={() => { setMenu(''); remove(server); }}>删除服务器</button>
-          </div>
-        )}
+        <button className="asset-delete" aria-label={`服务器操作 ${server.name}`} aria-expanded={menu?.id === server.id} onClick={event => {
+          if (menu?.id === server.id) { setMenu(null); return; }
+          const rect = event.currentTarget.getBoundingClientRect();
+          openMenu(server.id, rect.right - 160, rect.bottom + 4, rect.top);
+        }}>⋯</button>
       </div>
     );
   };
@@ -158,6 +185,7 @@ export function AssetSidebar({ servers, current, ready, connect, add, manage, da
     .sort((a, b) => (filter === 'recent' ? (b.last_connected_at || '').localeCompare(a.last_connected_at || '') : 0) || Number(!!b.is_pinned) - Number(!!a.is_pinned) || (a.pin_order || 0) - (b.pin_order || 0))
     .filter(matches)
     .filter(server => filter === 'recent' ? !!server.last_connected_at : filter.startsWith('tag:') ? org.tag_links.some(link => link.server_id === server.id && link.tag_id === filter.slice(4)) : !server.folder_id);
+  const menuServer = menu ? servers.find(s => s.id === menu.id) : null;
 
   return (
     <aside className="sidebar" style={{ width }}>
@@ -242,6 +270,24 @@ export function AssetSidebar({ servers, current, ready, connect, add, manage, da
         }}
         onPointerUp={event => event.currentTarget.releasePointerCapture(event.pointerId)}
       />
+      {menuServer && createPortal(
+        <div
+          ref={menuRef}
+          className="asset-menu"
+          role="menu"
+          aria-label={`${menuServer.name} 操作`}
+          style={{ top: menuPos.top, left: menuPos.left }}
+        >
+          <button role="menuitem" onClick={() => { setMenu(null); connect(menuServer); }}>连接</button>
+          <button role="menuitem" onClick={() => { setMenu(null); edit(menuServer); }}>编辑连接</button>
+          <button role="menuitem" disabled={busy} onClick={() => void operate('server.duplicate', { id: menuServer.id, name: `${menuServer.name} 副本` }, '已复制服务器')}>复制服务器</button>
+          <button role="menuitem" disabled={busy} onClick={() => void operate('server.test', { id: menuServer.id }, '连接测试成功')}>测试连接</button>
+          <button role="menuitem" disabled={busy} onClick={() => void operate('server.pin', { id: menuServer.id, is_pinned: !menuServer.is_pinned }, menuServer.is_pinned ? '已取消置顶' : '已置顶')}>{menuServer.is_pinned ? '取消置顶' : '置顶'}</button>
+          <button role="menuitem" onClick={() => void navigator.clipboard.writeText(`${menuServer.username}@${menuServer.host}:${menuServer.port}`).then(() => { setMenu(null); setNotice('已复制连接地址'); }).catch(error => setNotice(String(error)))}>复制连接地址</button>
+          <button role="menuitem" className="danger-item" disabled={busy || connected.includes(menuServer.id)} onClick={() => { setMenu(null); remove(menuServer); }}>删除服务器</button>
+        </div>,
+        document.querySelector('.app') || document.body,
+      )}
     </aside>
   );
 }

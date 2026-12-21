@@ -3,6 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { open } from '@tauri-apps/plugin-dialog';
 import { Credential, message, Organization, request, Server } from './api';
 import { Icon } from './WorkspaceChrome';
+import { ModalScrim } from './ModalScrim';
 
 function PasswordInput({
   id,
@@ -154,7 +155,7 @@ export function ServerDialog({ servers, server, credential, credentialsOnly = fa
   const subtitle = credentialsOnly ? '配置可复用的 SSH 认证凭据' : (existing ? '修改连接与认证信息' : '填写 SSH 连接与认证信息');
 
   return (
-    <div className="scrim">
+    <ModalScrim dismissible={!busy} onClose={close}>
       <form className="dialog server-dialog" role="dialog" aria-modal="true" aria-labelledby="server-title" onSubmit={submit}>
         <div className="dialog-heading">
           <div>
@@ -307,7 +308,7 @@ export function ServerDialog({ servers, server, credential, credentialsOnly = fa
           <button className="primary" disabled={busy}>{busy ? '正在保存…' : temporary ? '临时连接' : credentialsOnly ? '保存凭据组' : '保存服务器'}</button>
         </div>
       </form>
-    </div>
+    </ModalScrim>
   );
 }
 
@@ -471,7 +472,7 @@ export function ImportDialog({ initialSource = 'xshell', close, imported }: {
   );
 
   return (
-    <div className="scrim">
+    <ModalScrim dismissible={!busy} onClose={close}>
       <section className="dialog import-dialog" role="dialog" aria-modal="true" aria-labelledby="import-title">
         <div className="dialog-heading">
           <div>
@@ -590,7 +591,7 @@ export function ImportDialog({ initialSource = 'xshell', close, imported }: {
           </button>
         </div>
       </section>
-    </div>
+    </ModalScrim>
   );
 }
 
@@ -619,7 +620,7 @@ export function AssetManager({ servers, changed, close, edit }: { servers: Serve
   const server = servers.find(server => server.id === selected);
 
   return (
-    <div className="scrim">
+    <ModalScrim dismissible={!busy} onClose={close}>
       <section className="dialog wide" role="dialog" aria-modal="true" aria-label="资产管理">
         <div className="dialog-heading">
           <h2>资产管理</h2>
@@ -704,6 +705,6 @@ export function AssetManager({ servers, changed, close, edit }: { servers: Serve
         </fieldset>
         {credential && <ServerDialog servers={servers} credentialsOnly credential={credential === 'new' ? undefined : credential} close={() => setCredential(null)} created={() => void load().catch(error => setError(message(error)))} />}
       </section>
-    </div>
+    </ModalScrim>
   );
 }

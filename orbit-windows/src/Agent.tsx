@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { message, Server } from './api';
+import { ModalScrim } from './ModalScrim';
 
 type Approval = { requestId: string; kind: string; agentName: string; serverId: string | null; command: string };
 type Snapshot = { enabled: boolean; redactSecrets?: boolean; exposed: string[]; approvals: Approval[]; sessions: { sessionId: string; agentName: string; createdAt: number; openJobCount: number; writeServers: string[] }[]; audit: Record<string, unknown>[] };
@@ -28,6 +29,6 @@ export function Agent({ servers, visible, close }: { servers: Server[]; visible:
     <details><summary>最近审计记录</summary>{snapshot.audit.slice().reverse().map((event, index) => <pre key={index} className="result-output">{JSON.stringify(event, null, 2)}</pre>)}</details>
     <p>CLI：<code>orbit-cli.exe auth --client Codex</code><br />MCP：<code>orbit-cli.exe mcp --client Codex</code></p>
   </section>}
-  {approval && <div className="scrim agent-approval"><section className="dialog" role="dialog" aria-modal="true" aria-label="Agent 授权请求"><h2>{approval.kind === 'admission' ? '允许客户端连接？' : '允许服务器写入？'}</h2><p>客户端声明的名称：<strong>{approval.agentName}</strong></p>{approval.kind === 'admission' ? <p>批准后，此客户端可读取已开放服务器的列表并执行只读命令。写操作仍需单独授权。</p> : <><p>服务器：{servers.find(server => server.id === approval.serverId)?.name || approval.serverId}</p><pre className="result-output">{approval.command}</pre><p>批准后，该客户端在当前会话内获得此服务器的写权限。后续写命令不再逐条询问，可在 Agent 面板随时撤销。</p></>}{error && <p className="error">{error}</p>}<div className="dialog-actions"><button disabled={busy} onClick={() => void run('gateway_approve', { id: approval.requestId, approved: false })}>拒绝</button><button disabled={busy} className="primary" onClick={() => void run('gateway_approve', { id: approval.requestId, approved: true })}>批准</button></div></section></div>}
+  {approval && <ModalScrim className="agent-approval" dismissible={false}><section className="dialog" role="dialog" aria-modal="true" aria-label="Agent 授权请求"><h2>{approval.kind === 'admission' ? '允许客户端连接？' : '允许服务器写入？'}</h2><p>客户端声明的名称：<strong>{approval.agentName}</strong></p>{approval.kind === 'admission' ? <p>批准后，此客户端可读取已开放服务器的列表并执行只读命令。写操作仍需单独授权。</p> : <><p>服务器：{servers.find(server => server.id === approval.serverId)?.name || approval.serverId}</p><pre className="result-output">{approval.command}</pre><p>批准后，该客户端在当前会话内获得此服务器的写权限。后续写命令不再逐条询问，可在 Agent 面板随时撤销。</p></>}{error && <p className="error">{error}</p>}<div className="dialog-actions"><button disabled={busy} onClick={() => void run('gateway_approve', { id: approval.requestId, approved: false })}>拒绝</button><button disabled={busy} className="primary" onClick={() => void run('gateway_approve', { id: approval.requestId, approved: true })}>批准</button></div></section></ModalScrim>}
   </>;
 }
