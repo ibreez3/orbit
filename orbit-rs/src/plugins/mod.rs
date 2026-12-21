@@ -1069,4 +1069,36 @@ permissions:
 
         let _ = std::fs::remove_dir_all(&temp_dir);
     }
+
+    #[test]
+    fn jmeter_template_installs_and_renders_without_session() {
+        let db = Database::new(":memory:").unwrap();
+        let pool = SessionPool::new();
+        let temp_dir = std::env::temp_dir().join(format!("orbit-jmeter-tpl-{}", uuid::Uuid::new_v4()));
+        let host = PluginHost::new(temp_dir.clone());
+
+        let cat = host.install_template(&db, "com.orbit.jmeter").unwrap();
+        let jm = cat.installed.iter().find(|p| p.id == "com.orbit.jmeter").unwrap();
+        assert!(jm.load_error.is_none(), "load_error: {:?}", jm.load_error);
+        assert!(jm.manifest.runtime.platforms.contains_key("windows-x64"));
+        assert!(jm.manifest.has_permission("ssh.exec"));
+        assert!(jm.manifest.has_permission("sftp.transfer"));
+        assert!(jm.manifest.has_permission("servers.read"));
+        assert!(jm.manifest.has_permission("panel.render"));
+
+        let render = host
+            .call_plugin(
+                &db,
+                &pool,
+                true,
+                "com.orbit.jmeter",
+                "panel.render",
+                json!({"panelId": "jmeter-console", "sessionContext": {}}),
+            )
+            .unwrap();
+        assert!(render.result["title"].as_str().unwrap().contains("JMeter"));
+        assert_eq!(render.result["blocks"][0]["type"], "empty_state");
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
 }
