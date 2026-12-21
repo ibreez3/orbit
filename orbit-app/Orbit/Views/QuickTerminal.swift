@@ -136,6 +136,10 @@ class QuickTerminalController: NSObject {
     @MainActor private func show() {
         if window == nil {
             createWindow()
+        } else {
+            let themeStr = UserDefaults.standard.string(forKey: "theme") ?? "catppuccinMocha"
+            let theme = AppTheme(rawValue: themeStr) ?? .catppuccinMocha
+            terminalView?.configureRenderSettings(theme: theme, backgroundAlpha: 0.95)
         }
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)

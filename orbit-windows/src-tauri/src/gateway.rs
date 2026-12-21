@@ -106,6 +106,50 @@ impl Gateway {
         inner.approvals.retain(|_, approval| approval.session_id.as_deref() != Some(id));
     }
 
+    fn apply_expose_locked(inner: &mut Inner, ids: &[String], enabled: bool) {
+        for id in ids {
+            if enabled {
+                inner.exposed.insert(id.clone());
+            } else {
+                inner.exposed.remove(id);
+                for session in inner.sessions.values_mut() {
+                    session.writes.remove(id);
+                    session.shells.retain(|_, shell| {
+                        if shell.server == *id { shell.stop(); false } else { true }
+                    });
+                    for job in session.jobs.values().filter(|job| job.server == *id) {
+                        job.value.cancel();
+                    }
+                }
+                inner.approvals.retain(|_, approval| approval.server_id.as_deref() != Some(id.as_str()));
+            }
+        }
+    }
+
+    pub fn expose_servers(&self, ids: &[String], enabled: bool) -> Result<(), String> {
+        let mut seen = HashSet::new();
+        let unique: Vec<String> = ids.iter().filter(|id| seen.insert(id.as_str())).cloned().collect();
+        if unique.is_empty() {
+            return Ok(());
+        }
+        let known: HashSet<String> = self.core.servers().map_err(error)?.into_iter().map(|server| server.id).collect();
+        if unique.iter().any(|id| !known.contains(id)) {
+            return Err("服务器不存在".into());
+        }
+        let mut inner = self.inner.lock().map_err(error)?;
+        let mut exposed = inner.exposed.clone();
+        for id in &unique {
+            if enabled { exposed.insert(id.clone()); } else { exposed.remove(id); }
+        }
+        self.core.save_private_setting("agent.exposed", &serde_json::to_string(&exposed).map_err(error)?).map_err(error)?;
+        Self::apply_expose_locked(&mut inner, &unique, enabled);
+        let has_pending = inner.approvals.values().any(|approval| approval.status == "pending");
+        drop(inner);
+        self.changed();
+        if !has_pending { self.clear_attention(); }
+        Ok(())
+    }
+
     pub fn stop(&self) {
         if let Ok(mut listener) = self.listener.lock() { if let Some(listener) = listener.take() { listener.abort(); } }
         if let Ok(mut inner) = self.inner.lock() {
@@ -354,17 +398,12 @@ pub fn gateway_revoke(gateway: State<'_, Arc<Gateway>>, id: String) -> Result<()
 
 #[tauri::command]
 pub fn gateway_expose(gateway: State<'_, Arc<Gateway>>, id: String, enabled: bool) -> Result<(), String> {
-    if !gateway.core.servers().map_err(error)?.iter().any(|server| server.id == id) { return Err("服务器不存在".into()); }
-    let mut inner = gateway.inner.lock().map_err(error)?;
-    let mut exposed = inner.exposed.clone(); if enabled { exposed.insert(id.clone()); } else { exposed.remove(&id); }
-    gateway.core.save_private_setting("agent.exposed", &serde_json::to_string(&exposed).map_err(error)?).map_err(error)?;
-    inner.exposed = exposed;
-    if !enabled {
-        for session in inner.sessions.values_mut() { session.writes.remove(&id); session.shells.retain(|_, shell| { if shell.server == id { shell.stop(); false } else { true } }); for job in session.jobs.values().filter(|job| job.server == id) { job.value.cancel(); } }
-        inner.approvals.retain(|_, approval| approval.server_id.as_deref() != Some(&id));
-    }
-    let has_pending = inner.approvals.values().any(|approval| approval.status == "pending");
-    drop(inner); gateway.changed(); if !has_pending { gateway.clear_attention(); } Ok(())
+    gateway.expose_servers(&[id], enabled)
+}
+
+#[tauri::command]
+pub fn gateway_expose_batch(gateway: State<'_, Arc<Gateway>>, ids: Vec<String>, enabled: bool) -> Result<(), String> {
+    gateway.expose_servers(&ids, enabled)
 }
 
 #[tauri::command]
@@ -450,5 +489,20 @@ mod tests {
         assert_eq!(first.request_id, second.request_id);
         inner.sessions.get_mut("s1").unwrap().writes.insert("srv".into());
         assert!(Gateway::upsert_write_approval(&mut inner, "s1", "srv", "rm -rf /tmp/x").unwrap().is_none());
+    }
+    #[test]
+    fn batch_expose_updates_exposure_and_revokes_matching_grants() {
+        let mut inner = Inner::default();
+        inner.sessions.insert("s1".into(), Session { token: "t".into(), name: "agent".into(), created: Instant::now(), touched: Instant::now(), created_at: now(), writes: HashSet::from(["a".into(), "c".into()]), jobs: HashMap::new(), idempotency: HashMap::new(), shells: HashMap::new() });
+        inner.approvals.insert("p1".into(), Approval { request_id: "p1".into(), kind: "write".into(), agent_name: "agent".into(), session_id: Some("s1".into()), server_id: Some("a".into()), command: "ls".into(), status: "pending".into(), created: Some(Instant::now()), credential: None });
+        inner.approvals.insert("p2".into(), Approval { request_id: "p2".into(), kind: "write".into(), agent_name: "agent".into(), session_id: Some("s1".into()), server_id: Some("c".into()), command: "ls".into(), status: "pending".into(), created: Some(Instant::now()), credential: None });
+        Gateway::apply_expose_locked(&mut inner, &["a".into(), "b".into()], true);
+        assert!(inner.exposed.contains("a") && inner.exposed.contains("b"));
+        Gateway::apply_expose_locked(&mut inner, &["a".into(), "b".into()], false);
+        assert!(!inner.exposed.contains("a") && !inner.exposed.contains("b"));
+        assert!(!inner.sessions["s1"].writes.contains("a"));
+        assert!(inner.sessions["s1"].writes.contains("c"));
+        assert!(!inner.approvals.contains_key("p1"));
+        assert!(inner.approvals.contains_key("p2"));
     }
 }

@@ -687,6 +687,39 @@ class OrbitBridge: SftpTransferClient {
         try checkWorkspaceResult(rc)
     }
 
+    func batchUpdateServerTagsAsync(
+        serverIds: [String],
+        addTagIds: [String],
+        removeTagIds: [String]
+    ) async throws {
+        try await runOffThread {
+            try self.batchUpdateServerTags(
+                serverIds: serverIds,
+                addTagIds: addTagIds,
+                removeTagIds: removeTagIds
+            )
+        }
+    }
+
+    func batchUpdateServerTags(
+        serverIds: [String],
+        addTagIds: [String],
+        removeTagIds: [String]
+    ) throws {
+        try ensureInitialized()
+        let jsonString = try Self.encodeJSONString(
+            BatchServerTagsInput(
+                server_ids: serverIds,
+                add_tag_ids: addTagIds,
+                remove_tag_ids: removeTagIds
+            )
+        )
+        let rc = jsonString.withCString { inputPtr in
+            orbit_batch_update_server_tags(app, inputPtr)
+        }
+        try checkWorkspaceResult(rc)
+    }
+
     func moveServerAsync(serverId: String, folderId: String?) async throws {
         try await runOffThread { try self.moveServer(serverId: serverId, folderId: folderId) }
     }

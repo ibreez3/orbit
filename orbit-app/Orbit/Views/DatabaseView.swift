@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct DatabaseView: View {
+    @Environment(\.orbitThemeChrome) private var chrome
     let tab: TabItem
     let appState: AppState
     private enum Panel { case objects, data, structure, sql, er }
@@ -121,7 +122,7 @@ struct DatabaseView: View {
                 }
             }
             .padding(8)
-            .background(.ultraThinMaterial)
+            .background(chrome.isCatppuccin ? AnyShapeStyle(chrome.topBarBg) : AnyShapeStyle(.ultraThinMaterial))
 
             Divider()
 

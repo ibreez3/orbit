@@ -63,6 +63,8 @@ ORBIT_API int32_t orbit_delete_server_tag(struct OrbitApp *app, const char *tag_
 
 ORBIT_API int32_t orbit_set_server_tags(struct OrbitApp *app, const char *server_id, const char *json_input);
 
+ORBIT_API int32_t orbit_batch_update_server_tags(struct OrbitApp *app, const char *json_input);
+
 ORBIT_API int32_t orbit_move_server(struct OrbitApp *app, const char *server_id, const char *json_input);
 
 ORBIT_API int32_t orbit_set_server_pin(struct OrbitApp *app, const char *server_id, const char *json_input, char **out_json);

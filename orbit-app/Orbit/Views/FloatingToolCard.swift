@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct FloatingToolCard<Content: View>: View {
+    @Environment(\.orbitThemeChrome) private var chrome
     let title: String
     let subtitle: String
     let isPinned: Bool
@@ -94,21 +95,21 @@ struct FloatingToolCard<Content: View>: View {
                 cardBody
                     .frame(maxWidth: .infinity)
                     .frame(height: pinnedHeight)
-                    .background(Color(NSColor.windowBackgroundColor))
+                    .background(chrome.elevatedBg)
             } else {
                 cardBody
                     .frame(width: pinnedWidth)
                     .frame(maxHeight: .infinity)
-                    .background(Color(NSColor.windowBackgroundColor))
+                    .background(chrome.elevatedBg)
             }
         } else {
             cardBody
                 .frame(width: floatingSize.width, height: floatingSize.height)
-                .background(Color(NSColor.windowBackgroundColor))
+                .background(chrome.elevatedBg)
                 .clipShape(RoundedRectangle(cornerRadius: 10))
                 .overlay(
                     RoundedRectangle(cornerRadius: 10)
-                        .stroke(Color.primary.opacity(0.12), lineWidth: 1)
+                        .stroke(chrome.border, lineWidth: 1)
                 )
                 .shadow(color: .black.opacity(0.18), radius: 18, y: 10)
         }

@@ -8,11 +8,15 @@ final class TerminalSettingsTests: XCTestCase {
     private let defaults = UserDefaults.standard
     private var hadValue = false
     private var previousValue: Any?
+    private var hadLigatures = false
+    private var previousLigatures: Any?
 
     override func setUp() {
         super.setUp()
         hadValue = defaults.object(forKey: "selectToCopy") != nil
         previousValue = defaults.object(forKey: "selectToCopy")
+        hadLigatures = defaults.object(forKey: "fontLigatures") != nil
+        previousLigatures = defaults.object(forKey: "fontLigatures")
     }
 
     override func tearDown() {
@@ -20,6 +24,11 @@ final class TerminalSettingsTests: XCTestCase {
             defaults.set(previousValue, forKey: "selectToCopy")
         } else {
             defaults.removeObject(forKey: "selectToCopy")
+        }
+        if hadLigatures, let previousLigatures {
+            defaults.set(previousLigatures, forKey: "fontLigatures")
+        } else {
+            defaults.removeObject(forKey: "fontLigatures")
         }
         super.tearDown()
     }
@@ -121,5 +130,16 @@ final class TerminalSettingsTests: XCTestCase {
             )
             XCTAssertNotEqual(CTFontCopyPostScriptName(resolved) as String, "LastResort")
         }
+    }
+
+    func testBundledMapleMonoIsRegisteredAndPreferredWithLigaturesOnByDefault() {
+        TerminalRenderSettings.registerBundledFonts()
+        XCTAssertEqual(TerminalRenderSettings.preferredFontNames.first, "Maple Mono")
+        let font = TerminalRenderSettings.codeEditorFont(size: 14)
+        XCTAssertTrue(font.isFixedPitch)
+        XCTAssertTrue(font.familyName?.localizedCaseInsensitiveContains("Maple Mono") == true)
+
+        defaults.removeObject(forKey: "fontLigatures")
+        XCTAssertTrue(TerminalSettingsSnapshot.current().fontLigatures)
     }
 }

@@ -3,6 +3,7 @@ import AppKit
 import UniformTypeIdentifiers
 
 struct SftpView: View {
+    @Environment(\.orbitThemeChrome) private var chrome
     enum SortField: String, CaseIterable {
         case name = "名称"
         case size = "大小"
@@ -126,7 +127,7 @@ struct SftpView: View {
             Divider()
             statusBar
         }
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(chrome.surfaceBg)
         .onAppear {
             if path.isEmpty {
                 if drawerState.followTerminalDirectory,
@@ -204,7 +205,7 @@ struct SftpView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
-        .background(Color(nsColor: .controlBackgroundColor).opacity(0.6))
+        .background(chrome.sidebarBg.opacity(0.75))
     }
 
     private var pathAndActionBar: some View {
@@ -317,7 +318,7 @@ struct SftpView: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
-        .background(Color(nsColor: .controlBackgroundColor).opacity(0.45))
+        .background(chrome.sidebarBg.opacity(0.6))
     }
 
     @ViewBuilder
@@ -355,7 +356,7 @@ struct SftpView: View {
             }
             .padding(.horizontal, 7)
             .frame(height: 24)
-            .background(Color(nsColor: .textBackgroundColor))
+            .background(chrome.inputBg)
             .clipShape(RoundedRectangle(cornerRadius: 5))
             .overlay(
                 RoundedRectangle(cornerRadius: 5)
@@ -417,7 +418,7 @@ struct SftpView: View {
             }
             .padding(.horizontal, 6)
             .frame(height: 24)
-            .background(Color(nsColor: .textBackgroundColor))
+            .background(chrome.inputBg)
             .clipShape(RoundedRectangle(cornerRadius: 5))
             .overlay(
                 RoundedRectangle(cornerRadius: 5)
@@ -499,7 +500,7 @@ struct SftpView: View {
         }
         .padding(.horizontal, 10)
         .frame(height: 28)
-        .background(Color(nsColor: .textBackgroundColor).opacity(0.55))
+        .background(chrome.inputBg.opacity(0.75))
     }
 
     private var fileTable: some View {
@@ -526,7 +527,7 @@ struct SftpView: View {
                 }
                 .padding(.horizontal, 10)
                 .frame(height: 24)
-                .background(Color(nsColor: .controlBackgroundColor).opacity(0.8))
+                .background(chrome.sidebarBg.opacity(0.85))
 
                 Divider()
 
@@ -575,7 +576,7 @@ struct SftpView: View {
                         }
                         .padding(.horizontal, 20)
                         .padding(.vertical, 14)
-                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10))
+                        .background(chrome.isCatppuccin ? AnyShapeStyle(chrome.elevatedBg) : AnyShapeStyle(.ultraThinMaterial), in: RoundedRectangle(cornerRadius: 10))
                         .overlay(
                             RoundedRectangle(cornerRadius: 10)
                                 .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 1.5, dash: [5, 3]))
@@ -889,7 +890,7 @@ struct SftpView: View {
             }
             .frame(height: compact ? min(110, CGFloat(queue.items.count) * 58) : min(190, CGFloat(queue.items.count) * 76))
         }
-        .background(Color(nsColor: .controlBackgroundColor).opacity(0.65))
+        .background(chrome.sidebarBg.opacity(0.8))
     }
 
     private func transferRow(_ item: SftpTransferQueue.Item) -> some View {
@@ -1021,7 +1022,7 @@ struct SftpView: View {
         .foregroundStyle(.secondary)
         .padding(.horizontal, 10)
         .frame(height: 24)
-        .background(Color(nsColor: .controlBackgroundColor))
+        .background(chrome.sidebarBg)
     }
 
     private func loadHome() {

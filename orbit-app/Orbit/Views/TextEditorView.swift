@@ -419,6 +419,7 @@ class TextEditorWindowController: NSObject, NSWindowDelegate {
 }
 
 struct TextEditorView: View {
+    @Environment(\.orbitThemeChrome) private var chrome
     @ObservedObject var state: TextEditorState
 
     init(state: TextEditorState) {
@@ -449,6 +450,7 @@ struct TextEditorView: View {
             statusBar
         }
         .frame(minWidth: 540, minHeight: 360)
+        .background(chrome.surfaceBg)
         .onAppear { state.loadContent() }
         .alert("远端文件已被其他进程修改", isPresented: Binding(
             get: { state.conflict != nil },
@@ -560,7 +562,7 @@ struct TextEditorView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .background(Color(nsColor: .controlBackgroundColor))
+        .background(chrome.sidebarBg)
     }
 
     private var findBar: some View {
@@ -594,7 +596,7 @@ struct TextEditorView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(chrome.surfaceBg)
     }
 
     private var goToLineBar: some View {
@@ -617,7 +619,7 @@ struct TextEditorView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(chrome.surfaceBg)
     }
 
     private func errorView(_ message: String) -> some View {
@@ -705,7 +707,7 @@ struct TextEditorView: View {
                     }
                 }
                 .frame(width: 210)
-                .background(Color(nsColor: .controlBackgroundColor).opacity(0.6))
+                .background(chrome.sidebarBg.opacity(0.85))
             }
         }
     }
@@ -729,6 +731,6 @@ struct TextEditorView: View {
         .foregroundStyle(.secondary)
         .padding(.horizontal, 12)
         .padding(.vertical, 5)
-        .background(Color(nsColor: .controlBackgroundColor))
+        .background(chrome.sidebarBg)
     }
 }

@@ -6,6 +6,7 @@ struct SessionToolDockView: View {
     @EnvironmentObject var toolState: ToolState
     @EnvironmentObject var inventoryState: InventoryState
     @EnvironmentObject var aiState: AIState
+    @Environment(\.orbitThemeChrome) private var chrome
     let appState: AppState
     @State private var hoveredId: String?
     @State private var showPluginPopover: Bool = false
@@ -116,7 +117,7 @@ struct SessionToolDockView: View {
         }
         .padding(.vertical, 10)
         .frame(width: 42)
-        .background(Color(NSColor.controlBackgroundColor))
+        .background(chrome.sidebarBg)
     }
 
     private var pluginCenterPopover: some View {

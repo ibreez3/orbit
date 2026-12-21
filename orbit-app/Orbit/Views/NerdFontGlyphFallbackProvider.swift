@@ -79,6 +79,9 @@ final class NerdFontGlyphFallbackProvider: TerminalGlyphFallbackProvider, @unche
             if let font = NSFont(name: name, size: 14) {
                 return font.fontName
             }
+            if let font = NSFontManager.shared.font(withFamily: name, traits: .fixedPitchFontMask, weight: 5, size: 14) {
+                return font.fontName
+            }
         }
         return nil
     }

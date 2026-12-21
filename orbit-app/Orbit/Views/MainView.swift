@@ -34,6 +34,7 @@ struct MainView: View {
     }
 
     var body: some View {
+        let chrome = ThemeChrome.chrome(for: themeState.theme)
         let base = ZStack {
             mainLayout
             spotlightOverlay
@@ -56,6 +57,7 @@ struct MainView: View {
         )) {
             ServerDialog(appState: appState)
                 .environmentObject(appState.inventoryState)
+                .applyOrbitThemeChrome(chrome)
         }
         .sheet(isPresented: Binding(
             get: { uiState.cgDialogOpen },
@@ -63,6 +65,7 @@ struct MainView: View {
         )) {
             CredentialGroupDialog(appState: appState)
                 .environmentObject(appState.inventoryState)
+                .applyOrbitThemeChrome(chrome)
         }
         .sheet(isPresented: Binding(
             get: { batchExecutionVisible },
@@ -70,6 +73,7 @@ struct MainView: View {
         )) {
             BatchExecutionView(appState: appState)
                 .environmentObject(appState.inventoryState)
+                .applyOrbitThemeChrome(chrome)
         }
         .sheet(isPresented: Binding(
             get: { appState.databaseConnectionDialogOpen },
@@ -77,6 +81,7 @@ struct MainView: View {
         )) {
             DatabaseConnectionDialog(appState: appState)
                 .environmentObject(appState.inventoryState)
+                .applyOrbitThemeChrome(chrome)
         }
         .sheet(isPresented: Binding(
             get: { uiState.sshConfigImportOpen },
@@ -84,6 +89,7 @@ struct MainView: View {
         )) {
             SshConfigImportSheet(appState: appState)
                 .environmentObject(appState.inventoryState)
+                .applyOrbitThemeChrome(chrome)
         }
         .modifier(AlertModifier(appState: appState, uiState: uiState))
         .background(WorkspaceWindowReader { windowNumber in
@@ -124,6 +130,7 @@ struct MainView: View {
         }
 
         return base
+            .applyOrbitThemeChrome(chrome)
             .onExitCommand {
                 appState.handleEscape()
             }
@@ -176,6 +183,10 @@ struct MainView: View {
         ).displayWidth
     }
 
+    private var themeChrome: ThemeChrome {
+        ThemeChrome.chrome(for: themeState.theme)
+    }
+
     private var themeTerminalColor: Color {
         let tc = ThemeColors.colors(for: themeState.theme)
         return Color(red: tc.background.red, green: tc.background.green, blue: tc.background.blue)
@@ -208,7 +219,7 @@ struct MainView: View {
                 .padding(.trailing, 8)
             }
             .frame(width: leadingColumnWidth, height: 38)
-            .background(Color(NSColor.controlBackgroundColor))
+            .background(themeChrome.sidebarBg)
             .overlay(alignment: .bottom) {
                 Divider()
             }
@@ -244,8 +255,12 @@ struct MainView: View {
             .frame(maxWidth: .infinity, maxHeight: 38)
             .background(
                 ZStack(alignment: .bottom) {
-                    themeTerminalColor
-                    Color.primary.opacity(themeColorScheme == .dark ? 0.055 : 0.04)
+                    if themeChrome.isCatppuccin {
+                        themeChrome.topBarBg
+                    } else {
+                        themeTerminalColor
+                        Color.primary.opacity(themeColorScheme == .dark ? 0.055 : 0.04)
+                    }
                     Divider()
                 }
             )
@@ -321,7 +336,7 @@ struct MainView: View {
             Divider()
             SessionToolDockView(appState: appState)
         }
-        .background(WindowBackdrop(color: themeWindowColor, blurEnabled: backgroundBlur))
+        .background(WindowBackdrop(color: themeChrome.windowBg, nsColor: themeChrome.nsWindowBg, blurEnabled: backgroundBlur))
         .preferredColorScheme(themeColorScheme)
     }
 
@@ -398,9 +413,7 @@ struct MainView: View {
     }
 
     private var themeColorScheme: ColorScheme {
-        let tc = ThemeColors.colors(for: themeState.theme)
-        let luminance = 0.299 * tc.foreground.red + 0.587 * tc.foreground.green + 0.114 * tc.foreground.blue
-        return luminance > 0.5 ? .dark : .light
+        themeChrome.colorScheme
     }
 
     @ViewBuilder
@@ -587,7 +600,7 @@ struct MainView: View {
                 }
                 .padding(22)
                 .frame(width: 360)
-                .background(.ultraThinMaterial)
+                .background(themeChrome.isCatppuccin ? AnyShapeStyle(themeChrome.elevatedBg) : AnyShapeStyle(.ultraThinMaterial))
                 .clipShape(RoundedRectangle(cornerRadius: 14))
                 .shadow(color: .black.opacity(0.22), radius: 24, y: 12)
             }
@@ -639,7 +652,7 @@ struct MainView: View {
                 }
                 .padding(28)
                 .frame(width: 320)
-                .background(.ultraThinMaterial)
+                .background(themeChrome.isCatppuccin ? AnyShapeStyle(themeChrome.elevatedBg) : AnyShapeStyle(.ultraThinMaterial))
                 .clipShape(RoundedRectangle(cornerRadius: 14))
                 .shadow(color: .black.opacity(0.3), radius: 20, y: 10)
             }
@@ -881,6 +894,7 @@ private struct AlertModifier: ViewModifier {
 
 private struct WindowBackdrop: View {
     let color: Color
+    let nsColor: NSColor
     let blurEnabled: Bool
 
     var body: some View {
@@ -892,7 +906,7 @@ private struct WindowBackdrop: View {
             } else {
                 color
             }
-            WindowTransparencyConfigurator(transparent: blurEnabled)
+            WindowTransparencyConfigurator(transparent: blurEnabled, backgroundColor: nsColor)
         }
         .ignoresSafeArea()
     }
@@ -913,6 +927,7 @@ private struct VisualEffectBackground: NSViewRepresentable {
 
 private struct WindowTransparencyConfigurator: NSViewRepresentable {
     let transparent: Bool
+    let backgroundColor: NSColor
 
     func makeNSView(context: Context) -> NSView {
         let view = NSView()
@@ -936,7 +951,7 @@ private struct WindowTransparencyConfigurator: NSViewRepresentable {
         if window.isOpaque != targetOpaque {
             window.isOpaque = targetOpaque
         }
-        let targetBg: NSColor = transparent ? .clear : .windowBackgroundColor
+        let targetBg: NSColor = transparent ? .clear : backgroundColor
         if window.backgroundColor != targetBg {
             window.backgroundColor = targetBg
         }

@@ -28,11 +28,16 @@ public final class AgentExposureStore {
     }
 
     public func setEnabled(_ enabled: Bool, serverId: String) {
+        setEnabled(enabled, serverIds: [serverId])
+    }
+
+    public func setEnabled(_ enabled: Bool, serverIds: [String]) {
+        guard !serverIds.isEmpty else { return }
         var disabled = disabledServerIds
         if enabled {
-            disabled.remove(serverId)
+            disabled.subtract(serverIds)
         } else {
-            disabled.insert(serverId)
+            disabled.formUnion(serverIds)
         }
         defaults.set(Array(disabled).sorted(), forKey: disabledKey)
     }

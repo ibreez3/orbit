@@ -1,4 +1,5 @@
 import SwiftTerm
+import SwiftUI
 import AppKit
 import CoreText
 
@@ -23,7 +24,7 @@ struct TerminalSettingsSnapshot: Equatable {
         return TerminalSettingsSnapshot(
             fontFamily: configuredFontFamily?.isEmpty == false ? configuredFontFamily! : TerminalRenderSettings.defaultFontName,
             fontSize: CGFloat(fontSize > 0 ? fontSize : 14),
-            fontLigatures: defaults.bool(forKey: "fontLigatures"),
+            fontLigatures: defaults.object(forKey: "fontLigatures") as? Bool ?? true,
             cursorStyle: defaults.string(forKey: "cursorStyle") ?? "bar",
             scrollbackLines: defaults.object(forKey: "scrollbackLines") as? Int ?? 10000,
             backgroundBlur: defaults.bool(forKey: "backgroundBlur"),
@@ -53,6 +54,9 @@ struct TerminalRenderKey: Equatable {
 
 enum TerminalRenderSettings {
     static let preferredFontNames = [
+        "Maple Mono",
+        "Maple Mono NF",
+        "Maple Mono Normal",
         "MesloLGS NF",
         "MesloLGS Nerd Font Mono",
         "JetBrainsMono Nerd Font Mono",
@@ -64,7 +68,32 @@ enum TerminalRenderSettings {
         "Menlo"
     ]
 
-    static let defaultFontName = preferredFontNames.first(where: { isFontAvailable($0) }) ?? "Menlo"
+    private static let fontsRegistered: Bool = {
+        let bundles = [Bundle.main, Bundle(for: OrbitTerminalView.self)]
+        var urls: [URL] = []
+        for bundle in bundles {
+            if let found = bundle.urls(forResourcesWithExtension: "ttf", subdirectory: "Fonts") {
+                urls.append(contentsOf: found)
+            }
+            if let found = bundle.urls(forResourcesWithExtension: "ttf", subdirectory: nil) {
+                urls.append(contentsOf: found)
+            }
+        }
+        var seen = Set<String>()
+        for url in urls where seen.insert(url.lastPathComponent).inserted {
+            CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
+        }
+        return true
+    }()
+
+    static func registerBundledFonts() {
+        _ = fontsRegistered
+    }
+
+    static let defaultFontName: String = {
+        registerBundledFonts()
+        return preferredFontNames.first(where: { isFontAvailable($0) }) ?? "Menlo"
+    }()
 
     /// The settings UI defaults this to ON, so an unset key must mean ON too.
     static var selectToCopyEnabled: Bool {
@@ -75,6 +104,7 @@ enum TerminalRenderSettings {
     private static var cachedFont: NSFont?
 
     static func availableTerminalFonts() -> [String] {
+        registerBundledFonts()
         var names = Set<String>()
         for family in NSFontManager.shared.availableFontFamilies {
             let members = NSFontManager.shared.availableMembers(ofFontFamily: family)
@@ -187,7 +217,32 @@ enum TerminalRenderSettings {
         }
     }
 
+    static func codeEditorFont(size: CGFloat) -> NSFont {
+        let snapshot = TerminalSettingsSnapshot.current()
+        return makeFont(snapshot: TerminalSettingsSnapshot(
+            fontFamily: snapshot.fontFamily,
+            fontSize: size,
+            fontLigatures: snapshot.fontLigatures,
+            cursorStyle: snapshot.cursorStyle,
+            scrollbackLines: snapshot.scrollbackLines,
+            backgroundBlur: snapshot.backgroundBlur,
+            backgroundImagePath: snapshot.backgroundImagePath,
+            backgroundDimming: snapshot.backgroundDimming
+        ))
+    }
+
+    static func swiftUICodeFont(size: CGFloat, weight: Font.Weight = .regular) -> Font {
+        registerBundledFonts()
+        let base = codeEditorFont(size: size)
+        if weight != .regular,
+           let weighted = NSFontManager.shared.convert(base, toHaveTrait: weight == .bold || weight == .semibold ? .boldFontMask : []) as NSFont? {
+            return Font(weighted)
+        }
+        return Font(base)
+    }
+
     private static func makeFont(snapshot: TerminalSettingsSnapshot) -> NSFont {
+        registerBundledFonts()
         let cacheKey = "\(snapshot.fontFamily)|\(snapshot.fontSize)|\(snapshot.fontLigatures)"
         if cachedFontKey == cacheKey, let cachedFont {
             return cachedFont
@@ -197,17 +252,21 @@ enum TerminalRenderSettings {
             ?? resolveFont(name: defaultFontName, size: snapshot.fontSize)
             ?? NSFont.monospacedSystemFont(ofSize: snapshot.fontSize, weight: .regular)
 
+        let featureSettings: [[CFString: Int]]
         if snapshot.fontLigatures {
-            let descriptor = font.fontDescriptor.addingAttributes([
-                .featureSettings: [
-                    [kCTFontFeatureTypeIdentifierKey: 1, kCTFontFeatureSelectorIdentifierKey: 2],
-                    [kCTFontFeatureTypeIdentifierKey: 1, kCTFontFeatureSelectorIdentifierKey: 3],
-                    [kCTFontFeatureTypeIdentifierKey: 35, kCTFontFeatureSelectorIdentifierKey: 2],
-                ]
-            ])
-            if let ligatureFont = NSFont(descriptor: descriptor, size: snapshot.fontSize) {
-                font = ligatureFont
-            }
+            featureSettings = [
+                [kCTFontFeatureTypeIdentifierKey: kLigaturesType, kCTFontFeatureSelectorIdentifierKey: kCommonLigaturesOnSelector],
+                [kCTFontFeatureTypeIdentifierKey: kContextualAlternatesType, kCTFontFeatureSelectorIdentifierKey: kContextualAlternatesOnSelector],
+            ]
+        } else {
+            featureSettings = [
+                [kCTFontFeatureTypeIdentifierKey: kLigaturesType, kCTFontFeatureSelectorIdentifierKey: kCommonLigaturesOffSelector],
+                [kCTFontFeatureTypeIdentifierKey: kContextualAlternatesType, kCTFontFeatureSelectorIdentifierKey: kContextualAlternatesOffSelector],
+            ]
+        }
+        let descriptor = font.fontDescriptor.addingAttributes([.featureSettings: featureSettings])
+        if let configuredFont = NSFont(descriptor: descriptor, size: snapshot.fontSize) {
+            font = configuredFont
         }
 
         cachedFontKey = cacheKey
@@ -220,6 +279,7 @@ enum TerminalRenderSettings {
     }
 
     private static func resolveFont(name: String, size: CGFloat) -> NSFont? {
+        registerBundledFonts()
         if let font = NSFont(name: name, size: size) {
             return font
         }

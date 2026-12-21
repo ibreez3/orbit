@@ -58,6 +58,7 @@ struct SshImportApplyRequest: Codable, Equatable {
     let folderId: String?
     let createFolderName: String?
     let tagName: String?
+    var tagNames: [String]? = nil
     var preserveFolders: Bool? = nil
 }
 
@@ -99,6 +100,7 @@ struct SshConfigImportSheet: View {
     let appState: AppState
     @EnvironmentObject private var inventoryState: InventoryState
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.orbitThemeChrome) private var chrome
 
     @State private var sourceKind: ImportSourceKind = .xshell
     @State private var customPath: String?
@@ -108,7 +110,8 @@ struct SshConfigImportSheet: View {
     @State private var folderChoice: String = "__new__"
     @State private var newFolderName: String = "Xshell 导入"
     @State private var preserveFolders: Bool = true
-    @State private var attachTag: Bool = true
+    @State private var selectedTagNames: [String] = ["xshell"]
+    @State private var customTagInput: String = ""
     @State private var isLoading = false
     @State private var errorMessage: String?
     @State private var resultMessage: String?
@@ -130,9 +133,11 @@ struct SshConfigImportSheet: View {
                     get: { sourceKind },
                     set: { nextKind in
                         guard nextKind != sourceKind else { return }
+                        let prevDefault = sourceKind.defaultTagName
                         sourceKind = nextKind
                         customPath = nil
                         newFolderName = nextKind.defaultFolderName
+                        swapDefaultTag(from: prevDefault, to: nextKind.defaultTagName)
                         loadPreview()
                     }
                 )) {
@@ -208,26 +213,79 @@ struct SshConfigImportSheet: View {
             }
             .frame(minHeight: 240, maxHeight: 340)
 
-            HStack(spacing: 12) {
-                Text("目标目录:")
-                    .font(.system(size: 12))
-                Picker("", selection: $folderChoice) {
-                    Text("不归入目录").tag("")
-                    Text("新建目录「\(newFolderName)」").tag("__new__")
-                    ForEach(appState.serverOrganization.folders) { folder in
-                        Text(folder.name).tag(folder.id)
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 12) {
+                    Text("目标目录:")
+                        .font(.system(size: 12))
+                    Picker("", selection: $folderChoice) {
+                        Text("不归入目录").tag("")
+                        Text("新建目录「\(newFolderName)」").tag("__new__")
+                        ForEach(appState.serverOrganization.folders) { folder in
+                            Text(folder.name).tag(folder.id)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 210)
+
+                    if sourceKind == .xshell {
+                        Toggle("保留 Xshell 目录层级", isOn: $preserveFolders)
+                            .font(.system(size: 12))
+                    }
+                    Spacer()
+                }
+
+                HStack(alignment: .top, spacing: 8) {
+                    Text("导入标签:")
+                        .font(.system(size: 12))
+                        .padding(.top, 3)
+                    VStack(alignment: .leading, spacing: 6) {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                ForEach(selectedTagNames, id: \.self) { tagName in
+                                    Button {
+                                        selectedTagNames.removeAll { $0 == tagName }
+                                    } label: {
+                                        HStack(spacing: 3) {
+                                            Text(tagName)
+                                            Image(systemName: "xmark")
+                                                .font(.system(size: 8, weight: .bold))
+                                        }
+                                        .font(.system(size: 11))
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 3)
+                                        .background(Color.accentColor.opacity(0.14))
+                                        .foregroundStyle(Color.accentColor)
+                                        .clipShape(Capsule())
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                                ForEach(appState.serverOrganization.tags.filter { existing in
+                                    !selectedTagNames.contains(where: { $0.lowercased() == existing.name.lowercased() })
+                                }) { tag in
+                                    Button("+ \(tag.name)") {
+                                        addImportTag(tag.name)
+                                    }
+                                    .font(.system(size: 11))
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background(Color.primary.opacity(0.05))
+                                    .foregroundStyle(.secondary)
+                                    .clipShape(Capsule())
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                        HStack(spacing: 6) {
+                            TextField("自定义标签，如：测试主机", text: $customTagInput)
+                                .textFieldStyle(.roundedBorder)
+                                .frame(width: 210)
+                                .onSubmit { addImportTag(customTagInput) }
+                            Button("添加标签") { addImportTag(customTagInput) }
+                                .disabled(customTagInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            Spacer()
+                        }
                     }
                 }
-                .labelsHidden()
-                .frame(width: 210)
-
-                Toggle("添加 \(sourceKind.defaultTagName) 标签", isOn: $attachTag)
-                    .font(.system(size: 12))
-                if sourceKind == .xshell {
-                    Toggle("保留 Xshell 目录层级", isOn: $preserveFolders)
-                        .font(.system(size: 12))
-                }
-                Spacer()
             }
 
             if let resultMessage {
@@ -249,6 +307,7 @@ struct SshConfigImportSheet: View {
         }
         .padding(20)
         .frame(width: 740, height: 560)
+        .background(chrome.surfaceBg)
         .onAppear {
             loadPreview()
         }
@@ -367,8 +426,10 @@ struct SshConfigImportSheet: View {
         if panel.runModal() == .OK, let url = panel.url {
             let ext = url.pathExtension.lowercased()
             if sourceKind == .sshConfig && (ext == "xsh" || ext == "xts" || ext == "zip") {
+                let prevDefault = sourceKind.defaultTagName
                 sourceKind = .xshell
                 newFolderName = ImportSourceKind.xshell.defaultFolderName
+                swapDefaultTag(from: prevDefault, to: ImportSourceKind.xshell.defaultTagName)
             }
             customPath = url.path
             loadPreview()
@@ -424,7 +485,8 @@ struct SshConfigImportSheet: View {
             selections: selections,
             folderId: (folderChoice.isEmpty || folderChoice == "__new__") ? nil : folderChoice,
             createFolderName: folderChoice == "__new__" ? newFolderName : nil,
-            tagName: attachTag ? sourceKind.defaultTagName : nil,
+            tagName: nil,
+            tagNames: selectedTagNames,
             preserveFolders: sourceKind == .xshell ? preserveFolders : nil
         )
         do {
@@ -438,5 +500,29 @@ struct SshConfigImportSheet: View {
             errorMessage = error.localizedDescription
         }
         isLoading = false
+    }
+
+    private func addImportTag(_ raw: String) {
+        let separators = CharacterSet(charactersIn: ",，")
+        let parts = raw
+            .components(separatedBy: separators)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        guard !parts.isEmpty else { return }
+        for part in parts {
+            if !selectedTagNames.contains(where: { $0.lowercased() == part.lowercased() }) {
+                selectedTagNames.append(part)
+            }
+        }
+        customTagInput = ""
+    }
+
+    private func swapDefaultTag(from oldDefault: String, to newDefault: String) {
+        guard let index = selectedTagNames.firstIndex(where: { $0.lowercased() == oldDefault.lowercased() }) else {
+            return
+        }
+        selectedTagNames[index] = newDefault
+        var seen = Set<String>()
+        selectedTagNames = selectedTagNames.filter { seen.insert($0.lowercased()).inserted }
     }
 }

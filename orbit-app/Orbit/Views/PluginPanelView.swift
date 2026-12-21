@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 struct PluginPanelView: View {
     @EnvironmentObject var toolState: ToolState
     @EnvironmentObject var tabState: TabState
+    @Environment(\.orbitThemeChrome) private var chrome
     let appState: AppState
     let activePanel: ActivePluginPanel
 
@@ -138,7 +139,7 @@ struct PluginPanelView: View {
                 }
             }
             .frame(width: toolState.pluginPanelWidth)
-            .background(Color(NSColor.controlBackgroundColor))
+            .background(chrome.sidebarBg)
         }
         .onAppear { loadPanel(for: activePanel) }
         .onDisappear {

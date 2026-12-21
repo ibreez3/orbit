@@ -7,7 +7,7 @@ import { open, save } from '@tauri-apps/plugin-dialog';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { SearchAddon } from '@xterm/addon-search';
-import { readSettings, Settings, SettingsDialog, terminalTheme, uiColorScheme } from './Settings';
+import { readSettings, Settings, SettingsDialog, terminalTheme, uiColorScheme, uiThemePreset } from './Settings';
 import '@xterm/xterm/css/xterm.css';
 import './style.css';
 import { Server, request } from './api';
@@ -130,7 +130,7 @@ function TerminalPane({ tab, active, focused, focus, handles, settings, style, s
       if (immediate) runFit();
       else fitFrame = requestAnimationFrame(runFit);
     };
-    void Promise.all([400, 700].flatMap(weight => ['normal', 'italic'].map(style => document.fonts.load(`${style} ${weight} ${settings.fontSize}px "Maple Mono Normal"`)))).then(() => { if (!disposed) { resize(false); term.refresh(0, term.rows - 1); } }).catch(error => { if (!disposed) report(message(error)); });
+    void Promise.all(['Maple Mono', 'Maple Mono Normal'].flatMap(family => [400, 700].flatMap(weight => ['normal', 'italic'].map(style => document.fonts.load(`${style} ${weight} ${settings.fontSize}px "${family}"`))))).then(() => { if (!disposed) { resize(false); term.refresh(0, term.rows - 1); } }).catch(error => { if (!disposed) report(message(error)); });
     const observer = new ResizeObserver(() => resize(false)); observer.observe(element.current);
     const dimensions = term.onResize(({ cols, rows }) => sendResize(cols, rows, false));
     const sendBytes = (text: string) => {
@@ -518,6 +518,16 @@ function App() {
   const [importSource, setImportSource] = useState<ImportSourceKind | null>(null);
   const current = tabs.find(tab => tab.token === active);
   const colorScheme = uiColorScheme(settings);
+  const themePreset = uiThemePreset(settings);
+  const ligatures = settings.fontLigatures ? 'on' : 'off';
+
+  useEffect(() => {
+    const root = document.documentElement;
+    root.dataset.scheme = colorScheme;
+    root.dataset.ligatures = ligatures;
+    if (themePreset) root.dataset.theme = themePreset;
+    else delete root.dataset.theme;
+  }, [colorScheme, themePreset, ligatures]);
 
   const allBroadcastTargets = useMemo<BroadcastTarget[]>(() => {
     const out: BroadcastTarget[] = [];
@@ -543,7 +553,7 @@ function App() {
     }
   }, [allBroadcastTargets]);
 
-  const refresh = () => { void invoke<Server[]>('servers').then(setServers).catch(error => setError(message(error))); };
+  const refresh = () => { void invoke<Server[]>('servers').then(value => { setServers(value); window.dispatchEvent(new Event('orbit-assets-changed')); }).catch(error => setError(message(error))); };
   useEffect(() => {
     let disposed = false; let unlisten: (() => void) | undefined;
     void listen<HostKey>('host-key', event => setHostKeys(keys => keys.some(key => key.id === event.payload.id) ? keys : [...keys, event.payload])).then(off => { if (disposed) off(); else { unlisten = off; setReady(true); refresh(); } }).catch(error => setError(message(error)));
@@ -685,7 +695,7 @@ function App() {
   }, [active, current?.server.id, hasRemoteSession]);
   const shortcutHint = (action: KeyAction) => (settings.bindings[action] ?? keyActions[action][1]).replace(/\+/g, ' ');
 
-  return <div className="app" data-scheme={colorScheme}><UpdateDialog updates={updates} />
+  return <div className="app" data-scheme={colorScheme} data-theme={themePreset} data-ligatures={ligatures}><UpdateDialog updates={updates} />
     <header className="global-toolbar">
       <div className={`topbar-brand ${sidebarCollapsed ? 'collapsed' : ''}`} style={sidebarCollapsed ? undefined : { width: sidebarWidth }}>
         <span className="brand-badge" aria-hidden="true">O</span>

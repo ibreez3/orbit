@@ -920,6 +920,54 @@ impl Database {
         Ok(())
     }
 
+    pub fn batch_update_server_tags(
+        &self,
+        server_ids: &[String],
+        add_tag_ids: &[String],
+        remove_tag_ids: &[String],
+    ) -> Result<usize> {
+        let unique = |items: &[String]| -> Vec<String> {
+            let mut seen = HashSet::new();
+            let mut out = Vec::new();
+            for item in items {
+                if seen.insert(item.as_str()) {
+                    out.push(item.clone());
+                }
+            }
+            out
+        };
+        let servers = unique(server_ids);
+        let add_tags = unique(add_tag_ids);
+        let remove_tags = unique(remove_tag_ids);
+        if servers.is_empty() || (add_tags.is_empty() && remove_tags.is_empty()) {
+            return Ok(0);
+        }
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        for server_id in &servers {
+            server_exists(&tx, server_id)?;
+        }
+        for tag_id in add_tags.iter().chain(remove_tags.iter()) {
+            tag_by_id(&tx, tag_id)?;
+        }
+        for server_id in &servers {
+            for tag_id in &remove_tags {
+                tx.execute(
+                    "DELETE FROM server_tag_links WHERE server_id = ?1 AND tag_id = ?2",
+                    rusqlite::params![server_id, tag_id],
+                )?;
+            }
+            for tag_id in &add_tags {
+                tx.execute(
+                    "INSERT OR IGNORE INTO server_tag_links (server_id, tag_id) VALUES (?1, ?2)",
+                    rusqlite::params![server_id, tag_id],
+                )?;
+            }
+        }
+        tx.commit()?;
+        Ok(servers.len())
+    }
+
     pub fn server_tag_ids(&self, server_id: &str) -> Result<Vec<String>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn

@@ -148,6 +148,7 @@ private struct PortColumnLayout {
 }
 
 struct MonitorView: View {
+    @Environment(\.orbitThemeChrome) private var chrome
     let tab: TabItem
     let appState: AppState
     @StateObject private var monitorState = MonitorState()
@@ -332,7 +333,7 @@ struct MonitorView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
-        .background(.ultraThinMaterial)
+        .background(chrome.isCatppuccin ? AnyShapeStyle(chrome.topBarBg) : AnyShapeStyle(.ultraThinMaterial))
     }
 
     private func tabBadgeCount(for t: MonitorTab) -> Int? {

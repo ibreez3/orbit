@@ -77,6 +77,8 @@ pub struct SshImportApplyRequest {
     pub create_folder_name: Option<String>,
     pub tag_name: Option<String>,
     #[serde(default)]
+    pub tag_names: Vec<String>,
+    #[serde(default)]
     pub preserve_folders: Option<bool>,
 }
 
@@ -1002,34 +1004,42 @@ fn apply_preview_candidates(
         None
     };
 
-    let target_tag_id: Option<String> = if let Some(ref tag_name) = req.tag_name {
+    let mut seen_tag_norms = HashSet::new();
+    let mut target_tag_ids: Vec<String> = Vec::new();
+    let raw_tags = req
+        .tag_name
+        .iter()
+        .map(String::as_str)
+        .chain(req.tag_names.iter().map(String::as_str));
+    for tag_name in raw_tags {
         let trimmed = tag_name.trim();
         if trimmed.is_empty() {
-            None
-        } else {
-            let norm = normalize_name(trimmed)?;
-            let existing: Option<String> = tx
-                .query_row(
-                    "SELECT id FROM server_tags WHERE normalized_name = ?1",
-                    [&norm],
-                    |row| row.get(0),
-                )
-                .ok();
-            if let Some(id) = existing {
-                Some(id)
-            } else {
-                let id = uuid::Uuid::new_v4().to_string();
-                tx.execute(
-                    "INSERT INTO server_tags (id, name, normalized_name, created_at, updated_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5)",
-                    rusqlite::params![id, trimmed, norm, now, now],
-                )?;
-                Some(id)
-            }
+            continue;
         }
-    } else {
-        None
-    };
+        let norm = normalize_name(trimmed)?;
+        if !seen_tag_norms.insert(norm.clone()) {
+            continue;
+        }
+        let existing: Option<String> = tx
+            .query_row(
+                "SELECT id FROM server_tags WHERE normalized_name = ?1",
+                [&norm],
+                |row| row.get(0),
+            )
+            .ok();
+        let tid = if let Some(id) = existing {
+            id
+        } else {
+            let id = uuid::Uuid::new_v4().to_string();
+            tx.execute(
+                "INSERT INTO server_tags (id, name, normalized_name, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                rusqlite::params![id, trimmed, norm, now, now],
+            )?;
+            id
+        };
+        target_tag_ids.push(tid);
+    }
 
     let preserve_folders = req.preserve_folders.unwrap_or(true);
     let base_depth = match target_folder_id.as_deref() {
@@ -1088,7 +1098,7 @@ fn apply_preview_candidates(
                                 existing_id,
                             ],
                         )?;
-                        if let Some(ref tid) = target_tag_id {
+                        for tid in &target_tag_ids {
                             tx.execute(
                                 "INSERT OR IGNORE INTO server_tag_links (server_id, tag_id) VALUES (?1, ?2)",
                                 rusqlite::params![existing_id, tid],
@@ -1136,7 +1146,7 @@ fn apply_preview_candidates(
                 now,
             ],
         )?;
-        if let Some(ref tid) = target_tag_id {
+        for tid in &target_tag_ids {
             tx.execute(
                 "INSERT OR IGNORE INTO server_tag_links (server_id, tag_id) VALUES (?1, ?2)",
                 rusqlite::params![new_id, tid],
@@ -1767,4 +1777,48 @@ fn strip_xts_root_prefix(path: &str) -> &str {
         }
     }
     path
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn apply_import_attaches_multiple_deduplicated_tags() {
+        let db = Database::new(":memory:").unwrap();
+        let existing_tag = db.create_server_tag("xshell").unwrap();
+        let dir = std::env::temp_dir().join(format!("orbit-xshell-tag-test-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let xsh = dir.join("web-1.xsh");
+        fs::write(
+            &xsh,
+            "[CONNECTION]\nHost=10.0.1.10\nPort=22\nProtocol=SSH\n[CONNECTION:AUTHENTICATION]\nUserName=root\n",
+        )
+        .unwrap();
+        let preview = preview_xshell_import(&db, Some(&xsh)).unwrap();
+        assert_eq!(preview.candidates.len(), 1);
+        let req = SshImportApplyRequest {
+            source_path: Some(preview.source_path),
+            selections: vec![SshImportSelectionItem {
+                candidate_key: preview.candidates[0].candidate_key.clone(),
+                selected: true,
+                conflict_action: ConflictAction::Skip,
+            }],
+            folder_id: None,
+            create_folder_name: None,
+            tag_name: None,
+            tag_names: vec!["测试主机".into(), "xshell".into(), " 测试主机 ".into()],
+            preserve_folders: Some(false),
+        };
+        let result = apply_xshell_import(&db, &req).unwrap();
+        let _ = fs::remove_dir_all(&dir);
+        assert_eq!(result.imported_count, 1);
+        let org = db.server_organization().unwrap();
+        assert_eq!(org.tags.len(), 2);
+        let custom_tag = org.tags.iter().find(|t| t.name == "测试主机").unwrap();
+        let attached = db.server_tag_ids(&result.created_server_ids[0]).unwrap();
+        assert_eq!(attached.len(), 2);
+        assert!(attached.contains(&existing_tag.id));
+        assert!(attached.contains(&custom_tag.id));
+    }
 }

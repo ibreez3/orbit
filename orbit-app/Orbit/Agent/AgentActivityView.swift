@@ -2,8 +2,41 @@ import AgentKit
 import Combine
 import SwiftUI
 
+enum AgentServerExposureFilter {
+    enum TagFilter: Hashable {
+        case all
+        case untagged
+        case tag(String)
+    }
+
+    static func filter(
+        servers: [Server],
+        organization: ServerOrganizationSnapshot,
+        tagFilter: TagFilter,
+        query: String
+    ) -> [Server] {
+        let projection = ServerTreeProjection(snapshot: organization, servers: servers)
+        let normalizedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return servers.filter { server in
+            let tags = projection.tags(forServerId: server.id)
+            switch tagFilter {
+            case .all:
+                break
+            case .untagged:
+                if !tags.isEmpty { return false }
+            case .tag(let tagId):
+                if !tags.contains(where: { $0.id == tagId }) { return false }
+            }
+            guard !normalizedQuery.isEmpty else { return true }
+            let folderPath = projection.path(forServerId: server.id) ?? ""
+            let haystack = "\(server.name) \(server.host) \(server.username) \(folderPath) \(tags.map(\.name).joined(separator: " "))".lowercased()
+            return haystack.contains(normalizedQuery)
+        }
+    }
+}
+
 struct AgentPane: View {
-    let appState: AppState
+    @ObservedObject var appState: AppState
     @EnvironmentObject private var inventoryState: InventoryState
     @AppStorage("agentGatewayEnabled") private var gatewayEnabled = true
     @AppStorage("agentRedactSecrets") private var agentRedactSecrets = true
@@ -14,6 +47,8 @@ struct AgentPane: View {
     @State private var gatewayRunning = false
     @State private var errorMessage: String?
     @State private var revision = 0
+    @State private var serverSearchQuery = ""
+    @State private var selectedTagFilter: AgentServerExposureFilter.TagFilter = .all
 
     private let refreshTimer = Timer.publish(every: 2, on: .main, in: .common).autoconnect()
 
@@ -86,22 +121,78 @@ struct AgentPane: View {
                             .font(.system(size: 12))
                             .foregroundStyle(.secondary)
                     } else {
-                        VStack(alignment: .leading, spacing: 8) {
-                            ForEach(inventoryState.servers) { server in
-                                HStack(spacing: 10) {
-                                    Image(systemName: "server.rack")
-                                        .foregroundStyle(.secondary)
-                                    VStack(alignment: .leading, spacing: 1) {
-                                        Text(server.name)
-                                            .font(.system(size: 12))
-                                        Text("\(server.host):\(server.port)")
-                                            .font(.system(size: 10))
-                                            .foregroundStyle(.secondary)
+                        let projection = ServerTreeProjection(snapshot: appState.serverOrganization, servers: inventoryState.servers)
+                        let filtered = filteredServers
+                        let exposedCount = filtered.filter { AgentExposureStore.shared.isEnabled(serverId: $0.id) }.count
+                        VStack(alignment: .leading, spacing: 10) {
+                            TextField("按名称、地址、目录或标签筛选…", text: $serverSearchQuery)
+                                .textFieldStyle(.roundedBorder)
+
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 6) {
+                                    tagFilterChip(title: "全部 (\(inventoryState.servers.count))", filter: .all)
+                                    let untaggedCount = inventoryState.servers.filter { projection.tags(forServerId: $0.id).isEmpty }.count
+                                    if untaggedCount > 0 {
+                                        tagFilterChip(title: "未打标 (\(untaggedCount))", filter: .untagged)
                                     }
-                                    Spacer()
-                                    Toggle("", isOn: exposureBinding(for: server))
-                                        .labelsHidden()
-                                        .toggleStyle(.switch)
+                                    ForEach(projection.tags) { tag in
+                                        let tagged = projection.servers(tagged: tag.id)
+                                        let openCount = tagged.filter { AgentExposureStore.shared.isEnabled(serverId: $0.id) }.count
+                                        tagFilterChip(title: "\(tag.name) (\(openCount)/\(tagged.count))", filter: .tag(tag.id))
+                                    }
+                                }
+                            }
+
+                            HStack(spacing: 8) {
+                                Text("当前 \(filtered.count) 台 · 已开放 \(exposedCount) 台")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(.secondary)
+                                Spacer()
+                                Button(batchOpenLabel(for: projection)) {
+                                    setExposure(true, for: filtered)
+                                }
+                                .font(.system(size: 11))
+                                .disabled(filtered.isEmpty)
+                                Button(batchRevokeLabel(for: projection)) {
+                                    setExposure(false, for: filtered)
+                                }
+                                .font(.system(size: 11))
+                                .disabled(filtered.isEmpty)
+                            }
+
+                            if filtered.isEmpty {
+                                Text("无匹配服务器")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(.secondary)
+                            } else {
+                                ForEach(filtered) { server in
+                                    let serverTags = projection.tags(forServerId: server.id)
+                                    HStack(spacing: 10) {
+                                        Image(systemName: "server.rack")
+                                            .foregroundStyle(.secondary)
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(server.name)
+                                                .font(.system(size: 12))
+                                            HStack(spacing: 6) {
+                                                Text("\(server.host):\(server.port)")
+                                                    .font(.system(size: 10))
+                                                    .foregroundStyle(.secondary)
+                                                ForEach(serverTags) { tag in
+                                                    Text(tag.name)
+                                                        .font(.system(size: 9))
+                                                        .padding(.horizontal, 5)
+                                                        .padding(.vertical, 1)
+                                                        .background(Color.accentColor.opacity(0.14))
+                                                        .foregroundStyle(Color.accentColor)
+                                                        .clipShape(Capsule())
+                                                }
+                                            }
+                                        }
+                                        Spacer()
+                                        Toggle("", isOn: exposureBinding(for: server))
+                                            .labelsHidden()
+                                            .toggleStyle(.switch)
+                                    }
                                 }
                             }
                         }
@@ -253,6 +344,58 @@ struct AgentPane: View {
         let formatter = RelativeDateTimeFormatter()
         formatter.unitsStyle = .short
         return "最后活动：" + formatter.localizedString(for: date, relativeTo: Date())
+    }
+
+    private var filteredServers: [Server] {
+        AgentServerExposureFilter.filter(
+            servers: inventoryState.servers,
+            organization: appState.serverOrganization,
+            tagFilter: selectedTagFilter,
+            query: serverSearchQuery
+        )
+    }
+
+    private func batchOpenLabel(for projection: ServerTreeProjection) -> String {
+        if case .tag(let id) = selectedTagFilter,
+           serverSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           let tag = projection.tags.first(where: { $0.id == id }) {
+            return "开放「\(tag.name)」"
+        }
+        return "全部开放"
+    }
+
+    private func batchRevokeLabel(for projection: ServerTreeProjection) -> String {
+        if case .tag(let id) = selectedTagFilter,
+           serverSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           let tag = projection.tags.first(where: { $0.id == id }) {
+            return "撤销「\(tag.name)」"
+        }
+        return "全部撤销"
+    }
+
+    @ViewBuilder
+    private func tagFilterChip(title: String, filter: AgentServerExposureFilter.TagFilter) -> some View {
+        let active = selectedTagFilter == filter
+        Button {
+            selectedTagFilter = (active && filter != .all) ? .all : filter
+        } label: {
+            Text(title)
+                .font(.system(size: 11, weight: active ? .medium : .regular))
+                .padding(.horizontal, 9)
+                .padding(.vertical, 4)
+                .background(active ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.05))
+                .foregroundStyle(active ? Color.accentColor : .secondary)
+                .clipShape(Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func setExposure(_ enabled: Bool, for servers: [Server]) {
+        let ids = servers.map(\.id)
+        guard !ids.isEmpty else { return }
+        AgentExposureStore.shared.setEnabled(enabled, serverIds: ids)
+        AgentGateway.shared.applyServerExposureChange(serverIds: ids, enabled: enabled)
+        revision += 1
     }
 
     private func exposureBinding(for server: Server) -> Binding<Bool> {

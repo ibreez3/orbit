@@ -431,6 +431,12 @@ struct ServerTagsInput: Codable, Equatable {
     var tag_ids: [String]
 }
 
+struct BatchServerTagsInput: Codable, Equatable {
+    var server_ids: [String]
+    var add_tag_ids: [String]
+    var remove_tag_ids: [String]
+}
+
 struct ServerMoveInput: Codable, Equatable {
     var folder_id: String?
 }
@@ -483,4 +489,23 @@ protocol ServerWorkspaceBridge {
         sessionId: String,
         input: PromoteTemporaryServerInput
     ) async throws -> Server
+}
+
+extension ServerWorkspaceBridge {
+    func batchUpdateServerTagsAsync(
+        serverIds: [String],
+        addTagIds: [String],
+        removeTagIds: [String]
+    ) async throws {
+        let snapshot = try await listServerOrganizationAsync()
+        let linksByServer = Dictionary(grouping: snapshot.tag_links, by: \.server_id)
+            .mapValues { Set($0.map(\.tag_id)) }
+        let removeSet = Set(removeTagIds)
+        for serverId in Set(serverIds) {
+            var current = linksByServer[serverId] ?? []
+            current.subtract(removeSet)
+            current.formUnion(addTagIds)
+            try await setServerTagsAsync(serverId: serverId, tagIds: current.sorted())
+        }
+    }
 }

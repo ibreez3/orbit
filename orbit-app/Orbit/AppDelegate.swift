@@ -35,6 +35,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        TerminalRenderSettings.registerBundledFonts()
         _ = QuickTerminalController.shared
 
         UpdateManager.shared.startAtLaunch()
