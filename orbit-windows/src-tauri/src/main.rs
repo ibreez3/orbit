@@ -208,6 +208,26 @@ async fn transfer_dir_packed(state: State<'_, AppState>, id: String, server_id: 
 }
 
 #[tauri::command]
+fn open_local_path(path: String) -> Result<(), String> {
+    if !std::path::Path::new(&path).is_file() {
+        return Err("目标文件不存在".into());
+    }
+    #[cfg(windows)]
+    {
+        std::process::Command::new("explorer").arg(&path).spawn().map_err(error)?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open").arg(&path).spawn().map_err(error)?;
+    }
+    #[cfg(all(not(windows), not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open").arg(&path).spawn().map_err(error)?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
 async fn request(state: State<'_, AppState>, action: String, args: serde_json::Value) -> Result<serde_json::Value, String> {
     let core = state.core.clone();
     tauri::async_runtime::spawn_blocking(move || core.request(&action, args).map_err(|error| format!("{error:#}"))).await.map_err(error)?
@@ -233,7 +253,7 @@ fn main() {
             app.manage(AppState { core, connections: Mutex::new(HashMap::new()), locals: Mutex::new(HashMap::new()) });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![commands::command_start, commands::command_poll, commands::command_cancel, commands::command_release, commands::sync_remote, gateway::gateway_snapshot, gateway::gateway_approve, gateway::gateway_revoke, gateway::gateway_expose, gateway::gateway_enable, gateway::gateway_redact_secrets, ai::ai_config, ai::ai_save_config, ai::ai_chat, ai::ai_cancel, request, servers, add_server, delete_server, connect, acknowledge, disconnect, terminal_write, resize, resolve_host_key, files, reserve_transfer, cancel_transfer, transfer, transfer_dir_packed])
+        .invoke_handler(tauri::generate_handler![commands::command_start, commands::command_poll, commands::command_cancel, commands::command_release, commands::sync_remote, gateway::gateway_snapshot, gateway::gateway_approve, gateway::gateway_revoke, gateway::gateway_expose, gateway::gateway_enable, gateway::gateway_redact_secrets, ai::ai_config, ai::ai_save_config, ai::ai_chat, ai::ai_cancel, open_local_path, request, servers, add_server, delete_server, connect, acknowledge, disconnect, terminal_write, resize, resolve_host_key, files, reserve_transfer, cancel_transfer, transfer, transfer_dir_packed])
         .build(tauri::generate_context!())
         .expect("无法启动 Orbit");
     app.run(|app, event| {

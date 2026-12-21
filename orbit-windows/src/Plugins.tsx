@@ -1,4 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { invoke } from '@tauri-apps/api/core';
+import { open } from '@tauri-apps/plugin-dialog';
 import { message, request } from './api';
 
 export type PluginConfigOption = { label: string; value: string };
@@ -124,7 +126,16 @@ type PluginUIBlock = {
   columns?: { key: string; title: string }[];
   rows?: { id: string; cells: Record<string, string>; rowActions?: PluginActionSpec[]; selectable?: boolean }[];
   bulkActions?: PluginActionSpec[];
-  fields?: { key: string; label: string; type?: string; default?: unknown; placeholder?: string }[];
+  fields?: {
+    key: string;
+    label: string;
+    type?: string;
+    default?: unknown;
+    placeholder?: string;
+    options?: PluginConfigOption[];
+    multiple?: boolean;
+    extensions?: string[];
+  }[];
   submitAction?: string;
   submitLabel?: string;
 };
@@ -133,8 +144,13 @@ type PluginPanelDocument = {
   title: string;
   subtitle?: string;
   refreshAction?: string;
+  autoRefreshSec?: number;
   blocks: PluginUIBlock[];
 };
+
+function defaultString(f: { default?: unknown }): string {
+  return typeof f.default === 'boolean' ? String(f.default) : String(f.default ?? '');
+}
 
 type PluginRpcOutcome = {
   result: unknown;
@@ -584,6 +600,15 @@ export function PluginDrawerPanel({ activePanel, catalog, sessionContext, close,
     void loadPanel(activePanel);
   }, [activePanel.pluginId, activePanel.panelId, sessionContext.serverId]);
 
+  useEffect(() => {
+    const sec = visibleDoc?.autoRefreshSec ?? 0;
+    if (sec < 3 || loading) return;
+    const timer = window.setTimeout(() => {
+      void loadPanel(activePanel);
+    }, sec * 1000);
+    return () => window.clearTimeout(timer);
+  }, [visibleDoc, loading, panelKey]);
+
   async function runAction(action: PluginActionSpec, extra?: Record<string, unknown>) {
     if (action.confirm) {
       const countStr = String((extra?.count as number | undefined) ?? '');
@@ -607,7 +632,7 @@ export function PluginDrawerPanel({ activePanel, catalog, sessionContext, close,
         }
       });
       if (!mountedRef.current || requestSeqRef.current !== seq || activeKeyRef.current !== targetKey) return;
-      const res = (outcome.result || {}) as { toast?: { level: string; message: string }; panel?: PluginPanelDocument; insertCommand?: string };
+      const res = (outcome.result || {}) as { toast?: { level: string; message: string }; panel?: PluginPanelDocument; insertCommand?: string; openPath?: string };
       if (res.panel) {
         setDoc(res.panel);
         setDocOwnerKey(targetKey);
@@ -615,6 +640,7 @@ export function PluginDrawerPanel({ activePanel, catalog, sessionContext, close,
       if (res.toast) setToast(res.toast);
       else if (outcome.toasts?.length) setToast(outcome.toasts[outcome.toasts.length - 1]);
       if (res.insertCommand) onInsert(res.insertCommand);
+      if (res.openPath) void invoke('open_local_path', { path: res.openPath }).catch(err => setError(message(err)));
     } catch (err) {
       if (!mountedRef.current || requestSeqRef.current !== seq || activeKeyRef.current !== targetKey) return;
       setError(message(err));
@@ -826,22 +852,87 @@ export function PluginDrawerPanel({ activePanel, catalog, sessionContext, close,
               return <p className="md-p" key={idx}>{block.content}</p>;
             }
             if (block.type === 'form') {
+              const fields = block.fields || [];
               return (
                 <form className="stack" key={idx} onSubmit={e => {
                   e.preventDefault();
-                  if (block.submitAction) void runAction({ id: block.submitAction, label: block.submitLabel || '提交' }, formState[idx] || {});
+                  if (!block.submitAction) return;
+                  const payload: Record<string, string> = {};
+                  for (const f of fields) {
+                    payload[f.key] = formState[idx]?.[f.key] ?? defaultString(f);
+                  }
+                  void runAction({ id: block.submitAction, label: block.submitLabel || '提交' }, payload);
                 }}>
                   {block.title && <strong>{block.title}</strong>}
-                  {(block.fields || []).map(f => (
-                    <label key={f.key}>
-                      {f.label}
-                      <input
-                        value={formState[idx]?.[f.key] ?? String(f.default ?? '')}
-                        placeholder={f.placeholder || ''}
-                        onChange={e => setFormState(prev => ({ ...prev, [idx]: { ...(prev[idx] || {}), [f.key]: e.target.value } }))}
-                      />
-                    </label>
-                  ))}
+                  {fields.map(f => {
+                    const val = formState[idx]?.[f.key] ?? defaultString(f);
+                    const update = (next: string) => setFormState(prev => ({ ...prev, [idx]: { ...(prev[idx] || {}), [f.key]: next } }));
+                    const ftype = (f.type || 'text').toLowerCase();
+                    if (ftype === 'select') {
+                      return (
+                        <label key={f.key}>
+                          {f.label}
+                          <select aria-label={f.label} value={val} onChange={e => update(e.target.value)}>
+                            {(f.options || []).map(opt => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
+                          </select>
+                        </label>
+                      );
+                    }
+                    if (ftype === 'boolean') {
+                      const checked = val.toLowerCase() === 'true' || val === '1';
+                      return (
+                        <label className="check" key={f.key}>
+                          <input type="checkbox" aria-label={f.label} checked={checked} onChange={e => update(e.target.checked ? 'true' : 'false')} />
+                          {f.label}
+                        </label>
+                      );
+                    }
+                    if (ftype === 'textarea') {
+                      return (
+                        <label key={f.key}>
+                          {f.label}
+                          <textarea aria-label={f.label} rows={4} value={val} placeholder={f.placeholder || ''} onChange={e => update(e.target.value)} />
+                        </label>
+                      );
+                    }
+                    if (ftype === 'file') {
+                      return (
+                        <label key={f.key}>
+                          {f.label}
+                          <div className="toolbar">
+                            <input readOnly aria-label={f.label} value={val.split('\n').filter(Boolean).join('；')} placeholder={f.placeholder || '未选择文件'} style={{ flex: 1 }} />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                void open({
+                                  multiple: Boolean(f.multiple),
+                                  filters: f.extensions && f.extensions.length > 0 ? [{ name: f.label, extensions: f.extensions }] : undefined,
+                                }).then(picked => {
+                                  if (Array.isArray(picked)) update(picked.join('\n'));
+                                  else if (typeof picked === 'string') update(picked);
+                                }).catch(err => setError(message(err)));
+                              }}
+                            >
+                              选择…
+                            </button>
+                            {val && <button type="button" onClick={() => update('')}>清除</button>}
+                          </div>
+                        </label>
+                      );
+                    }
+                    return (
+                      <label key={f.key}>
+                        {f.label}
+                        <input
+                          type={ftype === 'number' ? 'number' : 'text'}
+                          aria-label={f.label}
+                          value={val}
+                          placeholder={f.placeholder || ''}
+                          onChange={e => update(e.target.value)}
+                        />
+                      </label>
+                    );
+                  })}
                   <button className="primary">{block.submitLabel || '提交'}</button>
                 </form>
               );
