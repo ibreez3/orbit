@@ -46,20 +46,9 @@ export type InstalledPluginView = {
   };
 };
 
-export type PluginTemplateSummary = {
-  id: string;
-  name: string;
-  category: string;
-  runtimeType: string;
-  description: string;
-  icon: string;
-  installed: boolean;
-};
-
 export type PluginCatalogResponse = {
   pluginsDir: string;
   installed: InstalledPluginView[];
-  templates: PluginTemplateSummary[];
 };
 
 export type PluginRegistrySource = {
@@ -207,17 +196,6 @@ export function PluginSettingsSection({ onCatalogChanged, onSynced, onOpenPanel 
     void refreshRegistry();
   }, []);
 
-  async function installTemplate(templateId: string) {
-    setBusyId(templateId); setError(''); setStatus('');
-    try {
-      const next = await request<PluginCatalogResponse>('plugins.install_template', { template_id: templateId });
-      setCatalog(next); onCatalogChanged(next);
-      void refreshRegistry();
-      setStatus(`插件 ${templateId} 安装成功`);
-    } catch (err) { setError(message(err)); }
-    finally { setBusyId(null); }
-  }
-
   async function installOnline(item: OnlinePluginItem) {
     setBusyId(item.id); setError(''); setStatus('');
     try {
@@ -357,7 +335,7 @@ export function PluginSettingsSection({ onCatalogChanged, onSynced, onOpenPanel 
         <button type="button" disabled={loadingRegistry} onClick={() => void refreshRegistry()}>{loadingRegistry ? '拉取中...' : '刷新市场'}</button>
       </div>
       {(registry?.errors || []).map((errMsg, idx) => <p className="error" key={idx}>{errMsg}</p>)}
-      {filteredMarket.length > 0 && (
+      {filteredMarket.length > 0 ? (
         <div className="plugin-template-grid">
           {filteredMarket.map(item => (
             <div className="plugin-template-card" key={item.id}>
@@ -381,7 +359,9 @@ export function PluginSettingsSection({ onCatalogChanged, onSynced, onOpenPanel 
             </div>
           ))}
         </div>
-      )}
+      ) : (!loadingRegistry && registry && (
+        <p className="muted">暂无匹配的在线插件，可点击「刷新市场」或在下方通过 GitHub / 本地导入安装。</p>
+      ))}
 
       <h3>自定义插件与市场源</h3>
       <div className="plugin-card">
@@ -504,25 +484,6 @@ export function PluginSettingsSection({ onCatalogChanged, onSynced, onOpenPanel 
           </div>
         );
       })}
-
-      <h3>官方插件与云对接模板</h3>
-      <div className="plugin-template-grid">
-        {(catalog?.templates || []).map(tpl => (
-          <div className="plugin-template-card" key={tpl.id}>
-            <div>
-              <strong>{tpl.name}</strong>
-              <span className="plugin-tag">{tpl.category}</span>
-            </div>
-            <p className="muted">{tpl.description}</p>
-            <div className="toolbar">
-              <small>{tpl.id}</small>
-              <button type="button" className="primary" disabled={busyId === tpl.id} onClick={() => void installTemplate(tpl.id)}>
-                {tpl.installed ? '已安装（重装）' : '一键安装'}
-              </button>
-            </div>
-          </div>
-        ))}
-      </div>
 
       {catalog?.pluginsDir && <p className="muted">插件目录：<code>{catalog.pluginsDir}</code></p>}
     </div>

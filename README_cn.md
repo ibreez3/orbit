@@ -28,7 +28,7 @@ Hostwren 面向每天需要操作多台服务器的开发者与运维人员：�
 
 - **原生实现，不是 Electron** —— macOS 采用 SwiftUI/AppKit、Windows 采用 Tauri + React，双端共享同一套 Rust 核心。
 - **一个工作台覆盖日常运维** —— 终端标签页与分屏、SFTP（右侧/底部切换、打包传输、目录缓存）、四页签资源监控、数据库查询、多会话广播与批量执行、动态参数命令片段、跳板机和 `-L/-R/-D` 端口转发。
-- **跨平台插件体系与在线市场（OPP v1.0）** —— 内接 [ibreez3/orbit-plugins](https://github.com/ibreez3/orbit-plugins) 官方插件集合（Docker 运维工作台、阿里云 ECS、腾讯云 CVM、日志增强包），支持在线安装与热更新、GitHub/URL 直装、本地目录导入及企业内网私有源。
+- **跨平台插件体系与在线市场（OPP v1.0）** —— 内接 [ibreez3/orbit-plugins](https://github.com/ibreez3/orbit-plugins) 官方插件集合（Docker 运维工作台、阿里云 ECS、腾讯云 CVM、JMeter 压测控制台、日志增强包），支持在线安装与热更新、GitHub/URL 直装、本地目录导入及企业内网私有源。
 - **AI 能力可控** —— 内置流式 AI Agent 工作台（支持每次询问 / 自动审批只读 / 完全执行三档权限与原生 Markdown/代码卡片），并可选开启 MCP/CLI 网关经过授权与审计层执行命令。
 - **凭据留在本地** —— 密码、私钥和每个插件独立的 Vault 密钥全部使用 AES-256-GCM 本地加密，绝不交给 AI Agent。
 
@@ -71,7 +71,7 @@ Hostwren 面向每天需要操作多台服务器的开发者与运维人员：�
 Hostwren 内置跨平台 Rust 插件宿主（macOS 与 Windows 同步支持），覆盖 **L1 零代码 YAML 声明式扩展** 与 **L2 进程外 JSON-RPC 2.0 插件**，并通过 L3 声明式 UI 块（支持表格多选、批量操作与响应式列宽）原生渲染交互面板。
 
 - **在线插件市场** —— 默认对接 [ibreez3/orbit-plugins](https://github.com/ibreez3/orbit-plugins)，支持版本更新检测、一键热更新、SHA-256 完整性校验、防路径穿越/符号链接安全检查与离线缓存兜底。
-- **官方标杆插件** —— **Docker 运维工作台**（容器/镜像/Compose/卷与网络/系统磁盘清理与全模块批量操作）、**阿里云 ECS 与安全组**、**腾讯云 CVM**、**日志高亮与排查片段包**。
+- **官方标杆插件** —— **Docker 运维工作台**（容器/镜像/Compose/卷与网络/系统磁盘清理与全模块批量操作）、**阿里云 ECS 与安全组**、**腾讯云 CVM**、**JMeter 压测控制台**、**日志高亮与排查片段包**（全部托管于 GitHub，客户端本地不内置插件）。
 - **自定义插件与企业私有源** —— 支持粘贴 GitHub 仓库链接、`.tar.gz`/`.zip` 直链、导入本地插件目录，或添加企业内网 `registry.json` 私有源；插件凭据按命名空间独立加密存储在 Orbit Vault。
 
 完整接入与开发流程请参阅：[插件接入与开发手册](docs/plugin-guide.md)｜[OPP v1.0 协议规范](docs/plugin-protocol.md)。

@@ -2219,19 +2219,6 @@ class OrbitBridge: SftpTransferClient {
         }
     }
 
-    func installPluginTemplate(_ templateId: String) async throws -> PluginCatalogResponse {
-        try await runOffThread {
-            try self.ensureInitialized()
-            var outJSON: UnsafeMutablePointer<CChar>?
-            let rc = templateId.withCString { tidPtr in
-                orbit_plugins_install_template(self.app, tidPtr, &outJSON)
-            }
-            guard rc == 0, let outJSON else { throw self.pluginError(rc) }
-            defer { orbit_free_string(outJSON) }
-            return try JSONDecoder().decode(PluginCatalogResponse.self, from: Data(String(cString: outJSON).utf8))
-        }
-    }
-
     func uninstallPlugin(_ pluginId: String) async throws -> PluginCatalogResponse {
         try await runOffThread {
             try self.ensureInitialized()

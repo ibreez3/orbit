@@ -508,12 +508,6 @@ impl DesktopCore {
                     self.app.plugins.save_config(&self.app.db, pid, &config, &secrets)?,
                 )?);
             }
-            "plugins.install_template" => {
-                let tid = text("template_id")?;
-                return Ok(serde_json::to_value(
-                    self.app.plugins.install_template(&self.app.db, tid)?,
-                )?);
-            }
             "plugins.uninstall" => {
                 let pid = text("plugin_id")?;
                 return Ok(serde_json::to_value(

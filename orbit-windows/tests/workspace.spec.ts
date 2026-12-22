@@ -758,20 +758,43 @@ test('AI Agent supports 3-tier execution policies, auto-approved read-only steps
   await expect(page.locator('.ai-panel del')).toHaveCount(0);
 });
 
-test('Plugin system installs official templates, pins to right dock, and renders declarative L3 UI panels', async ({ page }) => {
+test('Plugin system installs online plugins, pins to right dock, and renders declarative L3 UI panels', async ({ page }) => {
   await page.evaluate(() => {
     const internals = (window as any).__TAURI_INTERNALS__, original = internals.invoke;
     let installed: any[] = [];
     const catalog = () => ({
       pluginsDir: 'C:\\Users\\dev\\AppData\\Roaming\\orbit\\plugins',
-      installed,
-      templates: [
-        { id: 'com.orbit.aliyun', name: '阿里云 ECS 与安全组', category: '云厂商对接', runtimeType: 'process', description: '同步阿里云 ECS', icon: 'cloud', installed: installed.some(p => p.id === 'com.orbit.aliyun') }
-      ]
+      installed
+    });
+    const registry = () => ({
+      sources: [{ name: 'Orbit Official Plugins', url: 'https://raw.githubusercontent.com/ibreez3/orbit-plugins/main/registry.json', builtin: true }],
+      errors: [],
+      fetchedAt: '2026-12-22T00:00:00Z',
+      plugins: [{
+        id: 'com.orbit.aliyun',
+        name: '阿里云 ECS 与安全组',
+        version: '1.0.0',
+        author: 'Orbit Official',
+        category: '云厂商对接',
+        runtimeType: 'process',
+        description: '同步阿里云 ECS',
+        icon: 'cloud',
+        permissions: ['inventory.provide', 'panel.render'],
+        downloadUrl: 'https://raw.githubusercontent.com/ibreez3/orbit-plugins/main/dist/com.orbit.aliyun-1.0.0.tar.gz',
+        sha256: 'abc123',
+        size: 4096,
+        official: true,
+        sourceName: 'Orbit Official Plugins',
+        sourceUrl: 'https://raw.githubusercontent.com/ibreez3/orbit-plugins/main/registry.json',
+        installed: installed.some(p => p.id === 'com.orbit.aliyun'),
+        installedVersion: installed.find(p => p.id === 'com.orbit.aliyun')?.manifest.version,
+        updateAvailable: false
+      }]
     });
     internals.invoke = async (command: string, args: any, options: unknown) => {
       if (command === 'request' && args?.action === 'plugins.list') return catalog();
-      if (command === 'request' && args?.action === 'plugins.install_template') {
+      if (command === 'request' && args?.action === 'plugins.fetch_registry') return registry();
+      if (command === 'request' && args?.action === 'plugins.install_remote') {
         installed = [{
           id: 'com.orbit.aliyun',
           path: 'C:\\plugins\\com.orbit.aliyun',
@@ -828,8 +851,8 @@ test('Plugin system installs official templates, pins to right dock, and renders
 
   await page.getByRole('button', { name: '设置', exact: true }).click();
   await page.getByRole('button', { name: '插件', exact: true }).click();
-  await page.getByRole('button', { name: '一键安装', exact: true }).click();
-  await expect(page.getByText('插件 com.orbit.aliyun 安装成功')).toBeVisible();
+  await page.getByRole('button', { name: '在线安装', exact: true }).click();
+  await expect(page.getByText('已安装 阿里云 ECS 与安全组 v1.0.0')).toBeVisible();
   await page.getByRole('button', { name: '打开面板', exact: true }).click();
 
   await expect(page.locator('.plugin-drawer-panel')).toBeVisible();
@@ -873,8 +896,7 @@ test('Rapidly switching between plugins discards stale out-of-order panel respon
       installed: [
         makePlugin('com.orbit.tencent', '腾讯云 CVM', 'tencent-cvm-panel', '腾讯云 CVM', 'cloud.bolt', 0),
         makePlugin('com.orbit.docker', 'Docker 容器', 'docker-containers', 'Docker 容器', 'shippingbox', 1)
-      ],
-      templates: []
+      ]
     };
     internals.invoke = async (command: string, args: any, options: unknown) => {
       if (command === 'request' && args?.action === 'plugins.list') return catalog;
@@ -927,7 +949,7 @@ test('Online plugin marketplace installs verified plugins, supports upgrades, an
     const sources: any[] = [
       { name: 'Orbit Official Plugins', url: 'https://raw.githubusercontent.com/ibreez3/orbit-plugins/main/registry.json', builtin: true }
     ];
-    const catalog = () => ({ pluginsDir: 'C:\\plugins', installed, templates: [] });
+    const catalog = () => ({ pluginsDir: 'C:\\plugins', installed });
     const registry = () => ({
       sources,
       errors: [],
@@ -1040,8 +1062,7 @@ test('Plugin declarative tables support select-all checkboxes and bulk actions',
             snippets: []
           }
         }
-      }],
-      templates: []
+      }]
     };
     let rows = [
       { id: 'c1', cells: { name: 'api-1', status: 'Exited (137)' }, rowActions: [] },
@@ -1125,8 +1146,7 @@ test('plugin forms submit defaults and open local reports', async ({ page }) => 
             snippets: []
           }
         }
-      }],
-      templates: []
+      }]
     };
     const renderDoc = () => ({
       title: 'JMeter · 开发服务器',
