@@ -94,4 +94,57 @@ final class AgentExposureStoreTests: XCTestCase {
             ["s2"]
         )
     }
+
+    func testAgentSettingsRouteHierarchy() {
+        XCTAssertNil(AgentSettingsRoute.overview.parent)
+        XCTAssertEqual(AgentSettingsRoute.servers.parent, .overview)
+        XCTAssertEqual(AgentSettingsRoute.databases.parent, .overview)
+        XCTAssertEqual(AgentSettingsRoute.plugins.parent, .overview)
+        XCTAssertEqual(AgentSettingsRoute.activity.parent, .overview)
+        XCTAssertEqual(AgentSettingsRoute.setup.parent, .overview)
+        XCTAssertEqual(
+            AgentSettingsRoute.pluginTarget(pluginId: "com.orbit.k8s", targetId: "cls-1").parent,
+            .plugins
+        )
+        XCTAssertEqual(
+            AgentSettingsRoute.pluginTarget(pluginId: "com.orbit.k8s", targetId: "cls-1").backLabel,
+            "插件能力边界"
+        )
+        XCTAssertEqual(AgentSettingsRoute.servers.backLabel, "AI Agent")
+    }
+
+    func testAgentPluginPolicyUIFeatureGating() {
+        XCTAssertFalse(AgentPluginPolicyUI.showsScopeRules(for: nil))
+        XCTAssertFalse(AgentPluginPolicyUI.showsResourceDenylist(for: nil))
+
+        let dockerSpec = PluginAIPolicySpec(
+            targetLabel: "Docker 主机",
+            scopeLabel: "Namespace",
+            supportsTargets: true,
+            supportsScopeAllowlist: false,
+            supportsResourceDenylist: false,
+            defaultAllowedScopes: [],
+            defaultDeniedScopes: [],
+            defaultDeniedReadResources: [],
+            defaultDeniedWriteResources: [],
+            defaultDisabledTools: []
+        )
+        XCTAssertFalse(AgentPluginPolicyUI.showsScopeRules(for: dockerSpec))
+        XCTAssertFalse(AgentPluginPolicyUI.showsResourceDenylist(for: dockerSpec))
+
+        let k8sSpec = PluginAIPolicySpec(
+            targetLabel: "K8s 集群",
+            scopeLabel: "Namespace",
+            supportsTargets: true,
+            supportsScopeAllowlist: true,
+            supportsResourceDenylist: true,
+            defaultAllowedScopes: ["default"],
+            defaultDeniedScopes: ["kube-system"],
+            defaultDeniedReadResources: ["secret"],
+            defaultDeniedWriteResources: ["secret"],
+            defaultDisabledTools: []
+        )
+        XCTAssertTrue(AgentPluginPolicyUI.showsScopeRules(for: k8sSpec))
+        XCTAssertTrue(AgentPluginPolicyUI.showsResourceDenylist(for: k8sSpec))
+    }
 }
