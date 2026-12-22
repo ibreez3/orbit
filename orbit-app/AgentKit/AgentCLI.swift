@@ -27,12 +27,16 @@ public enum AgentCLI {
         stderr: (String) -> Void
     ) throws {
         guard let command = arguments.first else {
-            throw AgentCLIError.usage("Usage: orbit-cli <auth|servers|exec|job|shell|db> ...")
+            throw AgentCLIError.usage("Usage: orbit-cli <auth|servers|exec|job|shell|db|tools|call> ...")
         }
         let rest = Array(arguments.dropFirst())
         switch command {
         case "auth":
             try runAuth(rest, client: client, sessions: sessions, stdout: stdout)
+        case "tools":
+            try runTools(client: client, stdout: stdout)
+        case "call":
+            try runCall(rest, client: client, sessions: sessions, stdout: stdout)
         case "db":
             try runDatabase(rest, client: client, sessions: sessions, stdout: stdout)
         case "servers":
@@ -115,6 +119,43 @@ public enum AgentCLI {
             }
         }
         throw AgentCLIError.denied("Timed out waiting for Hostwren approval")
+    }
+
+    private static func runTools(
+        client: AgentGatewayCalling,
+        stdout: (String) -> Void
+    ) throws {
+        var merged = AgentToolCatalog.phase1Tools
+        var seen = Set(merged.map(\.name))
+        if let dynamic = try? client.listTools() {
+            for tool in dynamic where !seen.contains(tool.name) {
+                seen.insert(tool.name)
+                merged.append(tool)
+            }
+        }
+        let encoded = (try? AgentJSONValue.encoding(merged)) ?? .array([])
+        stdout(AgentJSONValue.object(["tools": encoded]).jsonString ?? "{\"tools\":[]}")
+    }
+
+    private static func runCall(
+        _ arguments: [String],
+        client: AgentGatewayCalling,
+        sessions: AgentSessionFileStore,
+        stdout: (String) -> Void
+    ) throws {
+        guard let toolName = arguments.first, !toolName.isEmpty else {
+            throw AgentCLIError.usage("Usage: orbit-cli call <tool> [jsonArgs]")
+        }
+        let rest = Array(arguments.dropFirst())
+        let rawArgs = rest.first.flatMap { $0.hasPrefix("--") ? nil : $0 } ?? "{}"
+        let parsed = parse(rest.first == rawArgs ? Array(rest.dropFirst()) : rest)
+        let session = try resolveSession(parsed, sessions: sessions)
+        guard let data = rawArgs.data(using: .utf8),
+              let decodedArgs = try? JSONDecoder().decode(AgentJSONValue.self, from: data) else {
+            throw AgentCLIError.usage("Invalid JSON arguments")
+        }
+        let result = try client.call(tool: toolName, args: decodedArgs, session: session)
+        stdout(result.jsonString ?? "{}")
     }
 
     private static func runServers(

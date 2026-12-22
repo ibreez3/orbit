@@ -1,4 +1,5 @@
 pub mod manifest;
+pub mod policy;
 pub mod registry;
 pub mod rpc;
 
@@ -271,6 +272,17 @@ impl PluginHost {
         url: &str,
     ) -> Result<Vec<PluginRegistrySource>> {
         registry::remove_registry_source(db, url)
+    }
+
+    pub fn handle_agent_request(
+        &self,
+        db: &Database,
+        pool: &SessionPool,
+        redact_secrets: bool,
+        action: &str,
+        args: Value,
+    ) -> Result<Value> {
+        policy::handle_agent_request(self, db, pool, redact_secrets, action, args)
     }
 
     pub fn install_from_url(

@@ -2016,3 +2016,86 @@ test('global context menus, multiline paste guard, traffic statusbar, and plugin
   await expect(page.getByRole('dialog', { name: '插件扩展中心' })).toBeVisible();
   await expect(page.getByRole('button', { name: '前往安装官方插件' })).toBeVisible();
 });
+
+test('agent panel configures kubernetes capability boundaries and high-risk one-time approval', async ({ page }) => {
+  await page.evaluate(() => {
+    const state = { saved: null as any, approved: null as any, approvals: [{ requestId: 'hr-1', kind: 'high_risk', agentName: 'Claude', serverId: 'plugin:com.orbit.k8s:cls-prod', targetName: '生产集群', command: 'orbit_k8s_delete @ 生产集群 · ns=app-web · kind=pod · name=web-0' }] };
+    (window as any).__k8sState = state;
+    const internals = (window as any).__TAURI_INTERNALS__;
+    const original = internals.invoke;
+    internals.invoke = async (command: string, args: any, options: unknown) => {
+      if (command === 'gateway_snapshot') {
+        return { enabled: true, redactSecrets: true, exposed: [], approvals: state.approvals, sessions: [], audit: [] };
+      }
+      if (command === 'gateway_approve') {
+        state.approved = args;
+        state.approvals = [];
+        return null;
+      }
+      if (command === 'gateway_save_plugin_policy') {
+        state.saved = args.policy;
+        return {
+          ...args.policy,
+          disabledTools: [],
+          enabledTools: [],
+          effectiveEnabledTools: args.policy.enabledTools,
+          updatedAt: '2026-12-22T00:00:00Z',
+        };
+      }
+      if (command === 'request' && args.action === 'plugins.agent_overview') {
+        return {
+          plugins: [{
+            pluginId: 'com.orbit.k8s',
+            pluginName: 'Kubernetes 集群与 AI 运维',
+            enabled: true,
+            aiPolicy: { targetLabel: 'K8s 集群', scopeLabel: 'Namespace' },
+            tools: [
+              { id: 'k8s.get', mcpName: 'orbit_k8s_get', title: '查询 K8s 资源', description: 'get', mode: 'read', defaultEnabled: true, isListTargets: false },
+              { id: 'k8s.exec', mcpName: 'orbit_k8s_exec', title: 'Pod 容器诊断命令', description: 'exec', mode: 'high_risk', defaultEnabled: false, isListTargets: false },
+            ],
+            targets: [{
+              target: { id: 'cls-prod', name: '生产集群', subtitle: 'ssh: bastion-01', knownScopes: ['default', 'app-web', 'kube-system'] },
+              policy: {
+                pluginId: 'com.orbit.k8s',
+                targetId: 'cls-prod',
+                enabled: false,
+                accessMode: 'read_only',
+                allowedScopes: ['default'],
+                deniedScopes: ['kube-system'],
+                deniedReadResources: ['secret'],
+                deniedWriteResources: ['secret', 'node'],
+                effectiveEnabledTools: ['orbit_k8s_get'],
+              },
+            }],
+          }],
+        };
+      }
+      return original(command, args, options);
+    };
+  });
+
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  const approvalDialog = page.getByRole('dialog', { name: 'Agent 授权请求' });
+  await expect(approvalDialog).toContainText('仅本次生效');
+  await approvalDialog.getByRole('button', { name: '仅允许本次执行' }).click();
+  await expect.poll(() => page.evaluate(() => (window as any).__k8sState.approved)).toEqual({ id: 'hr-1', approved: true });
+
+  await page.getByLabel('工作区操作').click();
+  await page.getByRole('button', { name: 'Agent', exact: true }).click();
+
+  await expect(page.getByText('Kubernetes 集群与 AI 运维 (com.orbit.k8s)')).toBeVisible();
+  await expect(page.getByLabel('[高危·逐次] Pod 容器诊断命令 (orbit_k8s_exec)')).not.toBeChecked();
+  await expect(page.getByLabel('禁止读取 Secret')).toBeChecked();
+  await page.getByLabel('开放给 AI').check();
+  await page.getByLabel('生产集群 访问模式').selectOption('write_with_approval');
+  await page.getByLabel('生产集群 允许的 Namespace').fill('app-web, staging-*');
+  await page.getByRole('button', { name: '保存策略' }).click();
+  await expect.poll(() => page.evaluate(() => (window as any).__k8sState.saved)).toMatchObject({
+    pluginId: 'com.orbit.k8s',
+    targetId: 'cls-prod',
+    enabled: true,
+    accessMode: 'write_with_approval',
+    allowedScopes: ['app-web', 'staging-*'],
+    deniedReadResources: ['secret'],
+  });
+});

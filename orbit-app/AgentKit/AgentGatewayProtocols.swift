@@ -5,6 +5,13 @@ public protocol AgentGatewayCalling {
     func approvalStatus(requestId: String) throws -> AgentApprovalStatus
     func call(tool: String, args: AgentJSONValue, session: AgentSessionCredential) throws -> AgentJSONValue
     func revoke(_ session: AgentSessionCredential) throws
+    func listTools() throws -> [MCPToolDefinition]
+}
+
+public extension AgentGatewayCalling {
+    func listTools() throws -> [MCPToolDefinition] {
+        []
+    }
 }
 
 public struct AgentExecRequest: Sendable {
@@ -78,19 +85,25 @@ public struct AgentWriteRequest: Sendable {
     public var serverId: String
     public var serverName: String
     public var command: String
+    public var highRisk: Bool
+    public var targetLabel: String?
 
     public init(
         requestId: String,
         agentName: String,
         serverId: String,
         serverName: String,
-        command: String
+        command: String,
+        highRisk: Bool = false,
+        targetLabel: String? = nil
     ) {
         self.requestId = requestId
         self.agentName = agentName
         self.serverId = serverId
         self.serverName = serverName
         self.command = command
+        self.highRisk = highRisk
+        self.targetLabel = targetLabel
     }
 }
 

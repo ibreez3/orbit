@@ -104,6 +104,19 @@ final class AgentMCPTests: XCTestCase {
         XCTAssertEqual(client.helloCount, 2)
     }
 
+    func testToolsListMergesDynamicPluginToolsWithoutDuplicates() {
+        let client = FakeGatewayClient()
+        client.dynamicTools = [
+            MCPToolDefinition(name: "orbit_k8s_get", description: "Get K8s resource", inputSchema: .object(["type": .string("object")])),
+            MCPToolDefinition(name: AgentToolName.listServers, description: "dup", inputSchema: .object(["type": .string("object")]))
+        ]
+        let core = MCPBridgeCore(client: client)
+        let response = core.handle(MCPRequest(jsonrpc: "2.0", id: .string("dyn"), method: "tools/list", params: nil))
+        let names = toolNames(response)
+        XCTAssertTrue(names.contains("orbit_k8s_get"))
+        XCTAssertEqual(names.filter { $0 == AgentToolName.listServers }.count, 1)
+    }
+
     private func toolNames(_ response: MCPResponse?) -> [String] {
         guard case .object(let result)? = response?.result,
               case .array(let tools)? = result["tools"] else {
@@ -128,6 +141,7 @@ final class AgentMCPTests: XCTestCase {
 
 final class FakeGatewayClient: AgentGatewayCalling {
     var admission: AgentAdmissionResult
+    var dynamicTools: [MCPToolDefinition] = []
     private(set) var callCount = 0
     private(set) var lastTool: String?
     private(set) var lastArgs: AgentJSONValue?
@@ -176,6 +190,10 @@ final class FakeGatewayClient: AgentGatewayCalling {
         default:
             return .object(["servers": .array([])])
         }
+    }
+
+    func listTools() throws -> [MCPToolDefinition] {
+        dynamicTools
     }
 
     func revoke(_ session: AgentSessionCredential) throws {}

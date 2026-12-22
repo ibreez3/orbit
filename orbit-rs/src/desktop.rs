@@ -64,6 +64,13 @@ impl DesktopCore {
             .load(std::sync::atomic::Ordering::Relaxed)
     }
 
+    pub fn plugin_agent_request(&self, action: &str, args: Value) -> Result<Value> {
+        let redact = self.agent_redact_secrets();
+        self.app
+            .plugins
+            .handle_agent_request(&self.app.db, &self.app.pool, redact, action, args)
+    }
+
     pub fn start_job(&self, server_id: &str, command: String, timeout_ms: u32, max_bytes: usize) -> Result<Arc<crate::agent::AgentJob>> {
         if command.trim().is_empty() || command.len() > 64 * 1024 { anyhow::bail!("命令为空或过长"); }
         let server = self.app.db.get_server(server_id)?;
@@ -574,6 +581,14 @@ impl DesktopCore {
                 return Ok(serde_json::to_value(
                     self.app.plugins.remove_registry_source(&self.app.db, url)?,
                 )?);
+            }
+            "plugins.agent_overview"
+            | "plugins.agent_save_policy"
+            | "plugins.agent_is_target_exposed"
+            | "plugins.agent_mcp_tools"
+            | "plugins.agent_evaluate_call"
+            | "plugins.agent_execute_call" => {
+                return self.plugin_agent_request(action, args);
             }
             "sync.prepare_pull" => {
                 let cfg: crate::sync::providers::SyncEndpointConfig =

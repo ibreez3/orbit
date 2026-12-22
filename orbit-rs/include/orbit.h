@@ -9,6 +9,8 @@
 #include <stdint.h>
 #include <stdlib.h>
 
+#define MAX_PLUGIN_MCP_OUTPUT_BYTES (256 * 1024)
+
 #define DEFAULT_MAX_TEXT_FILE_BYTES ((2 * 1024) * 1024)
 
 #define ENVELOPE_SCHEMA_VERSION 1
@@ -249,6 +251,8 @@ ORBIT_API int32_t orbit_plugins_install_local(struct OrbitApp *app, const char *
 ORBIT_API int32_t orbit_plugins_add_registry(struct OrbitApp *app, const char *name, const char *url, char **out_json);
 
 ORBIT_API int32_t orbit_plugins_remove_registry(struct OrbitApp *app, const char *url, char **out_json);
+
+ORBIT_API int32_t orbit_plugins_agent_request(struct OrbitApp *app, const char *action, const char *args_json, char **out_json);
 
 ORBIT_API void orbit_free_string(char *s);
 

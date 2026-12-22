@@ -129,4 +129,36 @@ final class AgentCommandGuardTests: XCTestCase {
             return XCTFail("declared write must require grant")
         }
     }
+
+    func testKubectlHelmAndCrictlGuards() {
+        let allowed = [
+            "kubectl get pods -n app-web",
+            "kubectl describe deployment api -n app-web",
+            "kubectl logs pod-1 -n app-web --tail=50",
+            "kubectl rollout status deployment/api -n app-web",
+            "helm list -A",
+            "crictl ps"
+        ]
+        for command in allowed {
+            XCTAssertEqual(AgentCommandGuard.evaluate(command: command, declaredMode: .read), .allowRead, command)
+        }
+        let blocked = [
+            "kubectl get secret db-pass -n app-web",
+            "kubectl get po,sec -n app-web",
+            "kubectl get v1/Secret -n app-web",
+            "kubectl apply -f deploy.yaml",
+            "kubectl delete pod web-0 -n app-web",
+            "kubectl exec -it web-0 -n app-web -- sh",
+            "kubectl rollout restart deployment/api -n app-web",
+            "kubectl --raw /api/v1/secrets",
+            "helm get values my-release",
+            "helm upgrade my-release ./chart",
+            "crictl rm container-1"
+        ]
+        for command in blocked {
+            guard case .requireWrite = AgentCommandGuard.evaluate(command: command, declaredMode: .read) else {
+                return XCTFail("expected write for \(command)")
+            }
+        }
+    }
 }

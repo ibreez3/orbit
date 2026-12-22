@@ -92,6 +92,14 @@ contributes:
       tags: ["aliyun", "metadata"]
 ```
 
+### 3.1 AI Policy & Dynamic MCP Schema (`contributes.aiPolicy` / `contributes.aiTools`)
+
+Backward-compatible optional fields under `orbit.plugin/v1`:
+
+- `contributes.aiPolicy`: declares `targetLabel`, `scopeLabel`, `supportsTargets`, `supportsScopeAllowlist`, `supportsResourceDenylist`, `defaultAllowedScopes`, `defaultDeniedScopes`, `defaultDeniedReadResources`, `defaultDeniedWriteResources`, `defaultDisabledTools`.
+- `contributes.aiTools[]`: supports `mcpName`, `title`, `description`, `mode` (`read | write | high_risk`), `defaultEnabled`, `inputSchema` (JSON Schema), and `policyBindings` (`isListTargets`, `targetParam`, `scopeParam`, `allScopesParam`, `requiresScope`, `clusterScoped`, `resourceKindParam`, `fixedResourceKind`, `manifestParam`, `actionParam`, `readActions`).
+- Hosts merge exposed plugin tools dynamically via `list_tools` into `tools/list`, hiding disabled tools and enforcing target exposure, namespace allow/denylist, access mode tiering, resource alias normalization, and multi-document YAML inspection before invoking `ai.invokeTool`.
+
 ## 4. JSON-RPC 2.0 Wire Protocol (stdio NDJSON)
 
 Every message is a single UTF-8 JSON line terminated by `\n`.
@@ -120,13 +128,15 @@ Plugin responds:
   - `openPath`: Absolute path to a regular file inside the plugin's isolated `dataDir` (`ORBIT_PLUGIN_DATA_DIR`, i.e., `<pluginsDir>/.data/<pluginId>/`). Hosts reject and strip any path outside `dataDir` (or symlinks resolving outside it) and emit an error toast.
 - `command.execute`: Invoked from the command palette (`Cmd+K`).
 - `sftp.action`: Invoked from SFTP context actions.
-- `ai.invokeTool`: Invoked by Orbit AI Agent for read-only cloud/platform diagnostics.
+- `ai.listTargets`: Returns `{ "targets": [{ "id", "name", "mode?", "subtitle?", "serverId?", "knownScopes": [...] }] }` so Orbit hosts can render per-target AI Agent policy controls.
+- `ai.invokeTool`: Invoked by Orbit AI Agent after passing the host 6-gate policy engine. Receives `{ "toolId", "mcpName", "arguments", "policyContext" }`; host enforces output truncation (`256 KiB`) and `redact_text` redaction.
 
 ### 4.3 Plugin -> Host Callbacks
 
 While handling any request, a plugin may send JSON-RPC requests back to the host on `stdout` and read the host response on `stdin`:
 
 - `host.secrets.get`: `{ "key": "accessKeySecret" }` — returns `{ "value": "..." }` strictly scoped to this plugin's encrypted Vault namespace.
+- `host.secrets.set` / `host.secrets.delete`: `{ "key": "...", "value": "..." }` — stores or deletes encrypted secrets strictly within this plugin's Vault namespace (empty `value` deletes the key).
 - `host.storage.get` / `host.storage.set`: Plugin-scoped KV persistence.
 - `host.servers.list`: `{}` — requires `servers.read` permission; returns `{ "servers": [{ "id", "name", "host", "port", "username", "groupName" }] }` without any password, private key, or passphrase fields.
 - `host.sftp.upload`: `{ "serverId": "...", "localPath": "...", "remotePath": "...", "overwrite"?: true }` — requires `sftp.transfer` permission; `localPath` must be an absolute path to an existing regular file, `remotePath` must start with `/` without NUL/newlines. Returns `{ "ok": true, "bytes": N }`.

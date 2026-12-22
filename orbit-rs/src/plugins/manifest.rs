@@ -130,11 +130,46 @@ pub struct PluginContributes {
     #[serde(default)]
     pub sftp_actions: Vec<PluginSftpActionContribution>,
     #[serde(default)]
+    pub ai_policy: Option<PluginAIPolicySpec>,
+    #[serde(default)]
     pub ai_tools: Vec<PluginAIToolContribution>,
     #[serde(default)]
     pub highlights: Vec<PluginHighlightRule>,
     #[serde(default)]
     pub snippets: Vec<PluginSnippetItem>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginAIPolicySpec {
+    #[serde(default = "default_target_label")]
+    pub target_label: String,
+    #[serde(default = "default_scope_label")]
+    pub scope_label: String,
+    #[serde(default)]
+    pub supports_targets: bool,
+    #[serde(default)]
+    pub supports_scope_allowlist: bool,
+    #[serde(default)]
+    pub supports_resource_denylist: bool,
+    #[serde(default)]
+    pub default_allowed_scopes: Vec<String>,
+    #[serde(default)]
+    pub default_denied_scopes: Vec<String>,
+    #[serde(default)]
+    pub default_denied_read_resources: Vec<String>,
+    #[serde(default)]
+    pub default_denied_write_resources: Vec<String>,
+    #[serde(default)]
+    pub default_disabled_tools: Vec<String>,
+}
+
+fn default_target_label() -> String {
+    "目标".to_string()
+}
+
+fn default_scope_label() -> String {
+    "作用域".to_string()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -205,13 +240,78 @@ fn default_sftp_target() -> String {
     "both".to_string()
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginAIToolPolicyBindings {
+    #[serde(default)]
+    pub is_list_targets: bool,
+    #[serde(default)]
+    pub target_param: Option<String>,
+    #[serde(default)]
+    pub scope_param: Option<String>,
+    #[serde(default)]
+    pub all_scopes_param: Option<String>,
+    #[serde(default)]
+    pub requires_scope: bool,
+    #[serde(default)]
+    pub cluster_scoped: bool,
+    #[serde(default)]
+    pub resource_kind_param: Option<String>,
+    #[serde(default)]
+    pub fixed_resource_kind: Option<String>,
+    #[serde(default)]
+    pub manifest_param: Option<String>,
+    #[serde(default)]
+    pub action_param: Option<String>,
+    #[serde(default)]
+    pub read_actions: Vec<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginAIToolContribution {
     pub id: String,
+    #[serde(default)]
+    pub mcp_name: Option<String>,
+    #[serde(default)]
+    pub title: Option<String>,
     pub description: String,
     #[serde(default = "default_risk")]
     pub mode: String,
+    #[serde(default)]
+    pub default_enabled: Option<bool>,
+    #[serde(default)]
+    pub input_schema: Option<Value>,
+    #[serde(default)]
+    pub policy_bindings: PluginAIToolPolicyBindings,
+}
+
+impl PluginAIToolContribution {
+    pub fn effective_mcp_name(&self) -> String {
+        if let Some(name) = self.mcp_name.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            return name.to_string();
+        }
+        let sanitized: String = self
+            .id
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '_' })
+            .collect();
+        format!("orbit_plugin_{}", sanitized.to_lowercase())
+    }
+
+    pub fn is_default_enabled(&self, ai_policy: Option<&PluginAIPolicySpec>) -> bool {
+        let mcp = self.effective_mcp_name();
+        if let Some(policy) = ai_policy {
+            if policy
+                .default_disabled_tools
+                .iter()
+                .any(|item| item == &self.id || item == &mcp)
+            {
+                return false;
+            }
+        }
+        self.default_enabled.unwrap_or_else(|| self.mode != "high_risk")
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -282,6 +382,16 @@ impl PluginManifest {
                 }
             }
             other => bail!("不支持的 runtime.type: {}", other),
+        }
+        let mut seen_mcp_names = std::collections::HashSet::new();
+        for tool in &self.contributes.ai_tools {
+            if !matches!(tool.mode.as_str(), "read" | "write" | "high_risk") {
+                bail!("aiTools.mode 无效: {} ({})", tool.mode, tool.id);
+            }
+            let mcp = tool.effective_mcp_name();
+            if !seen_mcp_names.insert(mcp.clone()) {
+                bail!("aiTools 存在重复的 MCP 工具名: {}", mcp);
+            }
         }
         Ok(())
     }
