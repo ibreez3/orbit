@@ -79,17 +79,6 @@ enum JSONValue: Codable, Equatable {
 struct PluginCatalogResponse: Codable, Equatable {
     let pluginsDir: String
     let installed: [InstalledPluginView]
-    let templates: [PluginTemplateSummary]
-}
-
-struct PluginTemplateSummary: Codable, Identifiable, Equatable {
-    let id: String
-    let name: String
-    let category: String
-    let runtimeType: String
-    let description: String
-    let icon: String
-    let installed: Bool
 }
 
 struct InstalledPluginView: Codable, Identifiable, Equatable {

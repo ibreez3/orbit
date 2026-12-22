@@ -3258,30 +3258,6 @@ pub extern "C" fn orbit_plugins_save_config(
 }
 
 #[no_mangle]
-pub extern "C" fn orbit_plugins_install_template(
-    app: *mut OrbitApp,
-    template_id: *const c_char,
-    out_json: *mut *mut c_char,
-) -> i32 {
-    if app.is_null() || template_id.is_null() || out_json.is_null() {
-        return -1;
-    }
-    let app = unsafe { &*app };
-    app.clear_error();
-    let Ok(tid) = cstr_to_str(template_id, "template_id") else {
-        app.set_error("无效的 template_id");
-        return -1;
-    };
-    match app.plugins.install_template(&app.db, tid) {
-        Ok(catalog) => write_json_out(out_json, &catalog),
-        Err(err) => {
-            app.set_error(err.to_string());
-            -1
-        }
-    }
-}
-
-#[no_mangle]
 pub extern "C" fn orbit_plugins_uninstall(
     app: *mut OrbitApp,
     plugin_id: *const c_char,

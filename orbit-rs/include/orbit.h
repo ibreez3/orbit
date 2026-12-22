@@ -232,8 +232,6 @@ ORBIT_API int32_t orbit_plugins_set_state(struct OrbitApp *app, const char *plug
 
 ORBIT_API int32_t orbit_plugins_save_config(struct OrbitApp *app, const char *plugin_id, const char *config_json, const char *secrets_json, char **out_json);
 
-ORBIT_API int32_t orbit_plugins_install_template(struct OrbitApp *app, const char *template_id, char **out_json);
-
 ORBIT_API int32_t orbit_plugins_uninstall(struct OrbitApp *app, const char *plugin_id, char **out_json);
 
 ORBIT_API int32_t orbit_plugins_call(struct OrbitApp *app, const char *plugin_id, const char *method, const char *params_json, char **out_json);

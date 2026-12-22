@@ -189,19 +189,6 @@ struct PluginSettingsPane: View {
                     .foregroundStyle(.tertiary)
                     .padding(14)
             }
-
-            Divider().padding(.top, 4)
-
-            DisclosureGroup("离线内置模板兜底 (\(catalog?.templates.count ?? 0))") {
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-                    ForEach(catalog?.templates ?? []) { tpl in
-                        templateCard(tpl)
-                    }
-                }
-                .padding(.top, 8)
-            }
-            .font(.system(size: 12, weight: .medium))
-            .foregroundStyle(.secondary)
         }
     }
 
@@ -442,52 +429,6 @@ struct PluginSettingsPane: View {
         .background(Color.primary.opacity(0.035))
         .clipShape(RoundedRectangle(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10).stroke(item.updateAvailable ? Color.orange.opacity(0.45) : Color.primary.opacity(0.08), lineWidth: 1))
-    }
-
-    private func templateCard(_ tpl: PluginTemplateSummary) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Image(systemName: safeSymbol(tpl.icon))
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(Color.accentColor)
-                    .frame(width: 28, height: 28)
-                    .background(Color.accentColor.opacity(0.12))
-                    .clipShape(RoundedRectangle(cornerRadius: 7))
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(tpl.name)
-                        .font(.system(size: 12.5, weight: .semibold))
-                    Text("\(tpl.category) · \(tpl.runtimeType == "process" ? "L2 JSON-RPC" : "L1 声明式")")
-                        .font(.system(size: 10))
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-            }
-
-            Text(tpl.description)
-                .font(.system(size: 11.5))
-                .foregroundStyle(.secondary)
-                .lineLimit(3)
-                .fixedSize(horizontal: false, vertical: true)
-
-            Spacer(minLength: 2)
-
-            HStack {
-                Text(tpl.id)
-                    .font(.system(size: 10, design: .monospaced))
-                    .foregroundStyle(.tertiary)
-                Spacer()
-                Button(tpl.installed ? "已安装（重装）" : "一键安装") {
-                    installTemplate(tpl.id)
-                }
-                .controlSize(.small)
-                .buttonStyle(.borderedProminent)
-                .disabled(busyPluginId == tpl.id)
-            }
-        }
-        .padding(12)
-        .background(Color.primary.opacity(0.035))
-        .clipShape(RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.primary.opacity(0.08), lineWidth: 1))
     }
 
     private func installedPluginCard(_ plugin: InstalledPluginView) -> some View {
@@ -747,24 +688,6 @@ struct PluginSettingsPane: View {
 
     private func safeSymbol(_ name: String) -> String {
         NSImage(systemSymbolName: name, accessibilityDescription: nil) != nil ? name : "puzzlepiece.extension"
-    }
-
-    private func installTemplate(_ templateId: String) {
-        busyPluginId = templateId
-        Task {
-            do {
-                try await appState.installPluginTemplate(templateId)
-                await MainActor.run {
-                    statusBanner = (false, "插件 \(templateId) 安装成功")
-                    busyPluginId = nil
-                }
-            } catch {
-                await MainActor.run {
-                    statusBanner = (true, error.localizedDescription)
-                    busyPluginId = nil
-                }
-            }
-        }
     }
 
     private func uninstallPlugin(_ pluginId: String) {

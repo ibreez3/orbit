@@ -28,7 +28,7 @@ Hostwren is designed for developers and operators who work with many servers eve
 
 - **Native, not Electron** — a SwiftUI/AppKit macOS app and Tauri Windows client sharing a unified Rust core.
 - **One workspace for daily operations** — terminal tabs and split panes, SFTP with directory cache & packed transfers, 4-tab monitoring, database queries, multi-session broadcast & batch execution, dynamic snippets, jump hosts, and `-L/-R/-D` port forwarding.
-- **Cross-platform plugin system & online marketplace (OPP v1.0)** — install verified plugins from [ibreez3/orbit-plugins](https://github.com/ibreez3/orbit-plugins) (Docker workbench, Aliyun ECS, Tencent CVM, Log Pack), import custom plugins from GitHub/URL/local folders, or connect private enterprise registries.
+- **Cross-platform plugin system & online marketplace (OPP v1.0)** — install verified plugins from [ibreez3/orbit-plugins](https://github.com/ibreez3/orbit-plugins) (Docker workbench, Aliyun ECS, Tencent CVM, JMeter, Log Pack), import custom plugins from GitHub/URL/local folders, or connect private enterprise registries.
 - **AI under your control** — a streaming terminal AI Agent with 3-tier execution policies (`Ask` / `Auto-Approve Read-Only` / `Full Auto`), formatted Markdown/code cards, plus an opt-in MCP/CLI gateway through Hostwren's approval and audit layer.
 - **Credentials stay local** — passwords, private keys, and per-plugin Vault secrets are encrypted locally with AES-256-GCM and are never handed to AI agents.
 

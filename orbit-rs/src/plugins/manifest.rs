@@ -248,18 +248,6 @@ pub struct InstalledPluginView {
     pub load_error: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PluginTemplateSummary {
-    pub id: String,
-    pub name: String,
-    pub category: String,
-    pub runtime_type: String,
-    pub description: String,
-    pub icon: String,
-    pub installed: bool,
-}
-
 impl PluginManifest {
     pub fn validate(&self) -> Result<()> {
         if self.api_version != "orbit.plugin/v1" {
