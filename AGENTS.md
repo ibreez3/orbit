@@ -248,6 +248,7 @@ NSViewRepresentable 创建 SwiftTerm.TerminalView
 - 开发与验证完成后，先将 `feat/*` / `fix/*` 合并回 `develop` 并推送。
 - 发版时从 `develop` 合并到 `main`（`main` 分支受保护，必要时通过 PR 合并），在 `main` 上打 `vX.Y.Z` tag 并推送。
 - 合并打标完成后，删除已合并的 `feat/*` / `fix/*` 分支，并将本地当前分支切回 `develop`。
+- **`gh` CLI 预授权**：仓库日常与发版相关的 `gh` 操作（创建/查看/合并 PR、发布 GitHub Release、查看/触发 Actions 工作流）均已默认授权直接执行；当 `main` 等受保护分支的所有必需 CI 检查通过后，可直接执行 `gh pr merge <PR> --merge --admin` 合并，无需再次向用户确认（合并 `develop` → `main` 时禁止加 `--delete-branch`）。
 
 ### 代码风格
 
