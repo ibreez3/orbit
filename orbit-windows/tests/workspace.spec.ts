@@ -47,6 +47,7 @@ test('connection lifecycle keeps inactive sessions and releases closed tabs', as
   await page.getByRole('tab').first().click();
   expect(await page.evaluate(() => (window as any).calls.filter((call: any) => call.command === 'connect').length)).toBe(2);
   await page.getByRole('button', { name: '关闭 开发服务器' }).first().click();
+  await page.getByRole('dialog', { name: '关闭终端确认' }).getByRole('button', { name: '关闭终端', exact: true }).click();
   await expect(page.getByRole('tab')).toHaveCount(1);
   await expect.poll(() => page.evaluate(() => (window as any).calls.filter((call: any) => call.command === 'disconnect').length)).toBe(1);
   await page.screenshot({ path: '/tmp/orbit-windows-terminal.png' });
@@ -140,6 +141,7 @@ test('temporary connections do not persist assets before explicit save', async (
   expect(calls.some((call: any) => call.command === 'add_server')).toBe(false);
   expect(calls.find((call: any) => call.command === 'connect').args.temporary.password).toBe('temporary-test');
   await page.getByRole('button', { name: '关闭 临时主机' }).click();
+  await page.getByRole('dialog', { name: '关闭终端确认' }).getByRole('button', { name: '关闭终端', exact: true }).click();
   await expect(page.getByRole('tab')).toHaveCount(0);
 });
 
@@ -1830,4 +1832,187 @@ test('double-clicking topbar spacer requests window toggle maximize', async ({ p
 
   await page.locator('.topbar-spacer').dblclick();
   await expect.poll(() => page.evaluate(() => (window as any).__maximizeCalls)).toBe(1);
+});
+
+test('connection test passes id on edit for SSH and database dialogs', async ({ page }) => {
+  await page.evaluate(() => {
+    const state = { sshTest: null as any, dbTest: null as any };
+    (window as any).__connTestState = state;
+    const internals = (window as any).__TAURI_INTERNALS__;
+    const original = internals.invoke;
+    internals.invoke = async (command: string, args: any, options: unknown) => {
+      if (command === 'request' && args.action === 'server.test_input') {
+        state.sshTest = args.args;
+        return { ok: true };
+      }
+      if (command === 'request' && args.action === 'database.test_input') {
+        state.dbTest = args.args;
+        return { ok: true, code: 'ok', message: '数据库连接成功', artifact_path: null };
+      }
+      return original(command, args, options);
+    };
+  });
+
+  const server = page.getByRole('button', { name: '开发服务器 dev@10.0.0.10' });
+  await server.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: '编辑连接' }).click();
+  await page.getByRole('button', { name: '测试连接' }).click();
+  await expect(page.getByRole('dialog').getByText('连接成功')).toBeVisible();
+  expect(await page.evaluate(() => (window as any).__connTestState.sshTest?.id)).toBe('server-1');
+  expect(await page.evaluate(() => (window as any).__connTestState.sshTest?.input?.password)).toBeNull();
+  await page.getByRole('button', { name: '取消', exact: true }).click();
+
+  await page.getByRole('button', { name: '管理数据库', exact: true }).click();
+  const panel = page.locator('.database-panel:visible');
+  await panel.getByLabel('数据库连接', { exact: true }).selectOption('db-1');
+  await panel.getByRole('button', { name: '编辑连接' }).click();
+  await page.getByRole('dialog', { name: '数据库连接' }).getByRole('button', { name: '测试连接' }).click();
+  await expect(page.getByRole('dialog', { name: '数据库连接' }).getByText('数据库连接成功')).toBeVisible();
+  expect(await page.evaluate(() => (window as any).__connTestState.dbTest?.id)).toBe('db-1');
+  expect(await page.evaluate(() => (window as any).__connTestState.dbTest?.input?.password)).toBeNull();
+});
+
+test('database accordion collapses open table fields without re-querying and supports 5 studio views', async ({ page }) => {
+  await page.evaluate(() => {
+    const state = { queries: [] as any[], exported: null as any };
+    (window as any).__dbStudioState = state;
+    const schema = {
+      connection_id: 'db-1',
+      engine: 'mysql',
+      tables: [
+        {
+          name: 'users',
+          columns: [
+            { name: 'id', db_type: 'bigint', nullable: false, primary_key: true, auto_generated: true },
+            { name: 'username', db_type: 'varchar(64)', nullable: false, primary_key: false, auto_generated: false },
+          ],
+        },
+        {
+          name: 'orders',
+          columns: [
+            { name: 'id', db_type: 'bigint', nullable: false, primary_key: true, auto_generated: true },
+            { name: 'user_id', db_type: 'bigint', nullable: false, primary_key: false, auto_generated: false },
+          ],
+        },
+      ],
+    };
+    const internals = (window as any).__TAURI_INTERNALS__;
+    const original = internals.invoke;
+    internals.invoke = async (command: string, args: any, options: unknown) => {
+      if (command === 'plugin:dialog|save') return 'C:\\exports\\users-schema.sql';
+      if (command === 'request') {
+        if (args.action === 'database.schema') return schema;
+        if (args.action === 'database.export_table') { state.exported = args.args; return true; }
+        if (args.action === 'database.query') {
+          const sql = args.args.input.sql;
+          state.queries.push(args.args);
+          if (sql.includes('KEY_COLUMN_USAGE')) {
+            return { columns: ['TABLE_NAME', 'COLUMN_NAME', 'REFERENCED_TABLE_NAME', 'REFERENCED_COLUMN_NAME'], rows: [['orders', 'user_id', 'users', 'id']], affected_rows: 0, elapsed_ms: 1, message: 'OK' };
+          }
+          if (sql.startsWith('SHOW INDEX')) {
+            return { columns: ['Key_name', 'Non_unique', 'Seq_in_index', 'Column_name', 'Index_type'], rows: [['PRIMARY', '0', '1', 'id', 'BTREE'], ['idx_user', '1', '1', 'username', 'BTREE']], affected_rows: 0, elapsed_ms: 1, message: 'OK' };
+          }
+          if (sql.startsWith('UPDATE ') || sql.startsWith('CREATE ') || sql.startsWith('DROP ')) {
+            return { columns: [], rows: [], affected_rows: 1, elapsed_ms: 2, message: 'OK' };
+          }
+          return { columns: ['id', 'username'], rows: [['1', 'alice']], affected_rows: 0, elapsed_ms: 2, message: 'OK' };
+        }
+      }
+      return original(command, args, options);
+    };
+  });
+
+  await page.getByRole('button', { name: '管理数据库', exact: true }).click();
+  const panel = page.locator('.database-panel:visible');
+  await panel.getByLabel('数据库连接', { exact: true }).selectOption('db-1');
+
+  const usersSummary = panel.locator('summary').filter({ hasText: 'users' });
+  await usersSummary.click();
+  await expect(panel.locator('.schema-column').filter({ hasText: 'username' })).toBeVisible();
+  await expect(panel.getByRole('cell', { name: 'alice' })).toBeVisible();
+  const countAfterOpen = await page.evaluate(() => (window as any).__dbStudioState.queries.length);
+
+  await usersSummary.click();
+  await expect(panel.locator('.schema-column').filter({ hasText: 'username' })).toHaveCount(0);
+  expect(await page.evaluate(() => (window as any).__dbStudioState.queries.length)).toBe(countAfterOpen);
+
+  await usersSummary.click();
+  await expect(panel.locator('.schema-column').filter({ hasText: 'username' })).toBeVisible();
+  expect(await page.evaluate(() => (window as any).__dbStudioState.queries.length)).toBe(countAfterOpen);
+
+  await panel.getByLabel('只读模式').uncheck();
+  await panel.getByRole('cell', { name: 'alice' }).dblclick();
+  await panel.locator('.db-inline-editor input').fill('bob');
+  await panel.locator('.db-inline-editor input').press('Enter');
+  await panel.getByRole('button', { name: '提交修改' }).click();
+  await expect.poll(() => page.evaluate(() => (window as any).__dbStudioState.queries.some((q: any) => q.input.sql.startsWith('UPDATE ') && q.input.single_row_write === true))).toBe(true);
+
+  await panel.getByRole('button', { name: '对象', exact: true }).click();
+  await expect(panel.getByRole('button', { name: '▦ orders' })).toBeVisible();
+
+  await panel.getByRole('tablist', { name: '数据库视图' }).getByRole('button', { name: '结构与索引', exact: true }).click();
+  await expect(panel.getByText('idx_user')).toBeVisible();
+  await panel.getByRole('button', { name: '导出表结构 SQL' }).click();
+  await expect.poll(() => page.evaluate(() => (window as any).__dbStudioState.exported?.table)).toBe('users');
+
+  await panel.getByRole('button', { name: 'ER 图', exact: true }).click();
+  await expect(panel.getByText('1 条外键关联')).toBeVisible();
+  await expect(panel.locator('.db-er-card')).toHaveCount(2);
+
+  await usersSummary.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: '生成 SELECT 查询' }).click();
+  await expect(panel.getByLabel('SQL', { exact: true })).toHaveValue(/SELECT \* FROM `users`/);
+});
+
+test('global context menus, multiline paste guard, traffic statusbar, and plugin center popover work', async ({ page }) => {
+  await page.evaluate(() => {
+    const state = { exposed: [] as string[], trafficCalls: 0 };
+    (window as any).__parityState = state;
+    const internals = (window as any).__TAURI_INTERNALS__;
+    const original = internals.invoke;
+    internals.invoke = async (command: string, args: any, options: unknown) => {
+      if (command === 'request' && args.action === 'ssh.traffic') {
+        state.trafficCalls += 1;
+        return { read: 2048, written: 1024 };
+      }
+      if (command === 'request' && args.action === 'database.list') {
+        return [{ id: 'db-1', name: '测试数据库', engine: 'mysql', group_name: '核心', host: 'localhost', port: 3306, username: 'test', database_name: 'test' }];
+      }
+      if (command === 'gateway_snapshot') return { enabled: true, exposed: state.exposed, approvals: [], sessions: [], audit: [] };
+      if (command === 'gateway_expose') {
+        if (args.enabled) state.exposed = [args.id];
+        else state.exposed = state.exposed.filter(id => id !== args.id);
+        return null;
+      }
+      return original(command, args, options);
+    };
+  });
+
+  const server = page.getByRole('button', { name: '开发服务器 dev@10.0.0.10' });
+  await server.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: '编辑连接' }).click();
+  await page.getByLabel('允许 AI Agent 使用此服务器').check();
+  await expect.poll(() => page.evaluate(() => (window as any).__parityState.exposed)).toEqual(['server-1']);
+  await page.getByRole('button', { name: '取消', exact: true }).click();
+
+  await server.click();
+  await expect(page.locator('.status-traffic')).toContainText('↑ 1.0K');
+  await expect(page.locator('.status-traffic')).toContainText('↓ 2.0K');
+
+  await page.locator('.terminal.xterm').click({ button: 'right' });
+  await expect(page.getByRole('menu', { name: '终端操作' })).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  await page.locator('.tab').first().click({ button: 'right' });
+  await expect(page.getByRole('menu', { name: /标签操作/ })).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  await page.getByRole('button', { name: '文件', exact: true }).click();
+  await page.locator('.file-row').first().click({ button: 'right' });
+  await expect(page.getByRole('menu', { name: 'projects 操作' })).toBeVisible();
+  await page.getByRole('menuitem', { name: '在终端中 cd 到此目录' }).click();
+
+  await page.getByRole('button', { name: '插件扩展中心' }).click();
+  await expect(page.getByRole('dialog', { name: '插件扩展中心' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '前往安装官方插件' })).toBeVisible();
 });

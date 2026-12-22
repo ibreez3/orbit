@@ -75,6 +75,12 @@ impl DatabaseManager {
                 agent_query_result(result, redact_secrets)?
             }
             "database.query" => serde_json::to_value(Self::execute_in_database(db, pool, text("id")?, &serde_json::from_value(args["input"].clone())?, database_name)?)?,
+            "database.test_input" => {
+                let input: DatabaseConnectionInput = serde_json::from_value(args["input"].clone())?;
+                let connection = DatabaseStore::transient_connection(db, args["id"].as_str(), &input)?;
+                let install_sqlite = args["install_sqlite"].as_bool().unwrap_or(false);
+                serde_json::to_value(Self::test_connection_instance(db, pool, &connection, install_sqlite)?)?
+            }
             "database.export_table" => {
                 let c = scoped_connection(DatabaseStore::get_connection(db, text("id")?)?, database_name)?;
                 table_export::export(db, &c, text("namespace")?, text("table")?,
@@ -96,6 +102,15 @@ impl DatabaseManager {
         install_sqlite: bool,
     ) -> Result<DatabaseOperationResult> {
         let connection = DatabaseStore::get_connection(db, connection_id)?;
+        Self::test_connection_instance(db, pool, &connection, install_sqlite)
+    }
+
+    pub fn test_connection_instance(
+        db: &Database,
+        pool: &transport::SessionPool,
+        connection: &DatabaseConnection,
+        install_sqlite: bool,
+    ) -> Result<DatabaseOperationResult> {
         match connection.engine.as_str() {
             "remote_sqlite" => {
                 let server = db.get_server(&connection.ssh_server_id)?;

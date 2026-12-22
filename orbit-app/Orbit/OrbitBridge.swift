@@ -962,6 +962,13 @@ class OrbitBridge: SftpTransferClient {
         return try decodeDatabaseResponse(DatabaseOperationResult.self, rc: rc, outJson: outJson)
     }
 
+    func testDatabaseConnectionInputAsync(id: String?, input: DatabaseConnectionInput, installSqlite: Bool = false) async throws -> DatabaseOperationResult {
+        let encoded = try JSONSerialization.jsonObject(with: JSONEncoder().encode(input))
+        var args: [String: Any] = ["input": encoded, "install_sqlite": installSqlite]
+        if let id, !id.isEmpty { args["id"] = id }
+        return try await databaseRequestAsync("database.test_input", arguments: args, as: DatabaseOperationResult.self)
+    }
+
     func databaseRequestAsync<T: Decodable>(_ action: String, arguments: [String: Any], as type: T.Type) async throws -> T {
         let data = try JSONSerialization.data(withJSONObject: arguments)
         let json = String(decoding: data, as: UTF8.self)

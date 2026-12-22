@@ -17,6 +17,8 @@ struct DatabaseConnectionDialog: View {
     @State private var password: String = ""
     @State private var sqlitePath: String = ""
     @State private var sslMode: String = ""
+    @State private var testing: Bool = false
+    @State private var testStatus: (ok: Bool, message: String)? = nil
 
     private var editingConnection: DatabaseConnection? {
         appState.editingDatabaseConnection
@@ -27,6 +29,21 @@ struct DatabaseConnectionDialog: View {
             header
             Divider()
             formContent
+            if let testStatus {
+                HStack(spacing: 6) {
+                    Image(systemName: testStatus.ok ? "checkmark.circle.fill" : "xmark.octagon.fill")
+                    Text(testStatus.message)
+                        .lineLimit(3)
+                    Spacer(minLength: 0)
+                }
+                .font(.system(size: 12))
+                .foregroundStyle(testStatus.ok ? Color.green : Color.red)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background((testStatus.ok ? Color.green : Color.red).opacity(0.1))
+                .padding(.horizontal, 16)
+                .padding(.bottom, 8)
+            }
             Divider()
             footer
         }
@@ -148,6 +165,21 @@ struct DatabaseConnectionDialog: View {
 
     private var footer: some View {
         HStack(spacing: 10) {
+            Button(action: handleTest) {
+                HStack(spacing: 6) {
+                    if testing {
+                        ProgressView()
+                            .scaleEffect(0.6)
+                            .frame(width: 14, height: 14)
+                    } else {
+                        Image(systemName: "antenna.radiowaves.left.and.right")
+                    }
+                    Text(testing ? "测试中…" : "测试连接")
+                }
+            }
+            .disabled(!canSave || testing || inventoryState.databaseOperationLoading)
+            .accessibilityIdentifier("databaseTestButton")
+
             if inventoryState.databaseOperationLoading {
                 ProgressView()
                     .scaleEffect(0.7)
@@ -163,7 +195,7 @@ struct DatabaseConnectionDialog: View {
                 appState.saveDatabaseConnectionFromDialog(input)
             }
             .keyboardShortcut(.defaultAction)
-            .disabled(!canSave || inventoryState.databaseOperationLoading)
+            .disabled(!canSave || testing || inventoryState.databaseOperationLoading)
         }
         .padding(16)
     }
@@ -267,6 +299,28 @@ struct DatabaseConnectionDialog: View {
             }
         } else if !useSSHTunnel {
             sshServerId = ""
+        }
+    }
+
+    private func handleTest() {
+        guard canSave, !testing else { return }
+        testing = true
+        testStatus = nil
+        let targetId = editingConnection?.id
+        let payload = input
+        Task {
+            do {
+                let result = try await appState.bridge.testDatabaseConnectionInputAsync(id: targetId, input: payload, installSqlite: false)
+                await MainActor.run {
+                    testStatus = (result.ok, result.message.isEmpty ? (result.ok ? "连接成功" : "连接失败") : result.message)
+                    testing = false
+                }
+            } catch {
+                await MainActor.run {
+                    testStatus = (false, error.localizedDescription)
+                    testing = false
+                }
+            }
         }
     }
 

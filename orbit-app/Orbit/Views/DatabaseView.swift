@@ -16,6 +16,7 @@ struct DatabaseView: View {
     @State private var schemaRequestRevision = 0
     @State private var queryRequestRevision = 0
     @State private var selectedTable: String? = nil
+    @State private var expandedTable: String? = nil
     @State private var sqlText: String = ""
     @State private var tableSearchQuery: String = ""
     @State private var showRestoreSheet = false
@@ -138,9 +139,9 @@ struct DatabaseView: View {
                 List {
                     ForEach(filteredTables) { table in
                         Button {
-                            if panel == .structure { selectedTable = table.id } else { selectTable(table.id) }
+                            handleTableRowClick(table.id)
                         } label: {
-                            TableSchemaRow(table: table)
+                            TableSchemaRow(table: table, isExpanded: expandedTable == table.id)
                                 .contentShape(Rectangle())
                         }
                             .buttonStyle(.plain)
@@ -149,13 +150,13 @@ struct DatabaseView: View {
                                 Button("查看表数据") {
                                     selectTable(table.id)
                                 }
-                                Button("查看结构与索引") { selectedTable = table.id; panel = .structure }
+                                Button("查看结构与索引") { selectedTable = table.id; expandedTable = table.id; panel = .structure }
                                 Button("复制表名") {
                                     NSPasteboard.general.clearContents()
                                     NSPasteboard.general.setString(table.name, forType: .string)
                                 }
                             }
-                        if selectedTable == table.id {
+                        if expandedTable == table.id {
                             ForEach(table.columns) { column in
                                 HStack(spacing: 6) {
                                     Image(systemName: column.primary_key ? "key.fill" : "number")
@@ -503,9 +504,24 @@ struct DatabaseView: View {
         publishAIContext()
     }
 
+    private func handleTableRowClick(_ tableName: String) {
+        guard !gridLocked, !isExecuting else { return }
+        if selectedTable == tableName && (panel == .data || panel == .structure) {
+            expandedTable = expandedTable == tableName ? nil : tableName
+            return
+        }
+        expandedTable = tableName
+        if panel == .structure {
+            selectedTable = tableName
+        } else {
+            selectTable(tableName)
+        }
+    }
+
     private func selectTable(_ tableName: String) {
         guard !gridLocked, !isExecuting else { return }
         selectedTable = tableName
+        expandedTable = tableName
         panel = .data
     }
 
@@ -584,6 +600,7 @@ struct DatabaseView: View {
         panel = .objects
         gridLocked = false
         selectedTable = nil
+        expandedTable = nil
         queryResult = nil
         errorMessage = nil
     }
@@ -646,9 +663,15 @@ struct DatabaseView: View {
 
 private struct TableSchemaRow: View {
     let table: DatabaseTableSchema
+    var isExpanded: Bool = false
 
     var body: some View {
-        HStack(spacing: 7) {
+        HStack(spacing: 6) {
+            Image(systemName: "chevron.right")
+                .font(.system(size: 8, weight: .bold))
+                .foregroundStyle(.tertiary)
+                .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                .frame(width: 10)
             Image(systemName: "tablecells")
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
