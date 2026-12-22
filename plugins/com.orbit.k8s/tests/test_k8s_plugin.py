@@ -93,7 +93,7 @@ class TestK8sPlugin(unittest.TestCase):
             }
             with mock.patch.object(MOD, "load_clusters", return_value=[cluster]), \
                  mock.patch.object(MOD, "secret_get", return_value="test-token"), \
-                 mock.patch.object(MOD.shutil, "which", return_value=None):
+                 mock.patch.object(MOD, "resolve_kubectl_bin", return_value=None):
                 targets = MOD.handle_ai_list_targets()
                 self.assertEqual(len(targets["targets"]), 1)
                 self.assertEqual(targets["targets"][0]["id"], "cls-local")
@@ -249,6 +249,122 @@ class TestK8sPlugin(unittest.TestCase):
             self.assertEqual(hist["revisions"][1]["images"], ["img:v2"])
             yaml_out = MOD.run_rest_fallback({"id": "c1"}, ["get", "pod", "p1", "-n", "baas", "-o", "yaml"])
             self.assertIn("kind: Pod", yaml_out)
+
+    def test_multi_context_kubeconfig_and_name_after_server(self):
+        cert1 = "CERT-1"
+        key1 = "KEY-1"
+        cert2 = "CERT-2"
+        key2 = "KEY-2"
+        raw_kc = (
+            "apiVersion: v1\n"
+            "kind: Config\n"
+            "clusters:\n"
+            "  - cluster:\n"
+            "        server: https://10.1.101.85:6443\n"
+            "    name: kubernetes\n"
+            "  - cluster:\n"
+            "        server: https://127.0.0.1:26443\n"
+            "    name: orbstack\n"
+            "contexts:\n"
+            "  - context:\n"
+            "        cluster: kubernetes\n"
+            "        namespace: baas\n"
+            "        user: kubernetes-admin\n"
+            "    name: kubernetes-admin@kubernetes\n"
+            "  - context:\n"
+            "        cluster: orbstack\n"
+            "        user: orbstack\n"
+            "    name: orbstack\n"
+            "current-context: kubernetes-admin@kubernetes\n"
+            "users:\n"
+            "  - name: kubernetes-admin\n"
+            "    user:\n"
+            f"        client-certificate-data: {base64.b64encode(cert1.encode()).decode()}\n"
+            f"        client-key-data: {base64.b64encode(key1.encode()).decode()}\n"
+            "  - name: orbstack\n"
+            "    user:\n"
+            f"        client-certificate-data: {base64.b64encode(cert2.encode()).decode()}\n"
+            f"        client-key-data: {base64.b64encode(key2.encode()).decode()}\n"
+        )
+        parsed = MOD.parse_simple_kubeconfig(raw_kc)
+        self.assertEqual(parsed["apiServer"], "https://10.1.101.85:6443")
+        self.assertEqual(parsed["resolvedContext"], "kubernetes-admin@kubernetes")
+        self.assertEqual(parsed["defaultNamespace"], "baas")
+        self.assertEqual(parsed["clientCert"], cert1)
+        self.assertEqual(parsed["clientKey"], key1)
+
+        orb = MOD.parse_simple_kubeconfig(raw_kc, context_name="orbstack")
+        self.assertEqual(orb["apiServer"], "https://127.0.0.1:26443")
+        self.assertEqual(orb["resolvedContext"], "orbstack")
+        self.assertEqual(orb["clientCert"], cert2)
+
+        with self.assertRaises(ValueError):
+            MOD.parse_simple_kubeconfig(raw_kc, context_name="missing-ctx")
+
+    def test_resolve_kubectl_bin_gui_path_fallback(self):
+        with mock.patch.object(MOD.shutil, "which", return_value=None), \
+             mock.patch.object(MOD.os.path, "isfile", side_effect=lambda p: p == "/usr/local/bin/kubectl"), \
+             mock.patch.object(MOD.os, "access", return_value=True):
+            self.assertEqual(MOD.resolve_kubectl_bin({}), "/usr/local/bin/kubectl")
+
+    def test_switch_add_mode_and_save_cluster_file_modes(self):
+        store = {}
+        secrets = {}
+
+        def fake_get(key, default=None):
+            return store.get(key, default)
+
+        def fake_set(key, val):
+            store[key] = val
+
+        def fake_secret_set(key, val):
+            secrets[key] = val
+
+        def fake_secret_get(key):
+            return secrets.get(key)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            kc_path = os.path.join(tmp, "config.yaml")
+            with open(kc_path, "w", encoding="utf-8") as fh:
+                fh.write(
+                    "apiVersion: v1\nkind: Config\n"
+                    "clusters:\n- cluster:\n    server: https://10.1.101.85:6443\n  name: prod\n"
+                    "contexts:\n- context:\n    cluster: prod\n    namespace: baas\n    user: u1\n  name: prod-ctx\n"
+                    "current-context: prod-ctx\n"
+                    "users:\n- name: u1\n  user:\n    token: tok-123\n"
+                )
+            with mock.patch.object(MOD, "storage_get", side_effect=fake_get), \
+                 mock.patch.object(MOD, "storage_set", side_effect=fake_set), \
+                 mock.patch.object(MOD, "secret_set", side_effect=fake_secret_set), \
+                 mock.patch.object(MOD, "secret_get", side_effect=fake_secret_get), \
+                 mock.patch.object(MOD, "fetch_namespaces", return_value=["default", "baas"]), \
+                 mock.patch.object(MOD, "call_host", return_value={"servers": []}):
+                sw = MOD.handle_panel_action({"actionId": "switch_add_mode", "payload": {"mode": "local_kubeconfig"}})
+                form = [b for b in sw["panel"]["blocks"] if b.get("type") == "form"][-1]
+                self.assertIn("kubeconfigFile", [f["key"] for f in form["fields"]])
+
+                res1 = MOD.handle_panel_action({
+                    "actionId": "save_cluster",
+                    "payload": {"name": "local-kc", "kubeconfigFile": kc_path},
+                })
+                self.assertEqual(res1["toast"]["level"], "success")
+                c1 = store["clusters"][0]
+                self.assertEqual(c1["localAuthMode"], "kubeconfig_path")
+                self.assertEqual(c1["kubeconfigPath"], kc_path)
+                self.assertNotIn("apiServer", c1)
+                self.assertEqual(store["ui_state"]["namespace"], "baas")
+
+                MOD.handle_panel_action({"actionId": "switch_add_mode", "payload": {"mode": "local_inline"}})
+                res2 = MOD.handle_panel_action({
+                    "actionId": "save_cluster",
+                    "payload": {"name": "inline-kc", "kubeconfigFile": kc_path},
+                })
+                self.assertEqual(res2["toast"]["level"], "success")
+                c2 = store["clusters"][1]
+                self.assertEqual(c2["localAuthMode"], "inline_kubeconfig")
+                self.assertEqual(c2["resolvedApiServer"], "https://10.1.101.85:6443")
+                self.assertEqual(c2["resolvedContext"], "prod-ctx")
+                self.assertIn("tok-123", secrets[MOD.cluster_secret_key(c2["id"])])
 
 
 if __name__ == "__main__":

@@ -1,8 +1,8 @@
 apiVersion: orbit.plugin/v1
 id: com.orbit.k8s
 name: Kubernetes 集群与 AI 运维
-version: 1.0.0
-minOrbitVersion: 0.1.15
+version: 1.0.1
+minOrbitVersion: 0.1.16
 author: Orbit Official
 description: 支持借道 SSH 远端 kubectl 与本机 Kubeconfig / Vault Token 直连双模式管理 Kubernetes 集群，并向 AI Agent 提供四层能力边界受控的 MCP 工具
 homepage: https://github.com/ibreez3/orbit
