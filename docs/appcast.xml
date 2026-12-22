@@ -7,30 +7,29 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <description>Orbit macOS stable updates</description>
     <language>zh-CN</language>
     <item>
-      <title>Orbit 0.1.15</title>
+      <title>Orbit 0.1.16</title>
       <description sparkle:format="markdown"><![CDATA[## Added
 
-- **Catppuccin 4-Flavor Full-UI Theme Suite & Bundled Maple Mono Font (macOS & Windows)**: Full application UI and terminal theming for Catppuccin Latte, Frappé, Macchiato, and Mocha with Mauve accent (`#8839ef` / `#ca9ee6` / `#c6a0f6` / `#cba6f7`), bundled Maple Mono variable font with ligatures enabled by default in terminal and code editor surfaces, and a 4-card Catppuccin theme selector in Settings.
-- **Server Multi-Tagging & Tag-Based Batch AI Agent Exposure (Rust, macOS & Windows)**: Multi-tag assignment during Xshell/`~/.ssh/config` import, single-server editing, folder subtree context menus, and a dedicated bulk tagging dialog, plus tag/filter-driven batch AI Agent server authorization (`gateway_expose_batch` / `AgentExposureStore`).
-- **OPP Plugin Host Extensions (Rust, macOS & Windows)**: Per-plugin isolated data directories (`ORBIT_PLUGIN_DATA_DIR` / `initialize.dataDir`, cleaned on uninstall), reverse callbacks `host.servers.list` (`servers.read`), `host.sftp.upload` and `host.sftp.download` (`sftp.transfer`, confined to the plugin data dir), guarded `openPath`/`open_local_path` local report opening, `autoRefreshSec` panel polling, and full `form` field rendering (`text`, `number`, `textarea`, `select`, `boolean`, `file` with `multiple`/`extensions`).
-- **Built-in JMeter Load Test Console (`com.orbit.jmeter`)**: Official built-in plugin for remote single-node and distributed (Master-Slave) non-GUI JMeter tests over SSH/SFTP, with environment checks, node group management, precheck/upload flow, live `summary =` progress refresh, `statistics.json` parsing, and one-click local HTML report pullback/opening.
+- **Official Kubernetes Plugin (`com.orbit.k8s`) & 4-Layer Scoped AI Agent MCP Capability Boundaries (Rust, macOS & Windows)**: Dual-mode K8s cluster access (`ssh_kubectl` borrowing saved Orbit SSH servers without exposing raw `orbit_exec` / `orbit_shell_open`, plus `local_kube` supporting `~/.kube/config`, Vault-encrypted inline kubeconfig, Bearer Token, and X.509 client-certificate mTLS Python HTTPS REST fallback when `kubectl` is absent), 4-tab L3 K8s console (`概览`, `工作负载`, `服务与配置`, `集群管理`), 12 dynamic `orbit_k8s_*` MCP tools (`orbit-mcp` & `orbit-cli tools|call`), and a 4-layer host-enforced policy engine (`plugin_agent_policies`: per-cluster default-deny toggle with live grant revocation, Namespace wildcard allowlist/denylist & cluster-scope escape prevention, `read_only` vs `write_with_approval` session write & per-call SHA-256 fingerprint `perCallHighRisk` approvals, and default-disabled `exec`/`delete`/`apply` + `Secret` read blocking & multi-document YAML manifest inspection).
+- **Windows & macOS Workspace and 5-View Database Studio Parity**: Global right-click context menus (`ContextMenu.tsx`), pre-save `Test Connection` preserving stored secrets on edit for SSH & database dialogs, collapsible database table column accordions on both macOS and Windows, full 5-view Windows Database Studio (`对象`, `表数据`, `结构与索引`, `SQL 查询`, `ER 图`) with editable paginated grids, SFTP interactive breadcrumbs & `cd` bar, multiline terminal paste guard & close confirmation, live traffic statusbar, and plugin extension center popover.
+
+## Changed
+
+- **Unified Plugin Distribution via Online Registry & Local Directory Install**: Removed bundled local built-in plugin templates in favor of the GitHub plugin registry (`ibreez3/orbit-plugins`) and local directory/archive installation.
 
 ## Fixed
 
-- **Minimized-Window AI Approval Wakeup (Windows & macOS)**: Unminimized, surfaced, and requested user attention when an external AI Agent creates a new admission or write approval request while Orbit is minimized, cleared attention once no pending approvals remain, and refreshed approval UI on window visibility/focus.
-- **Windows Workspace UI, Asset Sidebar Resize & Modal Fixes**: Made the asset sidebar splitter resizable and resolved 15 workspace UI, modal scrim, layout, and keyboard/focus bugs on Windows.
-- **macOS Theme Resource Loading & CoreText Ligatures**: Loaded bundled `.orbit-theme` files from both `Themes/` and flat app bundle resources, and applied proper CoreText common-ligatures + contextual-alternates feature selectors so Maple Mono ligatures render cleanly.
-- **Plugin Form Default Value Submission (macOS & Windows)**: Merged every field's `default` value into submitted form payloads even when untouched.
+- **Windows Sidebar Tree Root, Asset Dialog, Titlebar Zoom, Broadcast Layout & Python Plugin Runtime**: Refined server tree root organization, asset dialog layout, titlebar zoom controls, broadcast command bar wrapping, and overflow layout, plus Windows UTF-8 (`PYTHONUTF8=1` / `PYTHONIOENCODING=utf-8`) stdio enforcement and `py -3` launcher fallback for process plugins.
 
 ## Upgrade Note
 
 - Users upgrading from v0.0.8 or earlier need a one-time manual DMG install due to Sparkle public key rotation; subsequent updates will deliver automatically via Sparkle.]]></description>
-      <sparkle:fullReleaseNotesLink>https://github.com/ibreez3/orbit/releases/tag/v0.1.15</sparkle:fullReleaseNotesLink>
-      <pubDate>Mon, 21 Dec 2026 10:57:03 +0000</pubDate>
-      <enclosure url="https://github.com/ibreez3/orbit/releases/download/v0.1.15/Orbit-v0.1.15-AppleSilicon.dmg" sparkle:version="31" sparkle:shortVersionString="0.1.15" sparkle:minimumSystemVersion="13.0" sparkle:edSignature="muhASeIX947KEXad8tUaFGY7I0RvQEDNV++n2CZO1U1GHnBVhCHwdXE6XlJcSv4mARXMSd8VMraus+Ou5k76Cw==" length="19645914" type="application/x-apple-diskimage"></enclosure>
+      <sparkle:fullReleaseNotesLink>https://github.com/ibreez3/orbit/releases/tag/v0.1.16</sparkle:fullReleaseNotesLink>
+      <pubDate>Tue, 22 Dec 2026 07:46:45 +0000</pubDate>
+      <enclosure url="https://github.com/ibreez3/orbit/releases/download/v0.1.16/Orbit-v0.1.16-AppleSilicon.dmg" sparkle:version="32" sparkle:shortVersionString="0.1.16" sparkle:minimumSystemVersion="13.0" sparkle:edSignature="MHSbScX7vzSatw6qhzI8DwuoQEY7XdVTAxfvYxhFk6ZwkDXlb2QH9pr18X695psmHSBoCvexH9POx75wzACnAw==" length="20091016" type="application/x-apple-diskimage"></enclosure>
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: Te6P8pA3GRIHoLrTOCCScmk9lyer4jnBMS56BVw/D/TWi8D68Pj+C1hI8GHchGp4KweGsNBGg3lYHgoku651AQ==
-length: 4070
+edSignature: JtM7LzflP2mLLa81WxSjD6XseTKhOg1NTe9SRr8djODpTCFyL4epySu3E8/nLF0669n7VmQDLHsHvYrGpUoCAw==
+length: 3716
 -->
