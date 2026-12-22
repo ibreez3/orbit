@@ -1,0 +1,537 @@
+name: Release
+run-name: Release ${{ inputs.tag || github.event.release.tag_name || github.ref_name }}
+
+on:
+  push:
+    branches: ["agent/windows-release-validation"]
+  release:
+    types:
+      - published
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build and upload"
+        required: true
+        type: string
+      target:
+        description: "Target platform(s) to build"
+        required: false
+        type: choice
+        options:
+          - all
+          - macos
+          - windows
+        default: all
+      update_appcast:
+        description: "Update macOS appcast (ignored for Windows-only)"
+        required: true
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  preflight:
+    name: Preflight validation
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      base_version: ${{ steps.meta.outputs.base_version }}
+      stable: ${{ steps.meta.outputs.stable }}
+      macos_tag: ${{ steps.meta.outputs.macos_tag }}
+      macos_version: ${{ steps.meta.outputs.macos_version }}
+      macos_asset: ${{ steps.meta.outputs.macos_asset }}
+      windows_tag: ${{ steps.meta.outputs.windows_tag }}
+      windows_version: ${{ steps.meta.outputs.windows_version }}
+      windows_asset: ${{ steps.meta.outputs.windows_asset }}
+      run_macos: ${{ steps.meta.outputs.run_macos }}
+      run_windows: ${{ steps.meta.outputs.run_windows }}
+      delegated: ${{ steps.dispatch.outputs.delegated }}
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.event.release.tag_name || github.sha }}
+          fetch-depth: 0
+
+      - name: Validate versions and signing secrets
+        id: meta
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+          WINDOWS_UPDATER_PRIVATE_KEY: ${{ secrets.WINDOWS_UPDATER_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          python3 scripts/release_preflight.py \
+            --event-name "${{ github.event_name }}" \
+            --tag "${{ inputs.tag || github.event.release.tag_name }}" \
+            --target "${{ inputs.target || 'all' }}" \
+            --run-number "${{ github.run_number }}" \
+            --github-output "$GITHUB_OUTPUT"
+
+      - name: Test release tooling
+        run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts/tests -v
+
+      - name: Validate GitHub Release notes
+        if: github.event_name != 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          STABLE: ${{ steps.meta.outputs.stable }}
+        run: |
+          set -euo pipefail
+          NOTES="$RUNNER_TEMP/release-notes.md"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body > "$NOTES"; then
+            if [ -z "$(tr -d '[:space:]' < "$NOTES")" ]; then
+              echo "::error::Release notes are empty"
+              exit 1
+            fi
+          elif [ "$STABLE" = "true" ]; then
+            echo "::error::Create the GitHub release with notes before dispatching a stable release"
+            exit 1
+          else
+            echo "Preview release $TAG not found yet; fallback notes will be used."
+          fi
+
+      - name: Delegate tag release to default branch for shared cache
+        id: dispatch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "release" ] && gh workflow run release.yml --repo "$GITHUB_REPOSITORY" --ref main -f tag="$TAG" -f target=all -f update_appcast=true; then
+            echo "Delegated release $TAG to default branch workflow_dispatch for shared build caching."
+            echo "delegated=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "delegated=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  build-macos:
+    name: Build and upload Apple Silicon DMG
+    needs: preflight
+    if: needs.preflight.outputs.delegated != 'true' && needs.preflight.outputs.run_macos == 'true'
+    runs-on: xcode-27
+    concurrency:
+      group: orbit-release-macos
+      cancel-in-progress: false
+
+    env:
+      DERIVED_DATA: ${{ github.workspace }}/build/DerivedData
+      SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+      GH_TOKEN: ${{ github.token }}
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.event.release.tag_name || github.sha }}
+          fetch-depth: 0
+
+      - name: Select Xcode 27.2
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -d /Applications/Xcode_27.2.app
+          sudo xcode-select -s /Applications/Xcode_27.2.app
+          xcodebuild -version | grep -q "Xcode 27.2"
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: orbit-rs -> target
+          shared-key: macos-arm64-release
+          cache-on-failure: true
+
+      - name: Cache SwiftPM packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ env.DERIVED_DATA }}/SourcePackages
+            ~/Library/Caches/org.swift.swiftpm
+          key: macos-spm-${{ hashFiles('orbit-app/project.yml') }}
+          restore-keys: |
+            macos-spm-
+
+      - name: Prepare CLI tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          if ! command -v gh >/dev/null 2>&1; then
+            brew install gh
+          fi
+          xcodebuild -version
+          rustc --version
+          xcodegen --version
+          gh --version
+
+      - name: Fetch release notes
+        if: github.event_name != 'push'
+        shell: bash
+        env:
+          TAG: ${{ needs.preflight.outputs.macos_tag }}
+          STABLE: ${{ needs.preflight.outputs.stable }}
+        run: |
+          set -euo pipefail
+          NOTES="$RUNNER_TEMP/orbit-release-notes.md"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body > "$NOTES"; then
+            :
+          elif [ "$STABLE" = "true" ]; then
+            echo "::error::Create the GitHub release with notes before dispatching a stable release"
+            exit 1
+          else
+            printf 'Orbit macOS preview release.\n' > "$NOTES"
+          fi
+          if [ -z "$(tr -d '[:space:]' < "$NOTES")" ]; then
+            echo "::error::Release notes are empty"
+            exit 1
+          fi
+
+      - name: Build Rust static libraries
+        shell: bash
+        run: ./scripts/build-rust.sh
+
+      - name: Generate Xcode project
+        shell: bash
+        working-directory: orbit-app
+        run: xcodegen generate
+
+      - name: Build Orbit.app
+        shell: bash
+        working-directory: orbit-app
+        run: |
+          set -euo pipefail
+          xcodebuild \
+            -project Orbit.xcodeproj \
+            -scheme Orbit \
+            -skipPackagePluginValidation \
+            -configuration Release \
+            -arch arm64 \
+            -derivedDataPath "$DERIVED_DATA" \
+            ONLY_ACTIVE_ARCH=YES \
+            CODE_SIGN_IDENTITY="-" \
+            build
+
+      # -- Developer ID signing (requires Apple Developer Certificate in Keychain) --
+      # - name: Sign with Developer ID
+      #   shell: bash
+      #   run: |
+      #     APP_PATH="$DERIVED_DATA/Build/Products/Release/Orbit.app"
+      #     codesign --deep --force --options runtime \
+      #       --sign "Developer ID Application: Your Name (TEAMID)" \
+      #       --entitlements orbit-app/Orbit/Orbit.entitlements \
+      #       "$APP_PATH"
+
+      - name: Verify Orbit.app
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP_PATH="$DERIVED_DATA/Build/Products/Release/Orbit.app"
+          bash ./scripts/verify-app.sh "$APP_PATH"
+          /usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "$APP_PATH/Contents/Info.plist"
+          /usr/libexec/PlistBuddy -c "Print CFBundleVersion" "$APP_PATH/Contents/Info.plist"
+
+      - name: Build and verify DMG
+        id: dmg
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP_PATH="$DERIVED_DATA/Build/Products/Release/Orbit.app"
+          DMG_PATH="$PWD/release/${{ needs.preflight.outputs.macos_asset }}"
+          DMG_ROOT="$(mktemp -d /tmp/orbit-dmg-root.XXXXXX)"
+          trap 'rm -rf "$DMG_ROOT"' EXIT
+
+          mkdir -p "$(dirname "$DMG_PATH")"
+          rm -f "$DMG_PATH"
+          ditto "$APP_PATH" "$DMG_ROOT/Hostwren.app"
+          ln -s /Applications "$DMG_ROOT/Applications"
+
+          hdiutil create \
+            -volname "Hostwren ${{ needs.preflight.outputs.macos_tag }}" \
+            -srcfolder "$DMG_ROOT" \
+            -fs HFS+ \
+            -ov \
+            -format UDZO \
+            -imagekey zlib-level=9 \
+            "$DMG_PATH"
+
+          codesign --force --sign - "$DMG_PATH"
+          codesign --verify --verbose=4 "$DMG_PATH"
+
+          # -- Notarization (requires Apple Developer ID) --
+          # xcrun notarytool submit "$DMG_PATH" \
+          #   --apple-id "$APPLE_ID" \
+          #   --team-id "$APPLE_TEAM_ID" \
+          #   --password "$APPLE_APP_SPECIFIC_PASSWORD" \
+          #   --wait
+          # xcrun stapler staple "$DMG_PATH"
+          hdiutil verify "$DMG_PATH"
+
+          MOUNT_DIR="$(mktemp -d /tmp/orbit-dmg.XXXXXX)"
+          hdiutil attach "$DMG_PATH" -mountpoint "$MOUNT_DIR" -nobrowse -quiet
+          trap 'hdiutil detach "$MOUNT_DIR" -quiet 2>/dev/null || true; rmdir "$MOUNT_DIR" 2>/dev/null || true' EXIT
+          bash ./scripts/verify-app.sh "$MOUNT_DIR/Hostwren.app"
+          hdiutil detach "$MOUNT_DIR" -quiet
+          trap - EXIT
+          rmdir "$MOUNT_DIR"
+
+          echo "path=$DMG_PATH" >> "$GITHUB_OUTPUT"
+          echo "length=$(wc -c < "$DMG_PATH" | tr -d ' ')" >> "$GITHUB_OUTPUT"
+          shasum -a 256 "$DMG_PATH"
+
+      - name: Sign DMG for Sparkle
+        id: sparkle
+        if: env.SPARKLE_PRIVATE_KEY != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          SIGN_UPDATE="$DERIVED_DATA/SourcePackages/artifacts/sparkle/Sparkle/bin/sign_update"
+          if [ ! -x "$SIGN_UPDATE" ]; then
+            SIGN_UPDATE="$(find "$DERIVED_DATA/SourcePackages" -path '*/Sparkle/bin/sign_update' -type f | head -1)"
+          fi
+          test -x "$SIGN_UPDATE"
+
+          OUTPUT="$(printf '%s' "$SPARKLE_PRIVATE_KEY" | "$SIGN_UPDATE" --ed-key-file - "${{ steps.dmg.outputs.path }}")"
+          echo "$OUTPUT"
+          SIGNATURE="$(printf '%s\n' "$OUTPUT" | sed -n 's/.*sparkle:edSignature="\([^"]*\)".*/\1/p')"
+          LENGTH="$(printf '%s\n' "$OUTPUT" | sed -n 's/.*length="\([^"]*\)".*/\1/p')"
+          test -n "$SIGNATURE"
+          test -n "$LENGTH"
+          printf '%s' "$SPARKLE_PRIVATE_KEY" | "$SIGN_UPDATE" --ed-key-file - --verify "${{ steps.dmg.outputs.path }}" "$SIGNATURE"
+
+          echo "sign_update=$SIGN_UPDATE" >> "$GITHUB_OUTPUT"
+          echo "signature=$SIGNATURE" >> "$GITHUB_OUTPUT"
+          echo "length=$LENGTH" >> "$GITHUB_OUTPUT"
+
+      - name: Upload DMG to GitHub Release
+        if: github.event_name != 'push'
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${{ needs.preflight.outputs.macos_tag }}"
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            if [ "${{ needs.preflight.outputs.stable }}" = "true" ]; then
+              echo "::error::Create the GitHub release with notes before dispatching a stable release"
+              exit 1
+            fi
+            gh release create "$TAG" \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "Orbit $TAG" \
+              --latest \
+              --notes "Orbit macOS preview release."
+          fi
+          gh release upload "$TAG" "${{ steps.dmg.outputs.path }}" --repo "$GITHUB_REPOSITORY" --clobber
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json tagName,isPrerelease,assets
+
+      - name: Update appcast on develop
+        if: github.event_name != 'push' && env.SPARKLE_PRIVATE_KEY != '' && (github.event_name != 'workflow_dispatch' || (inputs.update_appcast != false && inputs.update_appcast != 'false'))
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${{ needs.preflight.outputs.macos_tag }}"
+          VERSION="${{ needs.preflight.outputs.macos_version }}"
+          ASSET="${{ needs.preflight.outputs.macos_asset }}"
+          URL="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$ASSET"
+          APP_PATH="$DERIVED_DATA/Build/Products/Release/Orbit.app"
+          BUILD_VERSION="$(/usr/libexec/PlistBuddy -c "Print CFBundleVersion" "$APP_PATH/Contents/Info.plist")"
+          SIGN_UPDATE="${{ steps.sparkle.outputs.sign_update }}"
+          SPARKLE_SIGNATURE="${{ steps.sparkle.outputs.signature }}"
+          SPARKLE_LENGTH="${{ steps.sparkle.outputs.length }}"
+          if [ "${{ needs.preflight.outputs.stable }}" = "true" ]; then
+            APPCAST_PATH="docs/appcast.xml"
+            PREVIEW_FLAG=""
+          else
+            APPCAST_PATH="docs/appcast-preview.xml"
+            PREVIEW_FLAG="--allow-preview"
+          fi
+          mkdir -p "$RUNNER_TEMP/orbit-appcast-tools"
+
+          git fetch origin develop
+          git switch --discard-changes develop
+          git pull --ff-only origin develop
+          cp scripts/appcast_lib.py scripts/update-appcast.py "$RUNNER_TEMP/orbit-appcast-tools/"
+          if ! printf '%s' "$SPARKLE_PRIVATE_KEY" | "$SIGN_UPDATE" --ed-key-file - --verify "$APPCAST_PATH"; then
+            echo "::warning::Existing appcast does not verify with the current Sparkle key (possible key rotation); regenerating with the current key."
+          fi
+
+          python3 "$RUNNER_TEMP/orbit-appcast-tools/update-appcast.py" \
+            --appcast "$APPCAST_PATH" $PREVIEW_FLAG \
+            --tag "$TAG" --version "$VERSION" --build "$BUILD_VERSION" \
+            --url "$URL" --signature "$SPARKLE_SIGNATURE" --length "$SPARKLE_LENGTH" \
+            --notes-file "$RUNNER_TEMP/orbit-release-notes.md" \
+            --full-notes-url "https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG"
+          python3 "$RUNNER_TEMP/orbit-appcast-tools/update-appcast.py" --verify "$APPCAST_PATH" \
+            --tag "$TAG" --version "$VERSION" --build "$BUILD_VERSION" $PREVIEW_FLAG
+
+      - name: Sign and push appcast
+        if: github.event_name != 'push' && env.SPARKLE_PRIVATE_KEY != '' && (github.event_name != 'workflow_dispatch' || (inputs.update_appcast != false && inputs.update_appcast != 'false'))
+        shell: bash
+        run: |
+          set -euo pipefail
+          SIGN_UPDATE="${{ steps.sparkle.outputs.sign_update }}"
+          if [ "${{ needs.preflight.outputs.stable }}" = "true" ]; then
+            APPCAST_PATH="docs/appcast.xml"
+            PREVIEW_FLAG=""
+          else
+            APPCAST_PATH="docs/appcast-preview.xml"
+            PREVIEW_FLAG="--allow-preview"
+          fi
+          printf '%s' "$SPARKLE_PRIVATE_KEY" | "$SIGN_UPDATE" --ed-key-file - "$APPCAST_PATH"
+          printf '%s' "$SPARKLE_PRIVATE_KEY" | "$SIGN_UPDATE" --ed-key-file - --verify "$APPCAST_PATH"
+
+          TAG="${{ needs.preflight.outputs.macos_tag }}"
+          VERSION="${{ needs.preflight.outputs.macos_version }}"
+          APP_PATH="$DERIVED_DATA/Build/Products/Release/Orbit.app"
+          BUILD_VERSION="$(/usr/libexec/PlistBuddy -c "Print CFBundleVersion" "$APP_PATH/Contents/Info.plist")"
+          python3 "$RUNNER_TEMP/orbit-appcast-tools/update-appcast.py" --verify "$APPCAST_PATH" \
+            --tag "$TAG" --version "$VERSION" --build "$BUILD_VERSION" --require-signature $PREVIEW_FLAG
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git diff --quiet -- "$APPCAST_PATH"; then
+            echo "appcast unchanged"
+            exit 0
+          fi
+          git add "$APPCAST_PATH"
+          git commit -m "chore: update appcast for ${{ needs.preflight.outputs.macos_tag }}"
+          git push origin develop || { git pull --rebase origin develop && git push origin develop; }
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ needs.preflight.outputs.macos_asset }}
+          path: ${{ steps.dmg.outputs.path }}
+
+  build-windows:
+    name: Build and upload Windows installer
+    needs: preflight
+    if: needs.preflight.outputs.delegated != 'true' && needs.preflight.outputs.run_windows == 'true'
+    runs-on: windows-2022
+    concurrency:
+      group: orbit-release-windows
+      cancel-in-progress: false
+
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.WINDOWS_UPDATER_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.WINDOWS_UPDATER_KEY_PASSWORD }}
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.event.release.tag_name || github.sha }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: orbit-windows/package-lock.json
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: orbit-windows/src-tauri -> target
+          shared-key: windows-x64-release
+          cache-on-failure: true
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Build signed installer
+        shell: pwsh
+        run: ./scripts/build-windows.ps1 -Bundle
+
+      - name: Prepare release assets
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ needs.preflight.outputs.windows_tag }}
+          RELEASE_VERSION: ${{ needs.preflight.outputs.windows_version }}
+          STABLE: ${{ needs.preflight.outputs.stable }}
+        run: |
+          New-Item -ItemType Directory -Force release | Out-Null
+          $installer = @(Get-ChildItem orbit-windows/src-tauri/target/release/bundle/nsis/*-setup.exe)
+          if ($installer.Count -ne 1) { throw 'Expected exactly one NSIS installer' }
+          $name = "Orbit-$env:RELEASE_TAG-Windows-x64-setup.exe"
+          Copy-Item $installer[0].FullName "release/$name"
+          Copy-Item "$($installer[0].FullName).sig" "release/$name.sig"
+          if ($env:GITHUB_EVENT_NAME -eq 'push') {
+            Set-Content release/notes.md 'CI build validation; not a published update.' -Encoding utf8
+          } else {
+            gh release view $env:RELEASE_TAG --repo $env:GITHUB_REPOSITORY --json body --jq .body | Set-Content release/notes.md -Encoding utf8
+            if ($LASTEXITCODE -ne 0) {
+              if ($env:STABLE -eq 'true') { throw 'Could not read release notes' }
+              Set-Content release/notes.md 'Orbit Windows preview release.' -Encoding utf8
+            }
+          }
+          python scripts/windows-update-manifest.py --version $env:RELEASE_VERSION --url "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$env:RELEASE_TAG/$name" --signature "release/$name.sig" --notes release/notes.md --output release/windows-update.json
+          if ($LASTEXITCODE -ne 0) { throw 'Manifest validation failed' }
+
+      - name: Upload installer to GitHub Release
+        if: github.event_name != 'push'
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ needs.preflight.outputs.windows_tag }}
+          STABLE: ${{ needs.preflight.outputs.stable }}
+        run: |
+          $name = "Orbit-$env:RELEASE_TAG-Windows-x64-setup.exe"
+          gh release view $env:RELEASE_TAG --repo $env:GITHUB_REPOSITORY | Out-Null
+          if ($LASTEXITCODE -ne 0) {
+            if ($env:STABLE -eq 'true') { throw 'Create the GitHub release with notes before dispatching a stable release' }
+            gh release create $env:RELEASE_TAG --repo $env:GITHUB_REPOSITORY --title "Orbit $env:RELEASE_TAG" --latest --notes 'Orbit Windows preview release.'
+            if ($LASTEXITCODE -ne 0) { throw 'Could not create preview release' }
+          }
+          gh release upload $env:RELEASE_TAG "release/$name" "release/$name.sig" release/windows-update.json --repo $env:GITHUB_REPOSITORY
+          if ($LASTEXITCODE -ne 0) { throw 'Asset upload failed; do not overwrite an existing signed release' }
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-signed-release
+          path: release/*
+
+      - name: Publish stable update manifest
+        if: github.event_name != 'push' && needs.preflight.outputs.stable == 'true'
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ needs.preflight.outputs.windows_version }}
+        run: |
+          Copy-Item release/windows-update.json "$env:RUNNER_TEMP/windows-update.json"
+          git fetch origin develop
+          git checkout -B windows-update-feed origin/develop
+          if (Test-Path docs/windows-update.json) {
+            $previous = Get-Content docs/windows-update.json -Raw | ConvertFrom-Json
+            if ([version]$previous.version -ge [version]$env:RELEASE_VERSION) { throw 'Refusing to replace a newer or identical stable feed' }
+          }
+          Copy-Item "$env:RUNNER_TEMP/windows-update.json" docs/windows-update.json
+          git config user.name github-actions[bot]
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add docs/windows-update.json
+          git commit -m "chore: update Windows feed for v$env:RELEASE_VERSION"
+          if ($LASTEXITCODE -ne 0) { throw 'Feed commit failed' }
+          git push origin HEAD:develop
+          if ($LASTEXITCODE -ne 0) {
+            git fetch origin develop
+            if ($LASTEXITCODE -ne 0) { throw 'Feed refresh failed' }
+            git rebase origin/develop
+            if ($LASTEXITCODE -ne 0) { throw 'Feed rebase failed; resolve the conflict before publishing' }
+            git push origin HEAD:develop
+            if ($LASTEXITCODE -ne 0) { throw 'Feed push failed after refreshing develop' }
+          }

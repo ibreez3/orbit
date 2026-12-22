@@ -65,7 +65,7 @@ cd orbit-app && xcodebuild -project Orbit.xcodeproj -scheme Orbit -configuration
 4. 提交到 `develop` 并推送分支。
 5. 创建并推送 release tag。
 6. 创建 GitHub Release 并标记为 Latest（不要勾选 prerelease，以便仓库首页展示），填写 release notes；稳定版正文必须非空。
-7. 交给 `Release DMG` GitHub Action 构建、验证并上传 Apple Silicon DMG。稳定版必须配置 `SPARKLE_PRIVATE_KEY`，工作流把 Release 正文以 Markdown 嵌入 appcast 并签名。
+7. 交给 `Release` GitHub Action（`.github/workflows/release.yml`）统一执行前置校验，然后并行构建、验证并上传 Apple Silicon DMG 和 Windows NSIS 安装包。稳定版必须配置 `SPARKLE_PRIVATE_KEY` 与 `WINDOWS_UPDATER_PRIVATE_KEY`，工作流把 Release 正文以 Markdown 嵌入 appcast 并签名。
 
 只有稳定 tag 会更新默认的 `docs/appcast.xml`；预览 tag 不进入默认稳定通道，而是更新独立的 `docs/appcast-preview.xml`。GitHub Release 的 Latest / Pre-release 标记不影响 Sparkle，通道只由 appcast 文件决定。不要手工编辑这两个 appcast，它们都是签名文件。
 
