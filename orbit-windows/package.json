@@ -10,7 +10,7 @@
     "test": "playwright test"
   },
   "dependencies": {
-    "@tauri-apps/api": "^2.0.0",
+    "@tauri-apps/api": "^2.13.0",
     "@tauri-apps/plugin-dialog": "^2.0.0",
     "@tauri-apps/plugin-updater": "^2.14.1",
     "@xterm/addon-fit": "^0.10.0",
