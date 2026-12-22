@@ -7,6 +7,7 @@ export function Icon({ name }: { name: string }) {
     search: <><circle cx="10" cy="10" r="6" /><path d="m15 15 5 5" /></>,
     server: <><rect x="3" y="4" width="18" height="13" rx="2" /><path d="M8 21h8m-4-4v4" /></>,
     folder: <path d="M3 7V5.5A1.5 1.5 0 0 1 4.5 4h4.8l2 2H19.5A1.5 1.5 0 0 1 21 7.5v11A1.5 1.5 0 0 1 19.5 20h-15A1.5 1.5 0 0 1 3 18.5Z" />,
+    folderPlus: <><path d="M3 7V5.5A1.5 1.5 0 0 1 4.5 4h4.8l2 2H19.5A1.5 1.5 0 0 1 21 7.5v11A1.5 1.5 0 0 1 19.5 20h-15A1.5 1.5 0 0 1 3 18.5Z" /><path d="M12 10.5v5M9.5 13h5" /></>,
     clock: <><circle cx="12" cy="12" r="9" /><path d="M12 6.5V12l3.5 2" /></>,
     tag: <><path d="m3 12 9-9h8v8l-9 10z" /><circle cx="16.5" cy="7.5" r="1.2" /></>,
     database: <><ellipse cx="12" cy="5.5" rx="8" ry="2.8" /><path d="M4 5.5v13c0 1.6 3.6 2.8 8 2.8s8-1.2 8-2.8v-13M4 12c0 1.6 3.6 2.8 8 2.8s8-1.2 8-2.8" /></>,
@@ -41,7 +42,7 @@ export function AssetSidebar({ servers, current, ready, connect, add, manage, da
   remove: (server: Server) => void;
   connect: (server: Server) => void;
   add: () => void;
-  manage: () => void;
+  manage: (tab?: 'servers' | 'folders' | 'tags' | 'credentials') => void;
   database: (connection?: { id: string; name: string }) => void;
   snippets: () => void;
   collapsed?: boolean;
@@ -52,6 +53,9 @@ export function AssetSidebar({ servers, current, ready, connect, add, manage, da
   const [menu, setMenu] = useState<{ kind: 'server' | 'folder'; id: string; x: number; y: number; anchorTop?: number } | null>(null);
   const [menuPos, setMenuPos] = useState({ top: 0, left: 0 });
   const [folderTagInput, setFolderTagInput] = useState('');
+  const [folderModal, setFolderModal] = useState<{ parentId: string } | null>(null);
+  const [newFolderName, setNewFolderName] = useState('');
+  const [newFolderParentId, setNewFolderParentId] = useState('');
   const menuRef = useRef<HTMLDivElement>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
@@ -113,6 +117,7 @@ export function AssetSidebar({ servers, current, ready, connect, add, manage, da
 
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState('all');
+  const [allOpen, setAllOpen] = useState(true);
   const [org, setOrg] = useState<Organization>({ folders: [], tags: [], tag_links: [] });
   const [databases, setDatabases] = useState<{ id: string; name: string; engine: string }[]>([]);
   const [credentials, setCredentials] = useState<{ id: string; name: string }[]>([]);
@@ -140,7 +145,7 @@ export function AssetSidebar({ servers, current, ready, connect, add, manage, da
   if (collapsed) {
     return (
       <aside className="sidebar collapsed" aria-label="资产侧栏">
-        <button type="button" className="rail-btn" title="服务器" aria-label="展开服务器列表" onClick={() => { setFilter('all'); onExpand?.(); }}><Icon name="server" /></button>
+        <button type="button" className="rail-btn" title="服务器" aria-label="展开服务器列表" onClick={() => { setFilter('all'); setAllOpen(true); onExpand?.(); }}><Icon name="server" /></button>
         <button type="button" className="rail-btn" title="数据库" aria-label="展开数据库列表" onClick={() => { if (!expanded.includes('databases')) setExpanded(v => [...v, 'databases']); onExpand?.(); }}><Icon name="database" /></button>
         <button type="button" className="rail-btn" title="凭据组" aria-label="展开凭据组" onClick={() => { if (!expanded.includes('credentials')) setExpanded(v => [...v, 'credentials']); onExpand?.(); }}><Icon name="key" /></button>
         <button type="button" className="rail-btn" title="命令片段" aria-label="展开命令片段" onClick={() => { if (!expanded.includes('snippets')) setExpanded(v => [...v, 'snippets']); onExpand?.(); }}><Icon name="snippets" /></button>
@@ -235,6 +240,63 @@ export function AssetSidebar({ servers, current, ready, connect, add, manage, da
   const menuServer = menu?.kind === 'server' ? servers.find(s => s.id === menu.id) : null;
   const menuFolder = menu?.kind === 'folder' ? org.folders.find(f => f.id === menu.id) : null;
   const menuFolderServerIds = menuFolder ? collectFolderServerIds(menuFolder.id) : [];
+  const recentCount = servers.filter(server => server.last_connected_at).length;
+  const allExpanded = filter === 'all' && (allOpen || !!query);
+
+  const folderDepth = (folderId: string) => {
+    const byId = new Map(org.folders.map(f => [f.id, f]));
+    let depth = 0;
+    const visited = new Set<string>();
+    let current = byId.get(folderId);
+    while (current && !visited.has(current.id)) {
+      visited.add(current.id);
+      depth += 1;
+      current = current.parent_id ? byId.get(current.parent_id) : undefined;
+    }
+    return depth || 1;
+  };
+
+  const folderPath = (folderId: string) => {
+    const byId = new Map(org.folders.map(f => [f.id, f]));
+    const folder = byId.get(folderId);
+    if (!folder) return '';
+    const parts = [folder.name];
+    const visited = new Set([folder.id]);
+    let current = folder;
+    while (current.parent_id && byId.has(current.parent_id) && !visited.has(current.parent_id)) {
+      const parent = byId.get(current.parent_id)!;
+      visited.add(parent.id);
+      parts.push(parent.name);
+      current = parent;
+    }
+    return parts.reverse().join(' / ');
+  };
+
+  const openCreateFolder = (parentId = '') => {
+    setNewFolderName('');
+    setNewFolderParentId(parentId);
+    setFolderModal({ parentId });
+    setMenu(null);
+  };
+
+  const submitCreateFolder = async () => {
+    const trimmed = newFolderName.trim();
+    if (!trimmed) return;
+    setBusy(true);
+    setNotice('');
+    try {
+      await request('folder.create', { input: { name: trimmed, parent_id: newFolderParentId || null } });
+      changed();
+      window.dispatchEvent(new Event('orbit-assets-changed'));
+      setFolderModal(null);
+      setNewFolderName('');
+      setNotice(`已创建目录「${trimmed}」`);
+    } catch (error) {
+      setNotice(String(error));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   return (
     <aside className="sidebar" style={{ width }}>
@@ -248,30 +310,99 @@ export function AssetSidebar({ servers, current, ready, connect, add, manage, da
           <Icon name="server" />
           <strong>服务器</strong>
           <button type="button" title="添加服务器" aria-label="添加服务器" onClick={add}><Icon name="plus" /></button>
-          <button type="button" title="资产与凭据管理" aria-label="资产与凭据管理" onClick={manage}><Icon name="folder" /></button>
+          <button type="button" title="新建目录" aria-label="新建目录" onClick={() => openCreateFolder('')}><Icon name="folderPlus" /></button>
+          <button type="button" title="管理标签" aria-label="管理标签" onClick={() => manage('tags')}><Icon name="tag" /></button>
+          <button type="button" title="资产与凭据管理" aria-label="资产与凭据管理" onClick={() => manage('servers')}><Icon name="folder" /></button>
           <small>{servers.length}</small>
         </div>
-        <button className={`asset-row ${filter === 'all' ? 'selected' : ''}`} onClick={() => setFilter('all')}><Icon name="server" /><span>全部服务器</span><small>{servers.length}</small></button>
-        <button className={`asset-row ${filter === 'recent' ? 'selected' : ''}`} onClick={() => setFilter('recent')}><Icon name="clock" /><span>最近连接</span><small>{servers.filter(server => server.last_connected_at).length}</small></button>
-        {filter === 'all' && org.folders.filter(item => !item.parent_id).map(item => folder(item.id))}
-        {visible.map(row)}
+        <div className="asset-tree-root">
+          <button
+            className={`asset-row ${filter === 'recent' ? 'selected' : ''}`}
+            aria-expanded={filter === 'recent'}
+            onClick={() => {
+              if (filter === 'recent') {
+                setFilter('all');
+                setAllOpen(true);
+              } else {
+                setFilter('recent');
+              }
+            }}
+          >
+            <span className={`disclosure ${filter === 'recent' ? 'open' : ''}`}>›</span>
+            <Icon name="clock" />
+            <span>最近连接</span>
+            <small>{recentCount}</small>
+          </button>
+          {filter === 'recent' && (
+            <div className="folder-children">
+              {visible.map(row)}
+            </div>
+          )}
+        </div>
+        <div className="asset-tree-root">
+          <button
+            className={`asset-row ${filter === 'all' ? 'selected' : ''}`}
+            aria-expanded={allExpanded}
+            onClick={() => {
+              if (filter === 'all') {
+                setAllOpen(open => !open);
+              } else {
+                setFilter('all');
+                setAllOpen(true);
+              }
+            }}
+          >
+            <span className={`disclosure ${allExpanded ? 'open' : ''}`}>›</span>
+            <Icon name="server" />
+            <span>全部服务器</span>
+            <small>{servers.length}</small>
+          </button>
+          {allExpanded && (
+            <div className="folder-children">
+              {org.folders.filter(item => !item.parent_id).map(item => folder(item.id))}
+              {visible.map(row)}
+            </div>
+          )}
+        </div>
 
         {!!org.tags.length && (
           <>
             <div className="asset-label">标签</div>
-            {org.tags.map(tag => (
-              <button className={`asset-row ${filter === `tag:${tag.id}` ? 'selected' : ''}`} key={tag.id} onClick={() => setFilter(filter === `tag:${tag.id}` ? 'all' : `tag:${tag.id}`)}>
-                <Icon name="tag" />
-                <span>{tag.name}</span>
-                <small>{org.tag_links.filter(link => link.tag_id === tag.id).length}</small>
-              </button>
-            ))}
+            {org.tags.map(tag => {
+              const selected = filter === `tag:${tag.id}`;
+              return (
+                <div className="asset-tree-root" key={tag.id}>
+                  <button
+                    className={`asset-row ${selected ? 'selected' : ''}`}
+                    aria-expanded={selected}
+                    onClick={() => {
+                      if (selected) {
+                        setFilter('all');
+                        setAllOpen(true);
+                      } else {
+                        setFilter(`tag:${tag.id}`);
+                      }
+                    }}
+                  >
+                    <span className={`disclosure ${selected ? 'open' : ''}`}>›</span>
+                    <Icon name="tag" />
+                    <span>{tag.name}</span>
+                    <small>{org.tag_links.filter(link => link.tag_id === tag.id).length}</small>
+                  </button>
+                  {selected && (
+                    <div className="folder-children">
+                      {visible.map(row)}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </>
         )}
 
         {([
           { id: 'databases', name: '数据库', icon: 'database', empty: '暂无数据库连接，点击 + 创建', items: databases, add: () => database(), select: (item: { id: string; name: string }) => database(item) },
-          { id: 'credentials', name: '凭据组', icon: 'key', empty: '暂无凭据组', items: credentials, add: manage, select: manage },
+          { id: 'credentials', name: '凭据组', icon: 'key', empty: '暂无凭据组', items: credentials, add: () => manage('credentials'), select: () => manage('credentials') },
           { id: 'snippets', name: '命令片段', icon: 'snippets', empty: '暂无命令片段，点击 + 创建', items: savedSnippets, add: snippets, select: snippets },
         ]).map(section => (
           <div className={`asset-group section-${section.id}`} key={section.id}>
@@ -367,6 +498,21 @@ export function AssetSidebar({ servers, current, ready, connect, add, manage, da
           style={{ top: menuPos.top, left: menuPos.left }}
         >
           <div className="asset-menu-label">目录：{menuFolder.name}（{menuFolderServerIds.length} 台）</div>
+          {folderDepth(menuFolder.id) < 3 && (
+            <button role="menuitem" onClick={() => openCreateFolder(menuFolder.id)}>新建子目录</button>
+          )}
+          <button
+            role="menuitem"
+            onClick={() => {
+              const target = menuFolder;
+              setMenu(null);
+              const next = window.prompt('目录名称', target.name);
+              if (next?.trim()) void operate('folder.rename', { id: target.id, input: { name: next.trim() } }, '已重命名目录');
+            }}
+          >
+            重命名目录
+          </button>
+          <div className="asset-menu-divider" />
           {menuFolderServerIds.length === 0 ? (
             <div className="asset-menu-label">此目录暂无主机</div>
           ) : (
@@ -404,7 +550,54 @@ export function AssetSidebar({ servers, current, ready, connect, add, manage, da
             </>
           )}
           <div className="asset-menu-divider" />
-          <button role="menuitem" onClick={() => { setMenu(null); manage(); }}>批量/管理标签…</button>
+          <button role="menuitem" onClick={() => { setMenu(null); manage('servers'); }}>批量/管理标签…</button>
+        </div>,
+        document.querySelector('.app') || document.body,
+      )}
+      {folderModal && createPortal(
+        <div className="scrim" onPointerDown={event => { if (event.target === event.currentTarget && !busy) setFolderModal(null); }}>
+          <section className="dialog" role="dialog" aria-modal="true" aria-label="新建目录">
+            <div className="dialog-heading">
+              <h2>新建目录</h2>
+              <button type="button" disabled={busy} onClick={() => setFolderModal(null)}>关闭</button>
+            </div>
+            <label>
+              目录名称
+              <input
+                autoFocus
+                aria-label="目录名称"
+                placeholder="输入目录名称"
+                value={newFolderName}
+                onChange={event => setNewFolderName(event.target.value)}
+                onKeyDown={event => {
+                  if (event.key === 'Enter' && newFolderName.trim()) {
+                    event.preventDefault();
+                    void submitCreateFolder();
+                  }
+                }}
+              />
+            </label>
+            <label>
+              上级目录
+              <select
+                aria-label="上级目录"
+                value={newFolderParentId}
+                onChange={event => setNewFolderParentId(event.target.value)}
+              >
+                <option value="">根目录（一级目录）</option>
+                {org.folders
+                  .filter(item => folderDepth(item.id) < 3)
+                  .sort((a, b) => folderPath(a.id).localeCompare(folderPath(b.id)))
+                  .map(item => (
+                    <option key={item.id} value={item.id}>{folderPath(item.id)}</option>
+                  ))}
+              </select>
+            </label>
+            <div className="dialog-actions">
+              <button type="button" disabled={busy} onClick={() => setFolderModal(null)}>取消</button>
+              <button type="button" className="primary" disabled={busy || !newFolderName.trim()} onClick={() => void submitCreateFolder()}>创建</button>
+            </div>
+          </section>
         </div>,
         document.querySelector('.app') || document.body,
       )}

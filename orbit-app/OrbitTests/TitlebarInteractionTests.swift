@@ -39,6 +39,30 @@ final class TitlebarInteractionTests: XCTestCase {
     }
 
     @MainActor
+    func testDoubleClickActionZoomsResizableWindow() {
+        let defaults = UserDefaults.standard
+        let original = defaults.object(forKey: "AppleActionOnDoubleClick")
+        defaults.set("Maximize", forKey: "AppleActionOnDoubleClick")
+        defer {
+            if let original {
+                defaults.set(original, forKey: "AppleActionOnDoubleClick")
+            } else {
+                defaults.removeObject(forKey: "AppleActionOnDoubleClick")
+            }
+        }
+
+        let window = makeWindow()
+        defer { window.close() }
+        let initialFrame = window.frame
+
+        TitlebarInteractionController.performDoubleClickAction(on: window)
+
+        if window.screen != nil {
+            XCTAssertTrue(window.isZoomed || window.frame != initialFrame)
+        }
+    }
+
+    @MainActor
     private func makeWindow() -> NSWindow {
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),

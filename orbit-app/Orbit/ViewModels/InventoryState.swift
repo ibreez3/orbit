@@ -88,6 +88,10 @@ struct ServerTreeProjection {
     let visibleSystemViews: [ServerSystemView]
     let tags: [ServerTag]
 
+    var quickSystemViews: [ServerSystemView] {
+        visibleSystemViews.filter { $0 != .all }
+    }
+
     private let servers: [Server]
     private let foldersById: [String: ServerFolder]
     private let tagIdsByServer: [String: Set<String>]

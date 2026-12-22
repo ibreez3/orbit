@@ -171,8 +171,12 @@ struct MainView: View {
             unifiedTopBar
                 .zIndex(20)
             workspaceLayout
+                .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+                .clipped()
                 .zIndex(0)
         }
+        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+        .clipped()
         .ignoresSafeArea(.container, edges: .top)
     }
 
@@ -261,6 +265,7 @@ struct MainView: View {
                         themeTerminalColor
                         Color.primary.opacity(themeColorScheme == .dark ? 0.055 : 0.04)
                     }
+                    WindowDragArea()
                     Divider()
                 }
             )
@@ -290,6 +295,9 @@ struct MainView: View {
 
                     SessionToolOverlayView(appState: appState, mode: .floating)
                 }
+                .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+                .clipped()
+                .layoutPriority(1)
                 if let activeTool = toolState.activeTool,
                    activeTool.tool == .sftp,
                    activeTool.presentation == .pinned,
@@ -308,6 +316,8 @@ struct MainView: View {
                 }
                 StatusBarView(appState: appState)
             }
+            .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+            .clipped()
 
             if let activeTool = toolState.activeTool,
                activeTool.tool != .ai,
@@ -422,17 +432,6 @@ struct MainView: View {
             emptyState
         } else {
             ZStack {
-                if !terminalBackgroundImagePath.isEmpty,
-                   let nsImage = NSImage(contentsOfFile: terminalBackgroundImagePath) {
-                    Image(nsImage: nsImage)
-                        .resizable()
-                        .scaledToFill()
-                        .blur(radius: CGFloat(terminalBackgroundBlurRadius))
-                        .clipped()
-                        .allowsHitTesting(false)
-                        .zIndex(-1)
-                }
-
                 ForEach(tabState.tabs.filter { $0.type == .terminal }) { tab in
                     let isActive = tab.id == tabState.activeTabId
                     terminalTabContainer(tab, isActive: isActive)
@@ -449,8 +448,23 @@ struct MainView: View {
                         .zIndex(2)
                 }
             }
+            .background {
+                if !terminalBackgroundImagePath.isEmpty,
+                   let nsImage = NSImage(contentsOfFile: terminalBackgroundImagePath) {
+                    GeometryReader { proxy in
+                        Image(nsImage: nsImage)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: proxy.size.width, height: proxy.size.height)
+                            .blur(radius: CGFloat(terminalBackgroundBlurRadius))
+                            .clipped()
+                    }
+                    .allowsHitTesting(false)
+                }
+            }
             .transaction { $0.animation = nil }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+            .clipped()
         }
     }
 
@@ -967,17 +981,17 @@ private struct WindowDragArea: NSViewRepresentable {
 }
 
 private final class WindowDragNSView: NSView {
-    override var mouseDownCanMoveWindow: Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
 
     override func mouseDown(with event: NSEvent) {
         guard let window else {
             super.mouseDown(with: event)
             return
         }
-        if event.clickCount == 2 {
+        if event.clickCount >= 2 {
             TitlebarInteractionController.performDoubleClickAction(on: window)
-        } else {
-            window.performDrag(with: event)
+            return
         }
+        window.performDrag(with: event)
     }
 }

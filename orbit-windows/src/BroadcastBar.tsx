@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 
 export type BroadcastTarget = { paneId: string; label: string; serverId: string };
@@ -49,9 +49,18 @@ export function BroadcastBar({
   onCacheDir: (key: string, entries: CachedFileEntry[]) => void;
 }) {
   const [command, setCommand] = useState('');
+  const [appendNewline, setAppendNewline] = useState(true);
   const [history, setHistory] = useState<string[]>(readHistory);
   const [fileEntries, setFileEntries] = useState<CachedFileEntry[]>([]);
   const [loadingFiles, setLoadingFiles] = useState(false);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  useLayoutEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(Math.max(el.scrollHeight, 32), 160)}px`;
+  }, [command]);
 
   const atMatch = /(?:^|\s)@([^\s]*)$/.exec(command);
   const atQuery = atMatch ? atMatch[1].toLowerCase() : null;
@@ -98,13 +107,18 @@ export function BroadcastBar({
     setCommand(prev => prev.replace(/@[^\s]*$/, `${quoted} `));
   }
 
-  function submit(event: React.FormEvent) {
-    event.preventDefault();
+  function submitCommand() {
     if (!command.trim() || !selectedIds.length) return;
     recordHistory(command);
     setHistory(readHistory());
-    onSend(`${command}\r`, selectedIds);
+    const normalized = command.replace(/\r?\n/g, '\r');
+    onSend(appendNewline ? `${normalized}\r` : normalized, selectedIds);
     setCommand('');
+  }
+
+  function submit(event: React.FormEvent) {
+    event.preventDefault();
+    submitCommand();
   }
 
   return (
@@ -125,6 +139,10 @@ export function BroadcastBar({
             </button>
           );
         })}
+        <label className="broadcast-newline-toggle">
+          <input type="checkbox" checked={appendNewline} onChange={e => setAppendNewline(e.target.checked)} />
+          <span>自动回车</span>
+        </label>
         <button type="button" className="broadcast-close" aria-label="关闭群发命令栏" onClick={onClose}>×</button>
       </div>
 
@@ -149,11 +167,19 @@ export function BroadcastBar({
       )}
 
       <form className="broadcast-form" onSubmit={submit}>
-        <input
+        <textarea
+          ref={textareaRef}
+          rows={1}
           aria-label="群发命令输入"
-          placeholder="输入命令群发到已选终端（支持历史补全，输入 @ 选择远端文件）"
+          placeholder="输入命令群发到已选终端（Enter 发送，Shift+Enter 换行，输入 @ 选择远端文件）"
           value={command}
           onChange={e => setCommand(e.target.value)}
+          onKeyDown={e => {
+            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+              e.preventDefault();
+              submitCommand();
+            }
+          }}
         />
         <button type="submit" className="primary" disabled={!command.trim() || !selectedIds.length}>
           发送至 {selectedIds.length} 个会话
