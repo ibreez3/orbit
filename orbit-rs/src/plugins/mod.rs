@@ -1,13 +1,12 @@
 pub mod manifest;
+pub mod policy;
 pub mod registry;
 pub mod rpc;
-pub mod templates;
 
 use crate::db::Database;
 use crate::models::ServerInput;
 use crate::plugins::manifest::{
     load_manifest_from_dir, InstalledPluginView, PluginManifest, PluginRuntime,
-    PluginTemplateSummary,
 };
 use crate::plugins::registry::{PluginRegistryResponse, PluginRegistrySource};
 use crate::plugins::rpc::PluginRpcOutcome;
@@ -28,7 +27,6 @@ const MAX_LOG_LINES: usize = 200;
 pub struct PluginCatalogResponse {
     pub plugins_dir: String,
     pub installed: Vec<InstalledPluginView>,
-    pub templates: Vec<PluginTemplateSummary>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -139,7 +137,6 @@ impl PluginHost {
     pub fn list_catalog(&self, db: &Database) -> Result<PluginCatalogResponse> {
         let _ = std::fs::create_dir_all(&self.plugins_dir);
         let mut installed = Vec::new();
-        let mut installed_ids = HashSet::new();
 
         if let Ok(entries) = std::fs::read_dir(&self.plugins_dir) {
             let mut dirs: Vec<PathBuf> = entries
@@ -163,7 +160,6 @@ impl PluginHost {
                         let state = db.get_plugin_state(&manifest.id)?;
                         let configured_secrets = db.list_plugin_secret_keys(&manifest.id)?;
                         let merged_config = merge_default_config(&manifest, &state.config);
-                        installed_ids.insert(manifest.id.clone());
                         installed.push(InstalledPluginView {
                             id: manifest.id.clone(),
                             manifest,
@@ -209,12 +205,10 @@ impl PluginHost {
         }
 
         installed.sort_by(|a, b| a.manifest.name.cmp(&b.manifest.name));
-        let templates = templates::list_templates(&installed_ids);
 
         Ok(PluginCatalogResponse {
             plugins_dir: self.plugins_dir.to_string_lossy().to_string(),
             installed,
-            templates,
         })
     }
 
@@ -257,33 +251,6 @@ impl PluginHost {
         self.list_catalog(db)
     }
 
-    pub fn install_template(
-        &self,
-        db: &Database,
-        template_id: &str,
-    ) -> Result<PluginCatalogResponse> {
-        let already_installed = self.plugins_dir.join(template_id).is_dir();
-        let prev_state = if already_installed {
-            Some(db.get_plugin_state(template_id)?)
-        } else {
-            None
-        };
-        let installed_id = templates::install_template(&self.plugins_dir, template_id)?;
-        if let Some(prev) = prev_state {
-            db.upsert_plugin_state(&installed_id, prev.enabled, prev.pinned)?;
-        } else {
-            let should_pin = matches!(installed_id.as_str(), "com.orbit.docker" | "com.orbit.aliyun");
-            let existing_pinned = self
-                .list_catalog(db)?
-                .installed
-                .iter()
-                .filter(|p| p.pinned && p.id != installed_id)
-                .count();
-            db.upsert_plugin_state(&installed_id, true, should_pin && existing_pinned < MAX_PINNED_PLUGINS)?;
-        }
-        self.list_catalog(db)
-    }
-
     pub fn fetch_registry(&self, db: &Database) -> Result<PluginRegistryResponse> {
         let catalog = self.list_catalog(db)?;
         let versions = registry::installed_version_map(&catalog.installed);
@@ -305,6 +272,17 @@ impl PluginHost {
         url: &str,
     ) -> Result<Vec<PluginRegistrySource>> {
         registry::remove_registry_source(db, url)
+    }
+
+    pub fn handle_agent_request(
+        &self,
+        db: &Database,
+        pool: &SessionPool,
+        redact_secrets: bool,
+        action: &str,
+        args: Value,
+    ) -> Result<Value> {
+        policy::handle_agent_request(self, db, pool, redact_secrets, action, args)
     }
 
     pub fn install_from_url(
@@ -638,6 +616,10 @@ runtime:
   command: python3
   args: ["bin/main.py"]
   timeoutMs: 8000
+  platforms:
+    windows-x64:
+      command: python
+      args: ["bin/main.py"]
 configSchema:
   - key: enabled
     label: Enable Flag
@@ -656,6 +638,7 @@ permissions:
         assert_eq!(manifest.id, "com.example.demo");
         assert_eq!(manifest.runtime.kind, "process");
         assert_eq!(manifest.runtime.args, vec!["bin/main.py"]);
+        assert!(manifest.runtime.platforms.contains_key("windows-x64"));
         assert_eq!(manifest.config_schema.len(), 1);
         assert_eq!(manifest.config_schema[0].options.len(), 1);
         assert!(manifest.has_permission("ssh.exec"));
@@ -666,10 +649,51 @@ permissions:
     fn plugin_host_install_secrets_isolation_and_rpc_roundtrip() {
         let db = Database::new(":memory:").unwrap();
         let pool = SessionPool::new();
-        let temp_dir = std::env::temp_dir().join(format!("orbit-plugin-test-{}", uuid::Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!("orbit-plugin-test-{}", uuid::Uuid::new_v4()));
+        let temp_dir = root.join("plugins");
         let host = PluginHost::new(temp_dir.clone());
 
-        let cat = host.install_template(&db, "com.orbit.log-pack").unwrap();
+        let log_pack_src = root.join("src-log-pack");
+        std::fs::create_dir_all(&log_pack_src).unwrap();
+        std::fs::write(
+            log_pack_src.join("manifest.yaml"),
+            r##"apiVersion: orbit.plugin/v1
+id: com.test.log-pack
+name: Log Pack Test
+version: 1.0.0
+runtime:
+  type: declarative
+permissions: []
+contributes:
+  highlights:
+    - id: h1
+      pattern: "ERROR"
+      colorHex: "#FF3B30"
+    - id: h2
+      pattern: "WARN"
+      colorHex: "#FF9500"
+    - id: h3
+      pattern: "FATAL"
+      colorHex: "#FF2D55"
+  snippets:
+    - name: s1
+      command: "echo 1"
+      description: "d1"
+      tags: ["log"]
+    - name: s2
+      command: "echo 2"
+      description: "d2"
+      tags: ["log"]
+    - name: s3
+      command: "echo 3"
+      description: "d3"
+      tags: ["log"]
+"##,
+        )
+        .unwrap();
+        let cat = host
+            .install_from_local(&db, log_pack_src.to_str().unwrap())
+            .unwrap();
         assert_eq!(cat.installed.len(), 1);
         assert_eq!(cat.installed[0].manifest.contributes.highlights.len(), 3);
         assert_eq!(cat.installed[0].manifest.contributes.snippets.len(), 3);
@@ -726,7 +750,7 @@ for line in sys.stdin:
         host.save_config(&db, "com.test.echo", &json!({}), &secrets).unwrap();
 
         assert_eq!(db.get_plugin_secret("com.test.echo", "apiToken").unwrap().as_deref(), Some("super-secret-xyz"));
-        assert_eq!(db.get_plugin_secret("com.orbit.log-pack", "apiToken").unwrap(), None);
+        assert_eq!(db.get_plugin_secret("com.test.log-pack", "apiToken").unwrap(), None);
 
         let res = host
             .call_plugin(&db, &pool, true, "com.test.echo", "panel.render", json!({}))
@@ -741,67 +765,91 @@ for line in sys.stdin:
         assert_eq!(sync2.created, 0);
         assert_eq!(sync2.updated, 1);
 
-        let _ = std::fs::remove_dir_all(&temp_dir);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
-    fn docker_template_executes_and_preserves_state_on_reinstall() {
+    fn local_install_executes_panel_action_and_preserves_state_on_reinstall() {
         let db = Database::new(":memory:").unwrap();
         let pool = SessionPool::new();
-        let temp_dir = std::env::temp_dir().join(format!("orbit-docker-plugin-{}", uuid::Uuid::new_v4()));
-        let host = PluginHost::new(temp_dir.clone());
+        let root = std::env::temp_dir().join(format!("orbit-local-plugin-{}", uuid::Uuid::new_v4()));
+        let plugins_dir = root.join("plugins");
+        let src_dir = root.join("src");
+        std::fs::create_dir_all(&src_dir).unwrap();
+        std::fs::write(
+            src_dir.join("manifest.yaml"),
+            r#"apiVersion: orbit.plugin/v1
+id: com.test.panel
+name: Panel Test
+version: 1.0.0
+runtime:
+  type: process
+  command: python3
+  args: ["main.py"]
+permissions:
+  - panel.render
+contributes:
+  panels:
+    - id: main-panel
+      title: Panel Test
+      icon: puzzlepiece.extension
+      location: right_dock
+      scope: ssh_session
+"#,
+        )
+        .unwrap();
+        std::fs::write(
+            src_dir.join("main.py"),
+            r#"import json, sys
+def send(o):
+    sys.stdout.write(json.dumps(o) + "\n")
+    sys.stdout.flush()
+for line in sys.stdin:
+    msg = json.loads(line)
+    m = msg.get("method")
+    if m == "shutdown":
+        break
+    if m == "initialize":
+        send({"jsonrpc": "2.0", "id": msg["id"], "result": {"ok": True}})
+    elif m == "panel.render":
+        send({"jsonrpc": "2.0", "id": msg["id"], "result": {"title": "Panel OK", "blocks": []}})
+    elif m == "panel.action":
+        name = ((msg.get("params") or {}).get("payload") or {}).get("name", "")
+        send({"jsonrpc": "2.0", "id": msg["id"], "result": {"insertCommand": f"echo {name}"}})
+"#,
+        )
+        .unwrap();
+        let host = PluginHost::new(plugins_dir);
 
-        let cat = host.install_template(&db, "com.orbit.docker").unwrap();
-        let docker = cat.installed.iter().find(|p| p.id == "com.orbit.docker").unwrap();
-        assert_eq!(docker.manifest.version, "1.1.1");
-        assert!(docker.pinned);
+        let cat = host.install_from_local(&db, src_dir.to_str().unwrap()).unwrap();
+        let plugin = cat.installed.iter().find(|p| p.id == "com.test.panel").unwrap();
+        assert!(plugin.enabled);
+        assert!(plugin.pinned);
 
         let render = host
-            .call_plugin(&db, &pool, true, "com.orbit.docker", "panel.render", json!({"panelId": "docker-containers", "sessionContext": {}}))
+            .call_plugin(&db, &pool, true, "com.test.panel", "panel.render", json!({"panelId": "main-panel", "sessionContext": {}}))
             .unwrap();
-        assert_eq!(render.result["title"], "Docker 管理");
+        assert_eq!(render.result["title"], "Panel OK");
 
-        let exec_res = host
+        let action = host
             .call_plugin(
                 &db,
                 &pool,
                 true,
-                "com.orbit.docker",
+                "com.test.panel",
                 "panel.action",
-                json!({
-                    "panelId": "docker-containers",
-                    "actionId": "exec_shell",
-                    "payload": {"name": "doc-image-store"},
-                    "sessionContext": {"serverId": "srv-1"}
-                }),
+                json!({"panelId": "main-panel", "actionId": "run", "payload": {"name": "demo"}, "sessionContext": {}}),
             )
             .unwrap();
-        assert!(exec_res.result["insertCommand"].as_str().unwrap().contains("docker exec -it doc-image-store"));
+        assert_eq!(action.result["insertCommand"], "echo demo");
 
-        let pull_res = host
-            .call_plugin(
-                &db,
-                &pool,
-                true,
-                "com.orbit.docker",
-                "panel.action",
-                json!({
-                    "panelId": "docker-containers",
-                    "actionId": "pull_image",
-                    "payload": {"image": "nginx:alpine"},
-                    "sessionContext": {"serverId": "srv-1"}
-                }),
-            )
-            .unwrap();
-        assert_eq!(pull_res.result["insertCommand"], "docker pull nginx:alpine");
+        host.set_state(&db, "com.test.panel", true, false).unwrap();
+        let reinstalled = host.install_from_local(&db, src_dir.to_str().unwrap()).unwrap();
+        let after = reinstalled.installed.iter().find(|p| p.id == "com.test.panel").unwrap();
+        assert!(after.enabled);
+        assert!(!after.pinned);
 
-        host.set_state(&db, "com.orbit.docker", true, false).unwrap();
-        let reinstalled = host.install_template(&db, "com.orbit.docker").unwrap();
-        let docker_after = reinstalled.installed.iter().find(|p| p.id == "com.orbit.docker").unwrap();
-        assert!(docker_after.enabled);
-        assert!(!docker_after.pinned);
-
-        let _ = std::fs::remove_dir_all(&temp_dir);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -1066,38 +1114,6 @@ permissions:
         assert!(expected_data_dir.is_dir());
         host.uninstall(&db, "com.test.permok").unwrap();
         assert!(!expected_data_dir.exists());
-
-        let _ = std::fs::remove_dir_all(&temp_dir);
-    }
-
-    #[test]
-    fn jmeter_template_installs_and_renders_without_session() {
-        let db = Database::new(":memory:").unwrap();
-        let pool = SessionPool::new();
-        let temp_dir = std::env::temp_dir().join(format!("orbit-jmeter-tpl-{}", uuid::Uuid::new_v4()));
-        let host = PluginHost::new(temp_dir.clone());
-
-        let cat = host.install_template(&db, "com.orbit.jmeter").unwrap();
-        let jm = cat.installed.iter().find(|p| p.id == "com.orbit.jmeter").unwrap();
-        assert!(jm.load_error.is_none(), "load_error: {:?}", jm.load_error);
-        assert!(jm.manifest.runtime.platforms.contains_key("windows-x64"));
-        assert!(jm.manifest.has_permission("ssh.exec"));
-        assert!(jm.manifest.has_permission("sftp.transfer"));
-        assert!(jm.manifest.has_permission("servers.read"));
-        assert!(jm.manifest.has_permission("panel.render"));
-
-        let render = host
-            .call_plugin(
-                &db,
-                &pool,
-                true,
-                "com.orbit.jmeter",
-                "panel.render",
-                json!({"panelId": "jmeter-console", "sessionContext": {}}),
-            )
-            .unwrap();
-        assert!(render.result["title"].as_str().unwrap().contains("JMeter"));
-        assert_eq!(render.result["blocks"][0]["type"], "empty_state");
 
         let _ = std::fs::remove_dir_all(&temp_dir);
     }

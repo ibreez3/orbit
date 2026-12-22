@@ -33,6 +33,7 @@ final class AgentGateway {
     private var socketServer: AgentSocketServer?
     private var pendingAdmissions: [String: PendingAdmission] = [:]
     private var pendingWrites: [String: PendingWrite] = [:]
+    private var oneTimePluginGrants: [String: Set<String>] = [:]
     private var jobOwners: [String: String] = [:]
     private var jobServers: [String: String] = [:]
     private var disabledServers: Set<String> = []
@@ -134,6 +135,7 @@ final class AgentGateway {
         socketServer = nil
         pendingAdmissions.removeAll()
         pendingWrites.removeAll()
+        oneTimePluginGrants.removeAll()
         jobOwners.removeAll()
         jobServers.removeAll()
         lock.unlock()
@@ -185,6 +187,7 @@ final class AgentGateway {
         lock.lock()
         let exec = execService
         let shells = shellManager
+        oneTimePluginGrants.removeValue(forKey: sessionId)
         let jobs = jobOwners
             .filter { $0.value == sessionId }
             .map(\.key)
@@ -207,12 +210,24 @@ final class AgentGateway {
         }
     }
 
+    func applyPluginTargetPolicyChange(pluginId: String, targetId: String, allowWrite: Bool) {
+        let grantKey = "plugin:\(pluginId):\(targetId)"
+        if !allowWrite {
+            sessions.revokeServer(serverId: grantKey)
+            lock.lock()
+            oneTimePluginGrants.removeAll()
+            lock.unlock()
+        }
+    }
+
     func handle(_ request: AgentRequest) async -> AgentResponse {
         switch request.op {
         case .hello:
             return await handleHello(request)
         case .admissionStatus:
             return handleAdmissionStatus(request)
+        case .listTools:
+            return await handleListTools(request)
         case .call:
             return await handleCall(request)
         case .ping:
@@ -222,6 +237,29 @@ final class AgentGateway {
             ]))
         case .revoke:
             return handleRevoke(request)
+        }
+    }
+
+    private func handleListTools(_ request: AgentRequest) async -> AgentResponse {
+        guard isRunning else {
+            return ok(request.id, .object(["tools": .array([])]))
+        }
+        do {
+            let response = try await OrbitBridge.shared.pluginAgentRequestAsync(
+                "plugins.agent_mcp_tools",
+                arguments: [:],
+                as: PluginAgentMcpToolsResponse.self
+            )
+            let encoded = try AgentJSONValue.encoding(response.tools.map {
+                MCPToolDefinition(
+                    name: $0.name,
+                    description: $0.description,
+                    inputSchema: (try? AgentJSONValue.encoding($0.inputSchema)) ?? .object([:])
+                )
+            })
+            return ok(request.id, .object(["tools": encoded]))
+        } catch {
+            return ok(request.id, .object(["tools": .array([])]))
         }
     }
 
@@ -429,8 +467,260 @@ final class AgentGateway {
         case AgentToolName.jobCancel:
             return await handleJobCancel(request, execService: execService, sessionId: sessionId)
         default:
+            return await handlePluginTool(request, tool: tool, credential: credential)
+        }
+    }
+
+    private func handlePluginTool(
+        _ request: AgentRequest,
+        tool: String,
+        credential: AgentSessionCredential
+    ) async -> AgentResponse {
+        let sessionId = credential.sessionId
+        let rawArgs = (request.args?.jsonString?.data(using: .utf8))
+            .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+        let evaluation: PluginAgentEvaluationResponse
+        do {
+            evaluation = try await OrbitBridge.shared.pluginAgentRequestAsync(
+                "plugins.agent_evaluate_call",
+                arguments: ["tool": tool, "args": rawArgs],
+                as: PluginAgentEvaluationResponse.self
+            )
+        } catch {
+            return errorResponse(request.id, .invalidRequest, error.localizedDescription)
+        }
+        guard evaluation.matched else {
             return errorResponse(request.id, .invalidRequest, "Unsupported agent tool: \(tool)")
         }
+        guard evaluation.allowed == true, let detail = evaluation.evaluation else {
+            let codeRaw = evaluation.code ?? "invalid_request"
+            let message = evaluation.message ?? "Plugin tool call denied by policy"
+            record(AgentAuditEvent(
+                type: "agent.plugin.denied",
+                sessionId: sessionId,
+                agent: sessions.agentName(sessionId: sessionId),
+                tool: tool,
+                command: "\(codeRaw): \(message)",
+                result: "denied"
+            ))
+            let mappedCode: AgentErrorCode
+            switch codeRaw {
+            case "target_not_exposed":
+                mappedCode = .serverNotExposed
+            case "read_only_policy", "tool_disabled", "resource_denied", "namespace_out_of_scope":
+                mappedCode = .writeDenied
+            default:
+                mappedCode = .invalidRequest
+            }
+            return errorResponse(request.id, mappedCode, message)
+        }
+
+        let generation = currentGeneration()
+        if detail.approval == "sessionWrite" && !sessions.hasWriteGrant(sessionId: sessionId, serverId: detail.grantKey) {
+            switch await requestPluginApproval(sessionId: sessionId, detail: detail, highRisk: false, generation: generation) {
+            case .approved:
+                break
+            case .pending(let requestId):
+                return ok(request.id, .object([
+                    "status": .string("pending_approval"),
+                    "requestId": .string(requestId),
+                    "message": .string("Approve this plugin write action in Hostwren, then retry the same call.")
+                ]))
+            case .denied(let error):
+                return AgentResponse(id: request.id, ok: false, result: nil, error: error)
+            }
+        } else if detail.approval == "perCallHighRisk" && !consumeOneTimePluginGrant(sessionId: sessionId, fingerprint: detail.fingerprint) {
+            switch await requestPluginApproval(sessionId: sessionId, detail: detail, highRisk: true, generation: generation) {
+            case .approved:
+                break
+            case .pending(let requestId):
+                return ok(request.id, .object([
+                    "status": .string("pending_approval"),
+                    "requestId": .string(requestId),
+                    "message": .string("Approve this high-risk action in Hostwren (one-time only), then retry the same call.")
+                ]))
+            case .denied(let error):
+                return AgentResponse(id: request.id, ok: false, result: nil, error: error)
+            }
+        }
+
+        guard isCurrentGeneration(generation), sessions.validate(credential) == .valid else {
+            return errorResponse(request.id, .sessionExpired, "The agent session ended")
+        }
+
+        do {
+            let execution = try await OrbitBridge.shared.pluginAgentRequestAsync(
+                "plugins.agent_execute_call",
+                arguments: ["tool": tool, "args": rawArgs],
+                as: PluginAgentExecutionResponse.self
+            )
+            let count = (execution.redactionCount ?? 0) > 0 ? execution.redactionCount : nil
+            record(AgentAuditEvent(
+                type: "agent.plugin",
+                sessionId: sessionId,
+                agent: sessions.agentName(sessionId: sessionId),
+                serverId: execution.targetId ?? detail.targetId,
+                tool: tool,
+                command: execution.summary ?? detail.summary,
+                mode: execution.mode ?? detail.mode,
+                result: "ok",
+                redactionCount: count
+            ))
+            let resultValue = (try? AgentJSONValue.encoding(execution.result)) ?? .object([:])
+            return ok(request.id, resultValue)
+        } catch {
+            record(AgentAuditEvent(
+                type: "agent.plugin",
+                sessionId: sessionId,
+                agent: sessions.agentName(sessionId: sessionId),
+                serverId: detail.targetId,
+                tool: tool,
+                command: detail.summary,
+                mode: detail.mode,
+                result: "failed"
+            ))
+            return errorResponse(request.id, .invalidRequest, error.localizedDescription)
+        }
+    }
+
+    private func consumeOneTimePluginGrant(sessionId: String, fingerprint: String) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard var grants = oneTimePluginGrants[sessionId], grants.remove(fingerprint) != nil else {
+            return false
+        }
+        oneTimePluginGrants[sessionId] = grants
+        return true
+    }
+
+    private func storeOneTimePluginGrant(sessionId: String, fingerprint: String) {
+        lock.lock()
+        oneTimePluginGrants[sessionId, default: []].insert(fingerprint)
+        lock.unlock()
+    }
+
+    private func requestPluginApproval(
+        sessionId: String,
+        detail: PluginAgentEvaluationDetail,
+        highRisk: Bool,
+        generation: UInt64
+    ) async -> WriteApprovalOutcome {
+        let requestId = UUID().uuidString
+        lock.lock()
+        guard let approval else {
+            lock.unlock()
+            return .denied(AgentErrorBody(
+                code: .orbitUnavailable,
+                message: "Hostwren agent gateway is not configured"
+            ))
+        }
+        pendingWrites[requestId] = PendingWrite(sessionId: sessionId, status: .pending, error: nil)
+        lock.unlock()
+
+        let agentName = sessions.agentName(sessionId: sessionId) ?? "AI Agent"
+        let writeRequest = AgentWriteRequest(
+            requestId: requestId,
+            agentName: agentName,
+            serverId: detail.grantKey,
+            serverName: detail.targetName,
+            command: detail.summary,
+            highRisk: highRisk,
+            targetLabel: detail.targetName
+        )
+        Task { [weak self] in
+            guard let self else { return }
+            let approved = await approval.requestWrite(writeRequest)
+            let status = try? await OrbitBridge.shared.pluginAgentRequestAsync(
+                "plugins.agent_is_target_exposed",
+                arguments: ["pluginId": detail.pluginId, "targetId": detail.targetId],
+                as: PluginAgentExposureStatus.self
+            )
+            let stillAllowed = self.isCurrentGeneration(generation)
+                && self.sessions.agentName(sessionId: sessionId) != nil
+                && (status?.exposed == true)
+                && (status?.allowWrite == true)
+            guard stillAllowed else {
+                let body = AgentErrorBody(
+                    code: .writeDenied,
+                    message: "Plugin target policy changed before approval completed"
+                )
+                self.setWriteApproval(requestId, status: .denied, error: body)
+                self.record(AgentAuditEvent(
+                    type: "agent.plugin.denied",
+                    sessionId: sessionId,
+                    agent: agentName,
+                    serverId: detail.targetId,
+                    tool: detail.mcpName,
+                    command: detail.summary,
+                    result: "denied"
+                ))
+                return
+            }
+            if approved {
+                if !highRisk {
+                    self.sessions.grantWrite(sessionId: sessionId, serverId: detail.grantKey)
+                }
+                self.setWriteApproval(requestId, status: .approved, error: nil)
+                self.record(AgentAuditEvent(
+                    type: highRisk ? "agent.plugin.high_risk_approved" : "agent.plugin.write_granted",
+                    sessionId: sessionId,
+                    agent: agentName,
+                    serverId: detail.targetId,
+                    tool: detail.mcpName,
+                    command: detail.summary,
+                    result: "approved"
+                ))
+            } else {
+                let body = AgentErrorBody(
+                    code: .writeDenied,
+                    message: "The user denied the plugin operation"
+                )
+                self.setWriteApproval(requestId, status: .denied, error: body)
+                self.record(AgentAuditEvent(
+                    type: "agent.plugin.denied",
+                    sessionId: sessionId,
+                    agent: agentName,
+                    serverId: detail.targetId,
+                    tool: detail.mcpName,
+                    command: detail.summary,
+                    result: "denied"
+                ))
+            }
+        }
+
+        let deadline = Date().addingTimeInterval(approvalWait)
+        while Date() < deadline {
+            if let snapshot = writeApprovalSnapshot(requestId), snapshot.status != .pending {
+                switch snapshot.status {
+                case .approved:
+                    return .approved
+                case .denied, .expired:
+                    return .denied(snapshot.error ?? AgentErrorBody(
+                        code: .writeDenied,
+                        message: "The user denied the plugin operation"
+                    ))
+                case .pending:
+                    break
+                }
+            }
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        if highRisk {
+            let fp = detail.fingerprint
+            Task { [weak self] in
+                let lateDeadline = Date().addingTimeInterval(130)
+                while Date() < lateDeadline {
+                    if let snapshot = self?.writeApprovalSnapshot(requestId), snapshot.status != .pending {
+                        if snapshot.status == .approved {
+                            self?.storeOneTimePluginGrant(sessionId: sessionId, fingerprint: fp)
+                        }
+                        break
+                    }
+                    try? await Task.sleep(nanoseconds: 50_000_000)
+                }
+            }
+        }
+        return .pending(requestId: requestId)
     }
 
     private struct DatabaseSummary: Codable {

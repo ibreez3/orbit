@@ -67,12 +67,52 @@ fn resolve_command(plugin_dir: &Path, manifest: &PluginManifest) -> Result<(Stri
     };
 
     let candidate = plugin_dir.join(&raw_cmd);
-    let resolved_cmd = if candidate.is_file() {
-        candidate.to_string_lossy().to_string()
-    } else {
-        raw_cmd
-    };
-    Ok((resolved_cmd, args))
+    if candidate.is_file() {
+        return Ok((candidate.to_string_lossy().to_string(), args));
+    }
+    #[cfg(target_os = "windows")]
+    {
+        if raw_cmd == "python" || raw_cmd == "python3" {
+            let (py_cmd, py_prefix) = resolve_windows_python(&raw_cmd);
+            let mut full_args = py_prefix;
+            full_args.extend(args);
+            return Ok((py_cmd, full_args));
+        }
+    }
+    Ok((raw_cmd, args))
+}
+
+#[cfg(target_os = "windows")]
+fn resolve_windows_python(preferred: &str) -> (String, Vec<String>) {
+    use std::sync::OnceLock;
+    static CACHED: OnceLock<(String, Vec<String>)> = OnceLock::new();
+    CACHED
+        .get_or_init(|| {
+            let candidates: &[(&str, &[&str])] = &[
+                ("python", &[]),
+                ("py", &["-3"]),
+                ("python3", &[]),
+            ];
+            for (bin, prefix) in candidates {
+                let ok = crate::background_command(bin)
+                    .args(*prefix)
+                    .arg("-c")
+                    .arg("import sys")
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status()
+                    .map(|s| s.success())
+                    .unwrap_or(false);
+                if ok {
+                    return (
+                        (*bin).to_string(),
+                        prefix.iter().map(|s| (*s).to_string()).collect(),
+                    );
+                }
+            }
+            (preferred.to_string(), Vec::new())
+        })
+        .clone()
 }
 
 pub fn invoke_plugin(
@@ -104,7 +144,9 @@ pub fn invoke_plugin(
         .env("ORBIT_PLUGIN_ID", &manifest.id)
         .env("ORBIT_PLUGIN_DATA_DIR", data_dir)
         .env("ORBIT_PROTOCOL_VERSION", "1.0")
-        .env("PYTHONUNBUFFERED", "1");
+        .env("PYTHONUNBUFFERED", "1")
+        .env("PYTHONUTF8", "1")
+        .env("PYTHONIOENCODING", "utf-8");
 
     let mut child = command.spawn().map_err(|e| {
         anyhow!(
@@ -392,6 +434,31 @@ fn handle_host_callback(
                 .ok_or_else(|| anyhow!("缺少 secret key"))?;
             let value = db.get_plugin_secret(&manifest.id, key)?;
             Ok(json!({ "value": value }))
+        }
+        "host.secrets.set" => {
+            let key = params
+                .get("key")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|k| !k.is_empty() && k.len() <= 128)
+                .ok_or_else(|| anyhow!("无效的 secret key"))?;
+            let value = params.get("value").and_then(Value::as_str).unwrap_or("");
+            if value.is_empty() {
+                db.delete_plugin_secret(&manifest.id, key)?;
+            } else {
+                db.set_plugin_secret(&manifest.id, key, value)?;
+            }
+            Ok(json!({ "ok": true }))
+        }
+        "host.secrets.delete" => {
+            let key = params
+                .get("key")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|k| !k.is_empty() && k.len() <= 128)
+                .ok_or_else(|| anyhow!("无效的 secret key"))?;
+            db.delete_plugin_secret(&manifest.id, key)?;
+            Ok(json!({ "ok": true }))
         }
         "host.storage.get" => {
             let key = params

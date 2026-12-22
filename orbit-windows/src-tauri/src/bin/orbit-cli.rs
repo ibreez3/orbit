@@ -94,7 +94,20 @@ fn catalog() -> Value {
         ("orbit_job_cancel", "Cancel this session's job", json!({"jobId":{"type":"string"}}), vec!["jobId"]),
         ("orbit_approval_status", "Check write approval status", json!({"requestId":{"type":"string"}}), vec!["requestId"]),
     ];
-    json!({"tools":definitions.into_iter().map(|(name, description, properties, required)| json!({"name":name,"description":description,"inputSchema":{"type":"object","properties":properties,"required":required,"additionalProperties":false}})).collect::<Vec<_>>()})
+    let mut tools: Vec<Value> = definitions.into_iter().map(|(name, description, properties, required)| json!({"name":name,"description":description,"inputSchema":{"type":"object","properties":properties,"required":required,"additionalProperties":false}})).collect();
+    let mut seen: std::collections::HashSet<String> = tools.iter().filter_map(|t| t["name"].as_str().map(str::to_string)).collect();
+    if let Ok(response) = exchange("list_tools", json!({}), &Value::Null, None) {
+        if let Some(dynamic) = response["result"]["tools"].as_array() {
+            for tool in dynamic {
+                if let Some(name) = tool["name"].as_str() {
+                    if seen.insert(name.to_string()) {
+                        tools.push(tool.clone());
+                    }
+                }
+            }
+        }
+    }
+    json!({"tools":tools})
 }
 
 fn mcp(client: &str) -> Result<(), String> {
@@ -140,6 +153,7 @@ fn run() -> Result<(), String> {
     let number = |name: &str, default: u64| -> Result<u64, String> { option(name).map(|value| value.parse().map_err(|_| format!("{name} 必须为非负整数"))).unwrap_or(Ok(default)) };
     let value = match command {
         "auth" => { let result = auth(&client)?; if result["sessionId"].is_string() { json!({"ok":true,"status":"authenticated","sessionId":result["sessionId"]}) } else { result } },
+        "tools" => catalog(),
         "servers" => call(&client, "orbit_list_servers", json!({}))?,
         "exec" => {
             let server = option("--server").ok_or("缺少 --server")?;
@@ -150,7 +164,7 @@ fn run() -> Result<(), String> {
         "job" => { let operation = args.get(1).map(String::as_str).ok_or("缺少 job 操作")?; let id = args.get(2).ok_or("缺少 job ID")?; let tool = match operation { "status"=>"orbit_job_status", "output"=>"orbit_job_output", "cancel"=>"orbit_job_cancel", _=>return Err("未知 job 操作".into()) }; call(&client, tool, json!({"jobId":id,"cursor":number("--cursor",0)?}))? },
         "revoke" => { let session = credentials(&client, None)?; let response = exchange("revoke", json!({}), &session, None)?; credentials(&client, Some(&Value::Null))?; response },
         "call" => { let tool = args.get(1).ok_or("缺少工具名")?; let input: Value = serde_json::from_str(args.get(2).map(String::as_str).unwrap_or("{}")).map_err(|error|error.to_string())?; call(&client, tool, input)? },
-        _ => { println!("orbit-cli auth|servers|exec|job|revoke|call|mcp [--client NAME]\nexec --server ID --mode read|write --timeout-ms 30000 --wait-ms 1000 -- COMMAND\njob status|output|cancel JOB_ID [--cursor N]"); return Ok(()); }
+        _ => { println!("orbit-cli auth|tools|servers|exec|job|revoke|call|mcp [--client NAME]\nexec --server ID --mode read|write --timeout-ms 30000 --wait-ms 1000 -- COMMAND\njob status|output|cancel JOB_ID [--cursor N]"); return Ok(()); }
     };
     println!("{value}"); Ok(())
 }

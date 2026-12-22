@@ -64,6 +64,13 @@ impl DesktopCore {
             .load(std::sync::atomic::Ordering::Relaxed)
     }
 
+    pub fn plugin_agent_request(&self, action: &str, args: Value) -> Result<Value> {
+        let redact = self.agent_redact_secrets();
+        self.app
+            .plugins
+            .handle_agent_request(&self.app.db, &self.app.pool, redact, action, args)
+    }
+
     pub fn start_job(&self, server_id: &str, command: String, timeout_ms: u32, max_bytes: usize) -> Result<Arc<crate::agent::AgentJob>> {
         if command.trim().is_empty() || command.len() > 64 * 1024 { anyhow::bail!("命令为空或过长"); }
         let server = self.app.db.get_server(server_id)?;
@@ -236,30 +243,36 @@ impl DesktopCore {
             }
             "server.test_input" => {
                 let input: ServerInput = serde_json::from_value(input()?)?;
+                let existing = args
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.trim().is_empty())
+                    .map(|eid| self.app.db.get_server(eid))
+                    .transpose()?;
                 let has_cg = !input.credential_group_id.as_deref().unwrap_or("").trim().is_empty();
                 if input.host.trim().is_empty() || (!has_cg && input.username.trim().is_empty()) || input.port == Some(0) {
                     anyhow::bail!("请填写主机地址、用户名和有效端口");
                 }
                 let server = crate::models::Server {
-                    id: String::new(),
+                    id: existing.as_ref().map(|s| s.id.clone()).unwrap_or_default(),
                     name: input.name.clone(),
                     host: input.host.clone(),
                     port: input.port.unwrap_or(22),
                     group_name: String::new(),
                     auth_type: input.auth_type.clone().unwrap_or_else(|| "password".into()),
                     username: input.username.clone(),
-                    password: input.password.clone().unwrap_or_default(),
-                    private_key: input.private_key.clone().unwrap_or_default(),
+                    password: input.password.clone().or_else(|| existing.as_ref().map(|s| s.password.clone())).unwrap_or_default(),
+                    private_key: input.private_key.clone().or_else(|| existing.as_ref().map(|s| s.private_key.clone())).unwrap_or_default(),
                     key_source: input.key_source.clone().unwrap_or_else(|| "content".into()),
                     key_file_path: input.key_file_path.clone().unwrap_or_default(),
-                    key_passphrase: input.key_passphrase.clone().unwrap_or_default(),
+                    key_passphrase: input.key_passphrase.clone().or_else(|| existing.as_ref().map(|s| s.key_passphrase.clone())).unwrap_or_default(),
                     credential_group_id: input.credential_group_id.clone().unwrap_or_default(),
                     jump_server_id: input.jump_server_id.clone().unwrap_or_default(),
                     proxy_type: input.proxy_type.clone().unwrap_or_default(),
                     proxy_host: input.proxy_host.clone().unwrap_or_default(),
                     proxy_port: input.proxy_port.unwrap_or(0),
                     proxy_username: input.proxy_username.clone().unwrap_or_default(),
-                    proxy_password: input.proxy_password.clone().unwrap_or_default(),
+                    proxy_password: input.proxy_password.clone().or_else(|| existing.as_ref().map(|s| s.proxy_password.clone())).unwrap_or_default(),
                     folder_id: input.folder_id.clone(),
                     is_pinned: false,
                     pin_order: None,
@@ -286,6 +299,10 @@ impl DesktopCore {
             "server.test" => {
                 let server = self.app.db.get_server(id()?)?;
                 crate::transport::create_session(&server, &self.app.db)?;
+            }
+            "ssh.traffic" => {
+                let stats = self.app.ssh.lock().map_err(|_| anyhow::anyhow!("会话锁定失败"))?.get_traffic(id()?)?;
+                return Ok(json!({ "read": stats.bytes_read, "written": stats.bytes_written }));
             }
             "organization.list" => return Ok(serde_json::to_value(self.app.db.server_organization()?)?),
             "folder.create" => return Ok(serde_json::to_value(self.app.db.create_server_folder(&serde_json::from_value(input()?)?)?)?),
@@ -374,7 +391,7 @@ impl DesktopCore {
             }
             "database.delete" => DatabaseStore::delete_connection(&self.app.db, id()?)?,
             "database.test" => return Ok(serde_json::to_value(DatabaseManager::test_connection(&self.app.db, &self.app.pool, id()?, args["install_sqlite"].as_bool().unwrap_or(false))?)?),
-            "database.catalogs" | "database.schema" | "database.query" | "database.backup" | "database.restore" | "database.prepare_import" | "database.import" | "database.agent_list" | "database.agent_schema" | "database.agent_query" => {
+            "database.test_input" | "database.export_table" | "database.catalogs" | "database.schema" | "database.query" | "database.backup" | "database.restore" | "database.prepare_import" | "database.import" | "database.agent_list" | "database.agent_schema" | "database.agent_query" => {
                 if action == "database.agent_query" {
                     let mut scoped_args = args.clone();
                     if let Some(obj) = scoped_args.as_object_mut() {
@@ -508,12 +525,6 @@ impl DesktopCore {
                     self.app.plugins.save_config(&self.app.db, pid, &config, &secrets)?,
                 )?);
             }
-            "plugins.install_template" => {
-                let tid = text("template_id")?;
-                return Ok(serde_json::to_value(
-                    self.app.plugins.install_template(&self.app.db, tid)?,
-                )?);
-            }
             "plugins.uninstall" => {
                 let pid = text("plugin_id")?;
                 return Ok(serde_json::to_value(
@@ -570,6 +581,14 @@ impl DesktopCore {
                 return Ok(serde_json::to_value(
                     self.app.plugins.remove_registry_source(&self.app.db, url)?,
                 )?);
+            }
+            "plugins.agent_overview"
+            | "plugins.agent_save_policy"
+            | "plugins.agent_is_target_exposed"
+            | "plugins.agent_mcp_tools"
+            | "plugins.agent_evaluate_call"
+            | "plugins.agent_execute_call" => {
+                return self.plugin_agent_request(action, args);
             }
             "sync.prepare_pull" => {
                 let cfg: crate::sync::providers::SyncEndpointConfig =
@@ -687,6 +706,9 @@ mod tests {
         core.request("database.save", json!({"id":connection["id"], "input":{"name":"updated", "engine":"mysql"}})).unwrap();
         assert_eq!(DatabaseStore::get_connection(&core.app.db, connection["id"].as_str().unwrap()).unwrap().password, "db-secret");
         assert!(core.request("database.list", json!({})).unwrap()[0].get("password").is_none());
+        assert!(core.request("database.test_input", json!({"id":connection["id"], "input":{"name":"u", "engine":"unsupported"}})).is_err());
+        assert!(core.request("database.export_table", json!({"id":connection["id"], "namespace":"public", "table":"t", "data":false, "path":"/tmp/x.sql"})).is_err());
+        assert!(core.request("ssh.traffic", json!({"id":"missing"})).is_err());
         assert!(core.request("not.an.operation", json!({})).is_err());
         assert!(core.request("server.update", json!({})).is_err());
     }

@@ -1,0 +1,205 @@
+apiVersion: orbit.plugin/v1
+id: com.orbit.k8s
+name: Kubernetes 集群与 AI 运维
+version: 1.0.0
+minOrbitVersion: 0.1.15
+author: Orbit Official
+description: 支持借道 SSH 远端 kubectl 与本机 Kubeconfig / Vault Token 直连双模式管理 Kubernetes 集群，并向 AI Agent 提供四层能力边界受控的 MCP 工具
+homepage: https://github.com/ibreez3/orbit
+runtime:
+  type: process
+  command: python3
+  args: ["bin/main.py"]
+  timeoutMs: 30000
+  platforms:
+    windows-x64:
+      command: python
+      args: ["bin/main.py"]
+    windows-arm64:
+      command: python
+      args: ["bin/main.py"]
+permissions:
+  - ssh.exec
+  - servers.read
+  - panel.render
+  - ai.tool
+  - network
+contributes:
+  panels:
+    - id: k8s-console
+      title: Kubernetes
+      icon: cube.transparent
+      location: right_dock
+      scope: any
+  aiPolicy:
+    targetLabel: K8s 集群
+    scopeLabel: Namespace
+    supportsTargets: true
+    supportsScopeAllowlist: true
+    supportsResourceDenylist: true
+    defaultAllowedScopes: ["default"]
+    defaultDeniedScopes: ["kube-system", "kube-node-lease"]
+    defaultDeniedReadResources: ["secret"]
+    defaultDeniedWriteResources: ["secret", "role", "rolebinding", "clusterrole", "clusterrolebinding", "node", "persistentvolume", "namespace", "validatingwebhookconfiguration", "mutatingwebhookconfiguration", "customresourcedefinition"]
+    defaultDisabledTools: ["orbit_k8s_exec", "orbit_k8s_delete", "orbit_k8s_apply"]
+  aiTools:
+    - id: k8s.listClusters
+      mcpName: orbit_k8s_list_clusters
+      title: 列出已开放集群
+      description: 列出已向 AI Agent 开放的 Kubernetes 集群及其 Namespace 边界、访问模式与启用能力
+      mode: read
+      policyBindings:
+        isListTargets: true
+      inputSchema: {"type":"object","properties":{},"required":[],"additionalProperties":false}
+    - id: k8s.listNamespaces
+      mcpName: orbit_k8s_list_namespaces
+      title: 列出允许的 Namespace
+      description: 列出指定集群内当前策略允许访问的 Namespace
+      mode: read
+      policyBindings:
+        targetParam: cluster
+      inputSchema: {"type":"object","properties":{"cluster":{"type":"string","description":"集群 ID 或名称"}},"required":["cluster"],"additionalProperties":false}
+    - id: k8s.get
+      mcpName: orbit_k8s_get
+      title: 查询 K8s 资源
+      description: 查询指定集群和 Namespace 下受允许的 Kubernetes 资源列表或单个资源详情（默认禁止 Secret）
+      mode: read
+      policyBindings:
+        targetParam: cluster
+        scopeParam: namespace
+        allScopesParam: allNamespaces
+        resourceKindParam: kind
+        requiresScope: true
+      inputSchema: {"type":"object","properties":{"cluster":{"type":"string"},"namespace":{"type":"string"},"allNamespaces":{"type":"boolean","default":false},"kind":{"type":"string","description":"如 pod, deployment, statefulset, daemonset, service, ingress, configmap, job, pvc"},"name":{"type":"string"},"labelSelector":{"type":"string"},"output":{"type":"string","enum":["table","yaml","json"],"default":"table"}},"required":["cluster","kind"],"additionalProperties":false}
+    - id: k8s.describe
+      mcpName: orbit_k8s_describe
+      title: 查看资源 Describe
+      description: 查看指定 Kubernetes 资源的详细状态与关联事件（默认禁止 Secret）
+      mode: read
+      policyBindings:
+        targetParam: cluster
+        scopeParam: namespace
+        resourceKindParam: kind
+        requiresScope: true
+      inputSchema: {"type":"object","properties":{"cluster":{"type":"string"},"namespace":{"type":"string"},"kind":{"type":"string"},"name":{"type":"string"}},"required":["cluster","kind","name"],"additionalProperties":false}
+    - id: k8s.logs
+      mcpName: orbit_k8s_logs
+      title: 读取 Pod 日志
+      description: 读取指定 Pod 容器的日志尾部（tailLines 限制在 1..2000）
+      mode: read
+      policyBindings:
+        targetParam: cluster
+        scopeParam: namespace
+        fixedResourceKind: pod
+        requiresScope: true
+      inputSchema: {"type":"object","properties":{"cluster":{"type":"string"},"namespace":{"type":"string"},"pod":{"type":"string"},"container":{"type":"string"},"previous":{"type":"boolean","default":false},"sinceSeconds":{"type":"integer","minimum":1,"maximum":86400},"tailLines":{"type":"integer","minimum":1,"maximum":2000,"default":200}},"required":["cluster","pod"],"additionalProperties":false}
+    - id: k8s.events
+      mcpName: orbit_k8s_events
+      title: 查询 Namespace 事件
+      description: 查询指定 Namespace 近期事件，支持仅筛选 Warning 告警
+      mode: read
+      policyBindings:
+        targetParam: cluster
+        scopeParam: namespace
+        allScopesParam: allNamespaces
+        fixedResourceKind: event
+        requiresScope: true
+      inputSchema: {"type":"object","properties":{"cluster":{"type":"string"},"namespace":{"type":"string"},"allNamespaces":{"type":"boolean","default":false},"warningOnly":{"type":"boolean","default":false},"limit":{"type":"integer","minimum":1,"maximum":200,"default":50}},"required":["cluster"],"additionalProperties":false}
+    - id: k8s.top
+      mcpName: orbit_k8s_top
+      title: 查询资源用量
+      description: 查询 Pod 或 Node（仅允许集群级只读时）的 CPU 与内存实时用量
+      mode: read
+      policyBindings:
+        targetParam: cluster
+        scopeParam: namespace
+        allScopesParam: allNamespaces
+        resourceKindParam: kind
+      inputSchema: {"type":"object","properties":{"cluster":{"type":"string"},"kind":{"type":"string","enum":["pod","node"],"default":"pod"},"namespace":{"type":"string"},"allNamespaces":{"type":"boolean","default":false}},"required":["cluster"],"additionalProperties":false}
+    - id: k8s.rollout
+      mcpName: orbit_k8s_rollout
+      title: 工作负载 Rollout
+      description: 查看 Deployment/StatefulSet/DaemonSet 发布状态与历史，或执行滚动重启与回滚（status/history 只读，restart/undo 需会话写审批）
+      mode: write
+      policyBindings:
+        targetParam: cluster
+        scopeParam: namespace
+        resourceKindParam: kind
+        requiresScope: true
+        actionParam: action
+        readActions: ["status", "history"]
+      inputSchema: {"type":"object","properties":{"cluster":{"type":"string"},"namespace":{"type":"string"},"kind":{"type":"string","enum":["deployment","statefulset","daemonset"],"default":"deployment"},"name":{"type":"string"},"action":{"type":"string","enum":["status","history","restart","undo"]}},"required":["cluster","name","action"],"additionalProperties":false}
+    - id: k8s.scale
+      mcpName: orbit_k8s_scale
+      title: 调整副本数
+      description: 弹性扩缩容 Deployment 或 StatefulSet 副本数（需会话写审批）
+      mode: write
+      policyBindings:
+        targetParam: cluster
+        scopeParam: namespace
+        resourceKindParam: kind
+        requiresScope: true
+      inputSchema: {"type":"object","properties":{"cluster":{"type":"string"},"namespace":{"type":"string"},"kind":{"type":"string","enum":["deployment","statefulset"],"default":"deployment"},"name":{"type":"string"},"replicas":{"type":"integer","minimum":0,"maximum":200}},"required":["cluster","name","replicas"],"additionalProperties":false}
+    - id: k8s.exec
+      mcpName: orbit_k8s_exec
+      title: Pod 容器诊断命令
+      description: 在指定 Pod 容器内执行单条非交互诊断命令（默认禁用，开启后每次调用均需人工审批）
+      mode: high_risk
+      defaultEnabled: false
+      policyBindings:
+        targetParam: cluster
+        scopeParam: namespace
+        fixedResourceKind: pod
+        requiresScope: true
+      inputSchema: {"type":"object","properties":{"cluster":{"type":"string"},"namespace":{"type":"string"},"pod":{"type":"string"},"container":{"type":"string"},"command":{"type":"string"}},"required":["cluster","pod","command"],"additionalProperties":false}
+    - id: k8s.delete
+      mcpName: orbit_k8s_delete
+      title: 删除指定资源
+      description: 删除受允许 Namespace 下的单个资源，禁止批量清空（默认禁用，开启后每次调用均需人工审批）
+      mode: high_risk
+      defaultEnabled: false
+      policyBindings:
+        targetParam: cluster
+        scopeParam: namespace
+        resourceKindParam: kind
+        requiresScope: true
+      inputSchema: {"type":"object","properties":{"cluster":{"type":"string"},"namespace":{"type":"string"},"kind":{"type":"string"},"name":{"type":"string"}},"required":["cluster","kind","name"],"additionalProperties":false}
+    - id: k8s.apply
+      mcpName: orbit_k8s_apply
+      title: 应用受控 YAML 清单
+      description: 向受允许 Namespace 提交 YAML/JSON 清单，宿主逐文档校验 kind 与 namespace（默认禁用，开启后每次调用均需人工审批）
+      mode: high_risk
+      defaultEnabled: false
+      policyBindings:
+        targetParam: cluster
+        scopeParam: namespace
+        manifestParam: manifestYaml
+        requiresScope: true
+      inputSchema: {"type":"object","properties":{"cluster":{"type":"string"},"namespace":{"type":"string"},"manifestYaml":{"type":"string"}},"required":["cluster","manifestYaml"],"additionalProperties":false}
+  highlights:
+    - id: k8s-error
+      pattern: "CrashLoopBackOff|OOMKilled|ImagePullBackOff|ErrImagePull|CreateContainerConfigError|Evicted|NodeNotReady"
+      colorHex: "#FF453A"
+    - id: k8s-warn
+      pattern: "Pending|ContainerCreating|Terminating|BackOff|Unhealthy|FailedScheduling"
+      colorHex: "#FF9F0A"
+    - id: k8s-ok
+      pattern: "Running|Completed|Succeeded|Bound|Ready"
+      colorHex: "#32D74B"
+  snippets:
+    - name: K8s 查看异常 Pod
+      command: kubectl get pods -A --field-selector=status.phase!=Running,status.phase!=Succeeded
+      description: 列出所有非 Running/Succeeded 状态的 Pod
+      tags: ["k8s", "pods"]
+    - name: K8s 查看近期 Warning 事件
+      command: kubectl get events -n {{namespace}} --field-selector=type=Warning --sort-by=.lastTimestamp
+      description: 查看指定 Namespace 下的告警事件
+      tags: ["k8s", "events"]
+    - name: K8s 查看上一次崩溃容器日志
+      command: kubectl logs -n {{namespace}} {{pod}} --previous --tail=200
+      description: 排查 CrashLoopBackOff 前一次容器退出日志
+      tags: ["k8s", "logs"]
+    - name: K8s 滚动重启 Deployment
+      command: kubectl rollout restart deployment/{{name}} -n {{namespace}}
+      description: 触发 Deployment 滚动重建
+      tags: ["k8s", "rollout"]

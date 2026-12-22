@@ -217,6 +217,21 @@ public final class AgentSocketClient: AgentGatewayCalling {
         return response.result ?? .null
     }
 
+    public func listTools() throws -> [MCPToolDefinition] {
+        let response = try send(
+            AgentRequest(id: UUID().uuidString, op: .listTools),
+            timeout: 5
+        )
+        guard response.ok,
+              case .object(let object)? = response.result,
+              let toolsValue = object["tools"],
+              let data = toolsValue.jsonString?.data(using: .utf8),
+              let decoded = try? JSONDecoder().decode([MCPToolDefinition].self, from: data) else {
+            return []
+        }
+        return decoded
+    }
+
     public func revoke(_ session: AgentSessionCredential) throws {
         _ = try send(
             AgentRequest(

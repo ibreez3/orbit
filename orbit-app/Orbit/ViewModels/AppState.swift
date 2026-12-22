@@ -3716,14 +3716,6 @@ class AppState: ObservableObject {
         }
     }
 
-    func installPluginTemplate(_ templateId: String) async throws {
-        let catalog = try await OrbitBridge.shared.installPluginTemplate(templateId)
-        await MainActor.run {
-            self.toolState.pluginCatalog = catalog
-            self.applyDeclarativePluginContributions(from: catalog)
-        }
-    }
-
     func refreshPluginRegistry() async throws -> PluginRegistryResponse {
         let reg = try await OrbitBridge.shared.fetchPluginRegistry()
         await MainActor.run {

@@ -34,7 +34,7 @@ Orbit 默认连接 GitHub 官方插件集合仓库：
 - 仓库地址：https://github.com/ibreez3/orbit-plugins
 - 索引地址：`https://raw.githubusercontent.com/ibreez3/orbit-plugins/main/registry.json`
 
-内置官方标杆插件：
+官方插件市场标杆插件（全部托管于 `ibreez3/orbit-plugins`，客户端本地不内置插件）：
 - **Docker 容器管理 (`com.orbit.docker`)**：基于当前 SSH 会话一站式管理远程 Docker 容器（进终端、日志、实时日志流、Inspect 详情、Stats 快照、启停/重启/删除与多选批量操作）、镜像（拉取、层历史、清理未使用镜像、批量删除）、Compose 编排（兼容 v2/v1）、数据卷/网络（批量删除且自动保护内置网络）与磁盘空间清理（`docker system df` + 一键深度清理）。
 - **阿里云 ECS 与安全组 (`com.orbit.aliyun`)**：同步阿里云 ECS 到左侧资产树（Region 映射文件夹、云标签映射 Tag），支持复用 `~/.aliyun/config.json` 或 Vault AK/SK，支持一键放行本机公网 IP 到安全组与实例重启。
 - **腾讯云 CVM 与安全组 (`com.orbit.tencent`)**：原生 `TC3-HMAC-SHA256` 签名（零第三方 Python 依赖），支持同步 CVM 实例到资产树与生命周期操作。

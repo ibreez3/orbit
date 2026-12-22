@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+## [v0.1.16] - 2026-12-22
+
+### Added
+- **Official Kubernetes Plugin (`com.orbit.k8s`) & 4-Layer Scoped AI Agent MCP Capability Boundaries (Rust, macOS & Windows)**: Dual-mode K8s cluster access (`ssh_kubectl` borrowing saved Orbit SSH servers without exposing raw `orbit_exec` / `orbit_shell_open`, plus `local_kube` supporting `~/.kube/config`, Vault-encrypted inline kubeconfig, Bearer Token, and X.509 client-certificate mTLS Python HTTPS REST fallback when `kubectl` is absent), 4-tab L3 K8s console (`概览`, `工作负载`, `服务与配置`, `集群管理`), 12 dynamic `orbit_k8s_*` MCP tools (`orbit-mcp` & `orbit-cli tools|call`), and a 4-layer host-enforced policy engine (`plugin_agent_policies`: per-cluster default-deny toggle with live grant revocation, Namespace wildcard allowlist/denylist & cluster-scope escape prevention, `read_only` vs `write_with_approval` session write & per-call SHA-256 fingerprint `perCallHighRisk` approvals, and default-disabled `exec`/`delete`/`apply` + `Secret` read blocking & multi-document YAML manifest inspection). See [docs/k8s-plugin.md](docs/k8s-plugin.md).
+- **Windows & macOS Workspace and 5-View Database Studio Parity**: Global right-click context menus (`ContextMenu.tsx`), pre-save `Test Connection` preserving stored secrets on edit for SSH & database dialogs, collapsible database table column accordions on both macOS and Windows, full 5-view Windows Database Studio (`对象`, `表数据`, `结构与索引`, `SQL 查询`, `ER 图`) with editable paginated grids, SFTP interactive breadcrumbs & `cd` bar, multiline terminal paste guard & close confirmation, live traffic statusbar, and plugin extension center popover.
+
+### Changed
+- **Unified Plugin Distribution via Online Registry & Local Directory Install**: Removed bundled local built-in plugin templates in favor of the GitHub plugin registry (`ibreez3/orbit-plugins`) and local directory/archive installation.
+
+### Fixed
+- **Windows Sidebar Tree Root, Asset Dialog, Titlebar Zoom, Broadcast Layout & Python Plugin Runtime**: Refined server tree root organization, asset dialog layout, titlebar zoom controls, broadcast command bar wrapping, and overflow layout, plus Windows UTF-8 (`PYTHONUTF8=1` / `PYTHONIOENCODING=utf-8`) stdio enforcement and `py -3` launcher fallback for process plugins.
+
 ## [v0.1.15] - 2026-12-21
 
 ### Added

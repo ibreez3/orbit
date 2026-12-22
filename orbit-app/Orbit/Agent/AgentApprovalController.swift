@@ -71,15 +71,27 @@ final class AgentApprovalController: NSObject, AgentApprovalPresenting {
             """
             allowTitle = "允许"
         case .write(let request):
-            title = "AI 请求写权限"
-            message = "允许本会话在 \(request.serverName) 上的写操作？"
-            details = """
-            Agent: \(request.agentName)
-            Server: \(request.serverName) (\(request.serverId))
-            Command:
-            \(request.command)
-            """
-            allowTitle = "允许本会话写操作"
+            if request.highRisk {
+                title = "AI 请求高危操作（逐次审批）"
+                message = "允许 \(request.agentName) 在 \(request.targetLabel ?? request.serverName) 上执行这一次高危操作？不会记住会话免批。"
+                details = """
+                Agent: \(request.agentName)
+                Target: \(request.targetLabel ?? request.serverName) (\(request.serverId))
+                Action:
+                \(request.command)
+                """
+                allowTitle = "仅允许本次执行"
+            } else {
+                title = "AI 请求写权限"
+                message = "允许本会话在 \(request.targetLabel ?? request.serverName) 上的写操作？"
+                details = """
+                Agent: \(request.agentName)
+                Target: \(request.targetLabel ?? request.serverName) (\(request.serverId))
+                Command:
+                \(request.command)
+                """
+                allowTitle = "允许本会话写操作"
+            }
         }
 
         view = AgentApprovalView(

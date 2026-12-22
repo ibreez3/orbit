@@ -113,6 +113,108 @@ public enum AgentCommandGuard {
         if command == "docker" {
             return inspectDocker(arguments)
         }
+        if command == "kubectl" || command == "oc" {
+            return inspectKubectl(arguments)
+        }
+        if command == "k3s" && arguments.first?.lowercased() == "kubectl" {
+            return inspectKubectl(Array(arguments.dropFirst()))
+        }
+        if command == "helm" {
+            return inspectHelm(arguments)
+        }
+        if command == "crictl" || command == "nerdctl" || command == "ctr" {
+            let sub = arguments.first(where: { !$0.hasPrefix("-") })?.lowercased() ?? ""
+            let readOnly: Set<String> = ["ps", "pods", "images", "img", "inspect", "inspectp", "inspecti", "logs", "stats", "statsp", "info", "version"]
+            if !readOnly.contains(sub) {
+                return "\(command) \(sub) may modify container runtime state"
+            }
+        }
+        return nil
+    }
+
+    private static let kubectlValueFlags: Set<String> = [
+        "-n", "--namespace", "-c", "--container", "-l", "--selector", "-o", "--output",
+        "--kubeconfig", "--context", "--cluster", "--user", "-s", "--server",
+        "--request-timeout", "--tail", "--since", "--since-time", "--field-selector",
+        "--sort-by", "--chunk-size", "--token", "--as", "--as-group", "--cache-dir"
+    ]
+
+    private static func normalizeKubectlKind(_ raw: String) -> [String] {
+        var result: [String] = []
+        for item in raw.split(separator: ",") {
+            let part = item.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let segments = part.split(separator: "/").map(String.init)
+            for seg in segments {
+                let head = seg.split(separator: ".", maxSplits: 1).first.map(String.init) ?? seg
+                if ["sec", "secret", "secrets"].contains(head) {
+                    result.append("secret")
+                } else {
+                    result.append(head)
+                }
+            }
+        }
+        return result
+    }
+
+    private static func inspectKubectl(_ arguments: [String]) -> String? {
+        var positionals: [String] = []
+        var index = 0
+        while index < arguments.count {
+            let token = arguments[index]
+            if token == "--" {
+                positionals.append(contentsOf: arguments[(index + 1)...])
+                break
+            }
+            if token.hasPrefix("-") {
+                let opt = token.split(separator: "=", maxSplits: 1).first.map(String.init) ?? token
+                if ["--token", "--as", "--as-group", "--raw"].contains(opt) {
+                    return "kubectl \(opt) requires write approval"
+                }
+                if kubectlValueFlags.contains(opt) && !token.contains("=") {
+                    index += 2
+                } else {
+                    index += 1
+                }
+                continue
+            }
+            positionals.append(token)
+            index += 1
+        }
+        guard let sub = positionals.first?.lowercased() else { return nil }
+        let rest = Array(positionals.dropFirst())
+        switch sub {
+        case "get", "describe":
+            for arg in rest {
+                if normalizeKubectlKind(arg).contains("secret") {
+                    return "kubectl \(sub) secret requires write approval"
+                }
+            }
+            return nil
+        case "logs", "events", "top", "version", "cluster-info", "api-resources", "api-versions", "explain", "diff":
+            return nil
+        case "rollout":
+            let action = rest.first?.lowercased() ?? ""
+            if ["status", "history"].contains(action) {
+                return nil
+            }
+            return "kubectl rollout \(action) may modify cluster workloads"
+        case "config":
+            let action = rest.first?.lowercased() ?? ""
+            if ["view", "get-contexts", "current-context"].contains(action) {
+                return nil
+            }
+            return "kubectl config \(action) may modify kubeconfig"
+        default:
+            return "kubectl \(sub) may modify cluster state"
+        }
+    }
+
+    private static func inspectHelm(_ arguments: [String]) -> String? {
+        guard let sub = arguments.first(where: { !$0.hasPrefix("-") })?.lowercased() else { return nil }
+        let readOnly: Set<String> = ["list", "ls", "status", "history", "search", "version", "env"]
+        if !readOnly.contains(sub) {
+            return "helm \(sub) requires write approval"
+        }
         return nil
     }
 

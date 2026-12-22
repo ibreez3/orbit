@@ -1,6 +1,6 @@
 # JMeter 压测控制台插件指南 (`com.orbit.jmeter`)
 
-Orbit 内置的 **JMeter 压测控制台** 插件基于 OPP v1.0 宿主扩展，通过 SSH 与 SFTP 在远端 Linux 主机上编排 **单机** 与 **分布式（Master-Slave）** 非 GUI 压测，并支持一键将 HTML 报告拉回本机默认浏览器打开。
+Orbit 官方插件市场 (`ibreez3/orbit-plugins`) 提供的 **JMeter 压测控制台** 插件（在 **设置 → 插件 → 在线市场** 一键安装），基于 OPP v1.0 宿主扩展，通过 SSH 与 SFTP 在远端 Linux 主机上编排 **单机** 与 **分布式（Master-Slave）** 非 GUI 压测，并支持一键将 HTML 报告拉回本机默认浏览器打开。
 
 > 协议细节请参阅 [docs/plugin-protocol.md](plugin-protocol.md) 与 [docs/plugin-guide.md](plugin-guide.md)。
 

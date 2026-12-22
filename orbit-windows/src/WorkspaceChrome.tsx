@@ -1,13 +1,20 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Organization, Server, request } from './api';
+import { Credential, Folder, Organization, Server, request } from './api';
+import { DatabaseConnection } from './Database';
+import { ContextMenu, ContextMenuState } from './ContextMenu';
+import { ModalScrim } from './ModalScrim';
+
+type SnippetItem = { id: string; name: string; command: string; group?: string };
 
 export function Icon({ name }: { name: string }) {
   const paths: Record<string, React.ReactNode> = {
     search: <><circle cx="10" cy="10" r="6" /><path d="m15 15 5 5" /></>,
     server: <><rect x="3" y="4" width="18" height="13" rx="2" /><path d="M8 21h8m-4-4v4" /></>,
     folder: <path d="M3 7V5.5A1.5 1.5 0 0 1 4.5 4h4.8l2 2H19.5A1.5 1.5 0 0 1 21 7.5v11A1.5 1.5 0 0 1 19.5 20h-15A1.5 1.5 0 0 1 3 18.5Z" />,
+    folderPlus: <><path d="M3 7V5.5A1.5 1.5 0 0 1 4.5 4h4.8l2 2H19.5A1.5 1.5 0 0 1 21 7.5v11A1.5 1.5 0 0 1 19.5 20h-15A1.5 1.5 0 0 1 3 18.5Z" /><path d="M12 10.5v5M9.5 13h5" /></>,
     clock: <><circle cx="12" cy="12" r="9" /><path d="M12 6.5V12l3.5 2" /></>,
+    pin: <><path d="M12 17v5M9 3h6l-1 6 3 3H7l3-3Z" /></>,
     tag: <><path d="m3 12 9-9h8v8l-9 10z" /><circle cx="16.5" cy="7.5" r="1.2" /></>,
     database: <><ellipse cx="12" cy="5.5" rx="8" ry="2.8" /><path d="M4 5.5v13c0 1.6 3.6 2.8 8 2.8s8-1.2 8-2.8v-13M4 12c0 1.6 3.6 2.8 8 2.8s8-1.2 8-2.8" /></>,
     key: <><path d="m12 2.5 7.5 3.5v6c0 4.5-3.2 8.1-7.5 9.5-4.3-1.4-7.5-5-7.5-9.5V6z" /><circle cx="12" cy="10" r="2" /><path d="M12 12v4" /></>,
@@ -31,70 +38,80 @@ export function Icon({ name }: { name: string }) {
   return <svg className="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name] || paths.terminal}</svg>;
 }
 
-export function AssetSidebar({ servers, current, ready, connect, add, manage, database, snippets, remove, connected, edit, changed, collapsed = false, onExpand, width = 245, onResize }: {
+export function AssetSidebar({
+  servers,
+  current,
+  ready,
+  connect,
+  add,
+  manage,
+  database,
+  snippets,
+  remove,
+  connected,
+  connectedDatabases = [],
+  edit,
+  changed,
+  collapsed = false,
+  onExpand,
+  width = 245,
+  onResize,
+  activeTerminal = false,
+  openSplit,
+  openSftp,
+  openMonitor,
+  editDatabase,
+  databaseRemoved,
+  editCredential,
+  insertSnippet,
+}: {
   edit: (server: Server) => void;
   changed: () => void;
   servers: Server[];
   current?: string;
   ready: boolean;
   connected: string[];
+  connectedDatabases?: string[];
   remove: (server: Server) => void;
   connect: (server: Server) => void;
   add: () => void;
-  manage: () => void;
+  manage: (tab?: 'servers' | 'folders' | 'tags' | 'credentials') => void;
   database: (connection?: { id: string; name: string }) => void;
   snippets: () => void;
   collapsed?: boolean;
   onExpand?: () => void;
   width?: number;
   onResize?: (width: number) => void;
+  activeTerminal?: boolean;
+  openSplit?: (server: Server, vertical: boolean) => void;
+  openSftp?: (server: Server) => void;
+  openMonitor?: (server: Server) => void;
+  editDatabase?: (connection: DatabaseConnection) => void;
+  databaseRemoved?: (id: string) => void;
+  editCredential?: (credential: Credential) => void;
+  insertSnippet?: (snippet: SnippetItem) => void;
 }) {
-  const [menu, setMenu] = useState<{ kind: 'server' | 'folder'; id: string; x: number; y: number; anchorTop?: number } | null>(null);
-  const [menuPos, setMenuPos] = useState({ top: 0, left: 0 });
+  type SidebarMenu = ContextMenuState & {
+    kind: 'server' | 'folder' | 'tag' | 'database' | 'credential' | 'snippet';
+    id: string;
+  };
+  const [menu, setMenu] = useState<SidebarMenu | null>(null);
+  const [showMoveSub, setShowMoveSub] = useState(false);
   const [folderTagInput, setFolderTagInput] = useState('');
-  const menuRef = useRef<HTMLDivElement>(null);
+  const [folderModal, setFolderModal] = useState<{ parentId: string } | null>(null);
+  const [newFolderName, setNewFolderName] = useState('');
+  const [newFolderParentId, setNewFolderParentId] = useState('');
+  const [deletingFolder, setDeletingFolder] = useState<Folder | null>(null);
+  const [deleteDestId, setDeleteDestId] = useState('');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
+  const [dropTarget, setDropTarget] = useState<string | null>(null);
 
-  const openMenu = (kind: 'server' | 'folder', id: string, x: number, y: number, anchorTop?: number) => {
-    setMenuPos({ top: y, left: x });
+  const openMenu = (kind: SidebarMenu['kind'], id: string, label: string, x: number, y: number, anchorTop?: number) => {
+    setShowMoveSub(false);
     setFolderTagInput('');
-    setMenu({ kind, id, x, y, anchorTop });
+    setMenu({ kind, id, label, x, y, anchorTop });
   };
-
-  useLayoutEffect(() => {
-    if (!menu || !menuRef.current) return;
-    const { offsetWidth: w, offsetHeight: h } = menuRef.current;
-    const left = Math.max(8, Math.min(menu.x, window.innerWidth - w - 8));
-    const top = menu.y + h <= window.innerHeight - 8
-      ? menu.y
-      : Math.max(8, (menu.anchorTop ?? menu.y) - h - 4);
-    setMenuPos({ top, left });
-  }, [menu]);
-
-  useEffect(() => {
-    if (!menu) return;
-    const dismiss = (event: PointerEvent) => {
-      const target = event.target as Element | null;
-      if (!target?.closest('.asset-menu') && !target?.closest('.asset-delete')) setMenu(null);
-    };
-    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') setMenu(null); };
-    const onResize = () => setMenu(null);
-    const onScroll = (event: Event) => {
-      if ((event.target as Element | null)?.closest?.('.asset-menu')) return;
-      setMenu(null);
-    };
-    window.addEventListener('pointerdown', dismiss);
-    window.addEventListener('keydown', escape);
-    window.addEventListener('resize', onResize);
-    window.addEventListener('scroll', onScroll, true);
-    return () => {
-      window.removeEventListener('pointerdown', dismiss);
-      window.removeEventListener('keydown', escape);
-      window.removeEventListener('resize', onResize);
-      window.removeEventListener('scroll', onScroll, true);
-    };
-  }, [menu]);
 
   async function operate(action: string, args: Record<string, unknown>, success: string) {
     setBusy(true);
@@ -102,6 +119,7 @@ export function AssetSidebar({ servers, current, ready, connect, add, manage, da
     try {
       await request(action, args);
       changed();
+      window.dispatchEvent(new Event('orbit-assets-changed'));
       setNotice(success);
       setMenu(null);
     } catch (error) {
@@ -113,15 +131,17 @@ export function AssetSidebar({ servers, current, ready, connect, add, manage, da
 
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState('all');
+  const [allOpen, setAllOpen] = useState(true);
   const [org, setOrg] = useState<Organization>({ folders: [], tags: [], tag_links: [] });
-  const [databases, setDatabases] = useState<{ id: string; name: string; engine: string }[]>([]);
-  const [credentials, setCredentials] = useState<{ id: string; name: string }[]>([]);
-  const [savedSnippets, setSavedSnippets] = useState<{ id: string; name: string }[]>([]);
+  const [databases, setDatabases] = useState<DatabaseConnection[]>([]);
+  const [credentials, setCredentials] = useState<Credential[]>([]);
+  const [savedSnippets, setSavedSnippets] = useState<SnippetItem[]>([]);
+  const [expanded, setExpanded] = useState<string[]>(['databases']);
 
   useEffect(() => {
     const refresh = () => {
-      void request<typeof databases>('database.list').then(value => setDatabases(value || [])).catch(() => {});
-      void request<typeof credentials>('credentials.list').then(value => setCredentials(value || [])).catch(() => {});
+      void request<DatabaseConnection[]>('database.list').then(value => setDatabases(value || [])).catch(() => {});
+      void request<Credential[]>('credentials.list').then(value => setCredentials(value || [])).catch(() => {});
       try { setSavedSnippets(JSON.parse(localStorage.getItem('orbit-snippets') || '[]')); } catch { setSavedSnippets([]); }
     };
     refresh();
@@ -129,9 +149,12 @@ export function AssetSidebar({ servers, current, ready, connect, add, manage, da
     return () => window.removeEventListener('orbit-assets-changed', refresh);
   }, [servers]);
 
-  const [expanded, setExpanded] = useState<string[]>(['databases']);
   useEffect(() => {
-    const refreshOrg = () => { void request<Organization>('organization.list').then(value => { if (value) setOrg(value); }).catch(() => {}); };
+    const refreshOrg = () => {
+      void request<Organization>('organization.list').then(value => {
+        if (value) setOrg(value);
+      }).catch(() => {});
+    };
     refreshOrg();
     window.addEventListener('orbit-assets-changed', refreshOrg);
     return () => window.removeEventListener('orbit-assets-changed', refreshOrg);
@@ -140,7 +163,7 @@ export function AssetSidebar({ servers, current, ready, connect, add, manage, da
   if (collapsed) {
     return (
       <aside className="sidebar collapsed" aria-label="资产侧栏">
-        <button type="button" className="rail-btn" title="服务器" aria-label="展开服务器列表" onClick={() => { setFilter('all'); onExpand?.(); }}><Icon name="server" /></button>
+        <button type="button" className="rail-btn" title="服务器" aria-label="展开服务器列表" onClick={() => { setFilter('all'); setAllOpen(true); onExpand?.(); }}><Icon name="server" /></button>
         <button type="button" className="rail-btn" title="数据库" aria-label="展开数据库列表" onClick={() => { if (!expanded.includes('databases')) setExpanded(v => [...v, 'databases']); onExpand?.(); }}><Icon name="database" /></button>
         <button type="button" className="rail-btn" title="凭据组" aria-label="展开凭据组" onClick={() => { if (!expanded.includes('credentials')) setExpanded(v => [...v, 'credentials']); onExpand?.(); }}><Icon name="key" /></button>
         <button type="button" className="rail-btn" title="命令片段" aria-label="展开命令片段" onClick={() => { if (!expanded.includes('snippets')) setExpanded(v => [...v, 'snippets']); onExpand?.(); }}><Icon name="snippets" /></button>
@@ -148,12 +171,139 @@ export function AssetSidebar({ servers, current, ready, connect, add, manage, da
     );
   }
 
+  const collectSubtreeIds = (folderId: string): Set<string> => {
+    const ids = new Set([folderId]);
+    const queue = [folderId];
+    while (queue.length) {
+      const id = queue.pop()!;
+      for (const item of org.folders) {
+        if (item.parent_id === id && !ids.has(item.id)) {
+          ids.add(item.id);
+          queue.push(item.id);
+        }
+      }
+    }
+    return ids;
+  };
+
+  const collectFolderServerIds = (folderId: string): string[] => {
+    const ids = collectSubtreeIds(folderId);
+    return servers.filter(server => server.folder_id && ids.has(server.folder_id)).map(server => server.id);
+  };
+
+  const folderDepth = (folderId: string) => {
+    const byId = new Map(org.folders.map(f => [f.id, f]));
+    let depth = 0;
+    const visited = new Set<string>();
+    let cur = byId.get(folderId);
+    while (cur && !visited.has(cur.id)) {
+      visited.add(cur.id);
+      depth += 1;
+      cur = cur.parent_id ? byId.get(cur.parent_id) : undefined;
+    }
+    return depth || 1;
+  };
+
+  const folderSubtreeHeight = (folderId: string, seen = new Set<string>()): number => {
+    if (seen.has(folderId)) return 0;
+    seen.add(folderId);
+    const children = org.folders.filter(f => f.parent_id === folderId);
+    if (!children.length) return 1;
+    return 1 + Math.max(...children.map(c => folderSubtreeHeight(c.id, new Set(seen))));
+  };
+
+  const folderPath = (folderId: string) => {
+    const byId = new Map(org.folders.map(f => [f.id, f]));
+    const item = byId.get(folderId);
+    if (!item) return '';
+    const parts = [item.name];
+    const visited = new Set([item.id]);
+    let cur = item;
+    while (cur.parent_id && byId.has(cur.parent_id) && !visited.has(cur.parent_id)) {
+      const parent = byId.get(cur.parent_id)!;
+      visited.add(parent.id);
+      parts.push(parent.name);
+      cur = parent;
+    }
+    return parts.reverse().join(' / ');
+  };
+
+  const handleDrop = async (payload: string, targetFolderId: string | null) => {
+    setDropTarget(null);
+    if (payload.startsWith('server:')) {
+      const sid = payload.slice(7);
+      const target = servers.find(s => s.id === sid);
+      if (!target || (target.folder_id || null) === targetFolderId) return;
+      await operate('server.move', { id: sid, folder_id: targetFolderId }, '已移动服务器');
+    } else if (payload.startsWith('folder:')) {
+      const fid = payload.slice(7);
+      if (targetFolderId && collectSubtreeIds(fid).has(targetFolderId)) return;
+      const targetDepth = targetFolderId ? folderDepth(targetFolderId) : 0;
+      if (targetDepth + folderSubtreeHeight(fid) > 3) {
+        setNotice('目录层级最多 3 级');
+        return;
+      }
+      await operate('folder.move', { id: fid, input: { parent_id: targetFolderId, sort_order: null } }, '已移动目录');
+    }
+  };
+
+  const sortedSiblings = (parentId: string | null) =>
+    [...org.folders]
+      .filter(f => (f.parent_id || null) === parentId)
+      .sort((a, b) => a.sort_order - b.sort_order || a.name.localeCompare(b.name));
+
+  const reorderFolder = async (folderItem: Folder, direction: -1 | 1) => {
+    const siblings = sortedSiblings(folderItem.parent_id || null);
+    const idx = siblings.findIndex(f => f.id === folderItem.id);
+    const swapIdx = idx + direction;
+    if (idx < 0 || swapIdx < 0 || swapIdx >= siblings.length) return;
+    setMenu(null);
+    setBusy(true);
+    try {
+      await request('folder.move', { id: folderItem.id, input: { parent_id: folderItem.parent_id || null, sort_order: swapIdx } });
+      await request('folder.move', { id: siblings[swapIdx].id, input: { parent_id: folderItem.parent_id || null, sort_order: idx } });
+      changed();
+      window.dispatchEvent(new Event('orbit-assets-changed'));
+      setNotice('已调整目录顺序');
+    } catch (err) {
+      setNotice(String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const requestDeleteFolder = (folderItem: Folder) => {
+    setMenu(null);
+    const sub = collectSubtreeIds(folderItem.id);
+    const hasContent = sub.size > 1 || servers.some(s => s.folder_id && sub.has(s.folder_id));
+    if (!hasContent) {
+      if (window.confirm(`删除空目录「${folderItem.name}」？`)) {
+        void operate('folder.delete', { id: folderItem.id, input: { destination_folder_id: null, delete_servers: false } }, `已删除目录「${folderItem.name}」`);
+      }
+      return;
+    }
+    setDeleteDestId('');
+    setDeletingFolder(folderItem);
+  };
+
   const matches = (server: Server) => `${server.name} ${server.host} ${server.username}`.toLowerCase().includes(query.toLowerCase());
   const row = (server: Server) => {
     const isLive = connected.includes(server.id);
     const isSelected = current === server.id;
     return (
-      <div className="asset-entry" key={server.id} onContextMenu={event => { event.preventDefault(); openMenu('server', server.id, event.clientX, event.clientY); }}>
+      <div
+        className="asset-entry"
+        key={server.id}
+        draggable
+        onDragStart={event => {
+          event.dataTransfer.setData('text/plain', `server:${server.id}`);
+          event.dataTransfer.effectAllowed = 'move';
+        }}
+        onContextMenu={event => {
+          event.preventDefault();
+          openMenu('server', server.id, `${server.name} 操作`, event.clientX, event.clientY);
+        }}
+      >
         <button className={`asset-server ${isSelected ? 'selected' : ''}`} disabled={!ready} aria-label={`${server.name} ${server.username}@${server.host}`} onClick={() => connect(server)}>
           <i className={`status-dot ${isLive ? 'online' : ''}`} aria-hidden="true" />
           <span>
@@ -161,34 +311,65 @@ export function AssetSidebar({ servers, current, ready, connect, add, manage, da
             <small>{server.username}@{server.host}</small>
           </span>
         </button>
-        <button className="asset-delete" aria-label={`服务器操作 ${server.name}`} aria-expanded={menu?.kind === 'server' && menu.id === server.id} onClick={event => {
-          if (menu?.kind === 'server' && menu.id === server.id) { setMenu(null); return; }
-          const rect = event.currentTarget.getBoundingClientRect();
-          openMenu('server', server.id, rect.right - 160, rect.bottom + 4, rect.top);
-        }}>⋯</button>
+        <button
+          className="asset-delete"
+          aria-label={`服务器操作 ${server.name}`}
+          aria-expanded={menu?.kind === 'server' && menu.id === server.id}
+          onClick={event => {
+            if (menu?.kind === 'server' && menu.id === server.id) { setMenu(null); return; }
+            const rect = event.currentTarget.getBoundingClientRect();
+            openMenu('server', server.id, `${server.name} 操作`, rect.right - 160, rect.bottom + 4, rect.top);
+          }}
+        >
+          ⋯
+        </button>
       </div>
     );
   };
 
-  const folder = (id: string, ancestry: string[] = []): React.ReactNode => {
+  const renderFolder = (id: string, ancestry: string[] = []): React.ReactNode => {
     const item = org.folders.find(item => item.id === id);
     if (!item || ancestry.includes(id)) return null;
     const items = servers.filter(server => server.folder_id === id && matches(server));
     const open = expanded.includes(id) || !!query;
+    const children = sortedSiblings(id);
     return (
       <div className="asset-folder" key={id}>
         <button
-          className="asset-row"
+          className={`asset-row ${dropTarget === id ? 'drop-over' : ''}`}
           aria-expanded={open}
-          onClick={() => setExpanded(value => value.includes(id) ? value.filter(value => value !== id) : [...value, id])}
-          onContextMenu={event => { event.preventDefault(); openMenu('folder', id, event.clientX, event.clientY); }}
+          draggable
+          onDragStart={event => {
+            event.dataTransfer.setData('text/plain', `folder:${id}`);
+            event.dataTransfer.effectAllowed = 'move';
+          }}
+          onDragOver={event => {
+            event.preventDefault();
+            setDropTarget(id);
+          }}
+          onDragLeave={() => setDropTarget(prev => prev === id ? null : prev)}
+          onDrop={event => {
+            event.preventDefault();
+            const payload = event.dataTransfer.getData('text/plain');
+            if (payload) void handleDrop(payload, id);
+          }}
+          onClick={() => setExpanded(value => value.includes(id) ? value.filter(v => v !== id) : [...value, id])}
+          onContextMenu={event => {
+            event.preventDefault();
+            openMenu('folder', id, `${item.name} 批量操作`, event.clientX, event.clientY);
+          }}
         >
           <span className={`disclosure ${open ? 'open' : ''}`}>›</span>
           <Icon name="folder" />
           <strong>{item.name}</strong>
           <small>{items.length}</small>
         </button>
-        {open && <div className="folder-children">{org.folders.filter(child => child.parent_id === id).map(child => folder(child.id, [...ancestry, id]))}{items.map(row)}</div>}
+        {open && (
+          <div className="folder-children">
+            {children.map(child => renderFolder(child.id, [...ancestry, id]))}
+            {items.map(row)}
+          </div>
+        )}
       </div>
     );
   };
@@ -196,23 +377,17 @@ export function AssetSidebar({ servers, current, ready, connect, add, manage, da
   const visible = [...servers]
     .sort((a, b) => (filter === 'recent' ? (b.last_connected_at || '').localeCompare(a.last_connected_at || '') : 0) || Number(!!b.is_pinned) - Number(!!a.is_pinned) || (a.pin_order || 0) - (b.pin_order || 0))
     .filter(matches)
-    .filter(server => filter === 'recent' ? !!server.last_connected_at : filter.startsWith('tag:') ? org.tag_links.some(link => link.server_id === server.id && link.tag_id === filter.slice(4)) : !server.folder_id);
-  const collectFolderServerIds = (folderId: string): string[] => {
-    const ids = new Set([folderId]);
-    const queue = [folderId];
-    while (queue.length) {
-      const current = queue.pop()!;
-      for (const item of org.folders) {
-        if (item.parent_id === current && !ids.has(item.id)) {
-          ids.add(item.id);
-          queue.push(item.id);
-        }
-      }
-    }
-    return servers.filter(server => server.folder_id && ids.has(server.folder_id)).map(server => server.id);
-  };
+    .filter(server =>
+      filter === 'recent'
+        ? !!server.last_connected_at
+        : filter === 'pinned'
+          ? !!server.is_pinned
+          : filter.startsWith('tag:')
+            ? org.tag_links.some(link => link.server_id === server.id && link.tag_id === filter.slice(4))
+            : !server.folder_id,
+    );
 
-  const applyNewTagToFolder = async (folderId: string, serverIds: string[]) => {
+  const applyNewTagToFolder = async (serverIds: string[]) => {
     const trimmed = folderTagInput.trim();
     if (!trimmed || !serverIds.length) return;
     setBusy(true);
@@ -222,6 +397,7 @@ export function AssetSidebar({ servers, current, ready, connect, add, manage, da
       const tag = existing || await request<{ id: string; name: string }>('tag.create', { name: trimmed });
       await request('server.batch_tags', { server_ids: serverIds, add_tag_ids: [tag.id], remove_tag_ids: [] });
       changed();
+      window.dispatchEvent(new Event('orbit-assets-changed'));
       setFolderTagInput('');
       setNotice(`已为目录内 ${serverIds.length} 台主机添加标签「${tag.name}」`);
       setMenu(null);
@@ -234,7 +410,96 @@ export function AssetSidebar({ servers, current, ready, connect, add, manage, da
 
   const menuServer = menu?.kind === 'server' ? servers.find(s => s.id === menu.id) : null;
   const menuFolder = menu?.kind === 'folder' ? org.folders.find(f => f.id === menu.id) : null;
+  const menuTag = menu?.kind === 'tag' ? org.tags.find(t => t.id === menu.id) : null;
+  const menuDatabase = menu?.kind === 'database' ? databases.find(d => d.id === menu.id) : null;
+  const menuCredential = menu?.kind === 'credential' ? credentials.find(c => c.id === menu.id) : null;
+  const menuSnippet = menu?.kind === 'snippet' ? savedSnippets.find(s => s.id === menu.id) : null;
   const menuFolderServerIds = menuFolder ? collectFolderServerIds(menuFolder.id) : [];
+  const menuFolderSiblings = menuFolder ? sortedSiblings(menuFolder.parent_id || null) : [];
+  const menuFolderIdx = menuFolder ? menuFolderSiblings.findIndex(f => f.id === menuFolder.id) : -1;
+
+  const recentCount = servers.filter(server => server.last_connected_at).length;
+  const pinnedCount = servers.filter(server => server.is_pinned).length;
+  const allExpanded = filter === 'all' && (allOpen || !!query);
+
+  const openCreateFolder = (parentId = '') => {
+    setNewFolderName('');
+    setNewFolderParentId(parentId);
+    setFolderModal({ parentId });
+    setMenu(null);
+  };
+
+  const submitCreateFolder = async () => {
+    const trimmed = newFolderName.trim();
+    if (!trimmed) return;
+    setBusy(true);
+    setNotice('');
+    try {
+      await request('folder.create', { input: { name: trimmed, parent_id: newFolderParentId || null } });
+      changed();
+      window.dispatchEvent(new Event('orbit-assets-changed'));
+      setFolderModal(null);
+      setNewFolderName('');
+      setNotice(`已创建目录「${trimmed}」`);
+    } catch (error) {
+      setNotice(String(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const dbSubtitle = (conn: DatabaseConnection) => {
+    if (conn.engine === 'remote_sqlite') return conn.sqlite_path || 'Remote SQLite';
+    const endpoint = conn.host ? `${conn.host}:${conn.port}` : conn.engine;
+    return conn.database_name ? `${endpoint}/${conn.database_name}` : endpoint;
+  };
+
+  const renderDatabaseRow = (conn: DatabaseConnection) => {
+    const isLive = connectedDatabases.includes(conn.id);
+    return (
+      <div
+        className="asset-entry"
+        key={conn.id}
+        onContextMenu={event => {
+          event.preventDefault();
+          openMenu('database', conn.id, `${conn.name} 操作`, event.clientX, event.clientY);
+        }}
+      >
+        <button className="asset-server sub-item" aria-label={conn.name} onClick={() => database({ id: conn.id, name: conn.name })}>
+          <i className={`status-dot ${isLive ? 'online' : ''}`} aria-hidden="true" />
+          <span>
+            <span className="asset-server-name">{conn.name}</span>
+            <small>{dbSubtitle(conn)}</small>
+          </span>
+        </button>
+        <button
+          className="asset-delete"
+          aria-label={`数据库操作 ${conn.name}`}
+          onClick={event => {
+            const rect = event.currentTarget.getBoundingClientRect();
+            openMenu('database', conn.id, `${conn.name} 操作`, rect.right - 160, rect.bottom + 4, rect.top);
+          }}
+        >
+          ⋯
+        </button>
+      </div>
+    );
+  };
+
+  const filteredDatabases = databases.filter(item =>
+    `${item.name} ${item.group_name || ''} ${item.host || ''} ${item.database_name || ''} ${item.sqlite_path || ''}`.toLowerCase().includes(query.toLowerCase()),
+  );
+  const groupedDbMap = new Map<string, DatabaseConnection[]>();
+  const ungroupedDbs: DatabaseConnection[] = [];
+  for (const conn of filteredDatabases) {
+    const g = (conn.group_name || '').trim();
+    if (!g) ungroupedDbs.push(conn);
+    else {
+      const list = groupedDbMap.get(g) || [];
+      list.push(conn);
+      groupedDbMap.set(g, list);
+    }
+  }
 
   return (
     <aside className="sidebar" style={{ width }}>
@@ -248,53 +513,212 @@ export function AssetSidebar({ servers, current, ready, connect, add, manage, da
           <Icon name="server" />
           <strong>服务器</strong>
           <button type="button" title="添加服务器" aria-label="添加服务器" onClick={add}><Icon name="plus" /></button>
-          <button type="button" title="资产与凭据管理" aria-label="资产与凭据管理" onClick={manage}><Icon name="folder" /></button>
+          <button type="button" title="新建目录" aria-label="新建目录" onClick={() => openCreateFolder('')}><Icon name="folderPlus" /></button>
+          <button type="button" title="管理标签" aria-label="管理标签" onClick={() => manage('tags')}><Icon name="tag" /></button>
+          <button type="button" title="资产与凭据管理" aria-label="资产与凭据管理" onClick={() => manage('servers')}><Icon name="folder" /></button>
           <small>{servers.length}</small>
         </div>
-        <button className={`asset-row ${filter === 'all' ? 'selected' : ''}`} onClick={() => setFilter('all')}><Icon name="server" /><span>全部服务器</span><small>{servers.length}</small></button>
-        <button className={`asset-row ${filter === 'recent' ? 'selected' : ''}`} onClick={() => setFilter('recent')}><Icon name="clock" /><span>最近连接</span><small>{servers.filter(server => server.last_connected_at).length}</small></button>
-        {filter === 'all' && org.folders.filter(item => !item.parent_id).map(item => folder(item.id))}
-        {visible.map(row)}
+
+        {pinnedCount > 0 && (
+          <div className="asset-tree-root">
+            <button
+              className={`asset-row ${filter === 'pinned' ? 'selected' : ''}`}
+              aria-expanded={filter === 'pinned'}
+              onClick={() => {
+                if (filter === 'pinned') { setFilter('all'); setAllOpen(true); }
+                else setFilter('pinned');
+              }}
+            >
+              <span className={`disclosure ${filter === 'pinned' ? 'open' : ''}`}>›</span>
+              <Icon name="pin" />
+              <span>置顶</span>
+              <small>{pinnedCount}</small>
+            </button>
+            {filter === 'pinned' && <div className="folder-children">{visible.map(row)}</div>}
+          </div>
+        )}
+
+        <div className="asset-tree-root">
+          <button
+            className={`asset-row ${filter === 'recent' ? 'selected' : ''}`}
+            aria-expanded={filter === 'recent'}
+            onClick={() => {
+              if (filter === 'recent') { setFilter('all'); setAllOpen(true); }
+              else setFilter('recent');
+            }}
+          >
+            <span className={`disclosure ${filter === 'recent' ? 'open' : ''}`}>›</span>
+            <Icon name="clock" />
+            <span>最近连接</span>
+            <small>{recentCount}</small>
+          </button>
+          {filter === 'recent' && <div className="folder-children">{visible.map(row)}</div>}
+        </div>
+
+        <div className="asset-tree-root">
+          <button
+            className={`asset-row ${filter === 'all' ? 'selected' : ''} ${dropTarget === '__root__' ? 'drop-over' : ''}`}
+            aria-expanded={allExpanded}
+            onDragOver={event => { event.preventDefault(); setDropTarget('__root__'); }}
+            onDragLeave={() => setDropTarget(prev => prev === '__root__' ? null : prev)}
+            onDrop={event => {
+              event.preventDefault();
+              const payload = event.dataTransfer.getData('text/plain');
+              if (payload) void handleDrop(payload, null);
+            }}
+            onClick={() => {
+              if (filter === 'all') setAllOpen(open => !open);
+              else { setFilter('all'); setAllOpen(true); }
+            }}
+          >
+            <span className={`disclosure ${allExpanded ? 'open' : ''}`}>›</span>
+            <Icon name="server" />
+            <span>全部服务器</span>
+            <small>{servers.length}</small>
+          </button>
+          {allExpanded && (
+            <div className="folder-children">
+              {sortedSiblings(null).map(item => renderFolder(item.id))}
+              {visible.map(row)}
+            </div>
+          )}
+        </div>
 
         {!!org.tags.length && (
           <>
             <div className="asset-label">标签</div>
-            {org.tags.map(tag => (
-              <button className={`asset-row ${filter === `tag:${tag.id}` ? 'selected' : ''}`} key={tag.id} onClick={() => setFilter(filter === `tag:${tag.id}` ? 'all' : `tag:${tag.id}`)}>
-                <Icon name="tag" />
-                <span>{tag.name}</span>
-                <small>{org.tag_links.filter(link => link.tag_id === tag.id).length}</small>
-              </button>
-            ))}
+            {org.tags.map(tag => {
+              const selected = filter === `tag:${tag.id}`;
+              return (
+                <div className="asset-tree-root" key={tag.id}>
+                  <button
+                    className={`asset-row ${selected ? 'selected' : ''}`}
+                    aria-expanded={selected}
+                    onClick={() => {
+                      if (selected) { setFilter('all'); setAllOpen(true); }
+                      else setFilter(`tag:${tag.id}`);
+                    }}
+                    onContextMenu={event => {
+                      event.preventDefault();
+                      openMenu('tag', tag.id, `${tag.name} 标签操作`, event.clientX, event.clientY);
+                    }}
+                  >
+                    <span className={`disclosure ${selected ? 'open' : ''}`}>›</span>
+                    <Icon name="tag" />
+                    <span>{tag.name}</span>
+                    <small>{org.tag_links.filter(link => link.tag_id === tag.id).length}</small>
+                  </button>
+                  {selected && <div className="folder-children">{visible.map(row)}</div>}
+                </div>
+              );
+            })}
           </>
         )}
 
-        {([
-          { id: 'databases', name: '数据库', icon: 'database', empty: '暂无数据库连接，点击 + 创建', items: databases, add: () => database(), select: (item: { id: string; name: string }) => database(item) },
-          { id: 'credentials', name: '凭据组', icon: 'key', empty: '暂无凭据组', items: credentials, add: manage, select: manage },
-          { id: 'snippets', name: '命令片段', icon: 'snippets', empty: '暂无命令片段，点击 + 创建', items: savedSnippets, add: snippets, select: snippets },
-        ]).map(section => (
-          <div className={`asset-group section-${section.id}`} key={section.id}>
-            <div className="asset-section">
-              <button aria-label={`展开${section.name}`} aria-expanded={expanded.includes(section.id)} onClick={() => setExpanded(items => items.includes(section.id) ? items.filter(id => id !== section.id) : [...items, section.id])}>
-                <span className={`disclosure ${expanded.includes(section.id) ? 'open' : ''}`}>›</span>
-                <Icon name={section.icon} />
-                <strong>{section.name}</strong>
-              </button>
-              <button className="section-plus" aria-label={`管理${section.name}`} onClick={section.add}><Icon name="plus" /></button>
-              <small>{section.items.length}</small>
-            </div>
-            {expanded.includes(section.id) && (
-              section.items.length === 0
-                ? <p className="asset-empty-hint">{section.empty}</p>
-                : section.items
-                    .filter(item => item.name.toLowerCase().includes(query.toLowerCase()))
-                    .map(item => <button className="asset-row sub-item" key={item.id} onClick={() => section.select(item)}><Icon name={section.icon} /><span>{item.name}</span></button>)
-            )}
+        <div className="asset-group section-databases">
+          <div className="asset-section">
+            <button aria-label="展开数据库" aria-expanded={expanded.includes('databases')} onClick={() => setExpanded(items => items.includes('databases') ? items.filter(id => id !== 'databases') : [...items, 'databases'])}>
+              <span className={`disclosure ${expanded.includes('databases') ? 'open' : ''}`}>›</span>
+              <Icon name="database" />
+              <strong>数据库</strong>
+            </button>
+            <button className="section-plus" aria-label="管理数据库" onClick={() => database()}><Icon name="plus" /></button>
+            <small>{databases.length}</small>
           </div>
-        ))}
+          {expanded.includes('databases') && (
+            filteredDatabases.length === 0
+              ? <p className="asset-empty-hint">暂无数据库连接，点击 + 创建</p>
+              : (
+                <>
+                  {Array.from(groupedDbMap.entries()).sort(([a], [b]) => a.localeCompare(b)).map(([groupName, conns]) => {
+                    const gKey = `dbgrp:${groupName}`;
+                    const gOpen = expanded.includes(gKey) || !!query;
+                    return (
+                      <div key={gKey} className="asset-folder">
+                        <button className="asset-row sub-item" aria-expanded={gOpen} onClick={() => setExpanded(items => items.includes(gKey) ? items.filter(id => id !== gKey) : [...items, gKey])}>
+                          <span className={`disclosure ${gOpen ? 'open' : ''}`}>›</span>
+                          <Icon name="folder" />
+                          <strong>{groupName}</strong>
+                          <small>{conns.length}</small>
+                        </button>
+                        {gOpen && <div className="folder-children">{conns.map(renderDatabaseRow)}</div>}
+                      </div>
+                    );
+                  })}
+                  {ungroupedDbs.map(renderDatabaseRow)}
+                </>
+              )
+          )}
+        </div>
+
+        <div className="asset-group section-credentials">
+          <div className="asset-section">
+            <button aria-label="展开凭据组" aria-expanded={expanded.includes('credentials')} onClick={() => setExpanded(items => items.includes('credentials') ? items.filter(id => id !== 'credentials') : [...items, 'credentials'])}>
+              <span className={`disclosure ${expanded.includes('credentials') ? 'open' : ''}`}>›</span>
+              <Icon name="key" />
+              <strong>凭据组</strong>
+            </button>
+            <button className="section-plus" aria-label="管理凭据组" onClick={() => manage('credentials')}><Icon name="plus" /></button>
+            <small>{credentials.length}</small>
+          </div>
+          {expanded.includes('credentials') && (
+            credentials.length === 0
+              ? <p className="asset-empty-hint">暂无凭据组</p>
+              : credentials
+                  .filter(item => item.name.toLowerCase().includes(query.toLowerCase()))
+                  .map(item => (
+                    <button
+                      className="asset-row sub-item"
+                      key={item.id}
+                      onClick={() => manage('credentials')}
+                      onDoubleClick={() => editCredential?.(item)}
+                      onContextMenu={event => {
+                        event.preventDefault();
+                        openMenu('credential', item.id, `${item.name} 操作`, event.clientX, event.clientY);
+                      }}
+                    >
+                      <Icon name="key" />
+                      <span>{item.name}</span>
+                    </button>
+                  ))
+          )}
+        </div>
+
+        <div className="asset-group section-snippets">
+          <div className="asset-section">
+            <button aria-label="展开命令片段" aria-expanded={expanded.includes('snippets')} onClick={() => setExpanded(items => items.includes('snippets') ? items.filter(id => id !== 'snippets') : [...items, 'snippets'])}>
+              <span className={`disclosure ${expanded.includes('snippets') ? 'open' : ''}`}>›</span>
+              <Icon name="snippets" />
+              <strong>命令片段</strong>
+            </button>
+            <button className="section-plus" aria-label="管理命令片段" onClick={snippets}><Icon name="plus" /></button>
+            <small>{savedSnippets.length}</small>
+          </div>
+          {expanded.includes('snippets') && (
+            savedSnippets.length === 0
+              ? <p className="asset-empty-hint">暂无命令片段，点击 + 创建</p>
+              : savedSnippets
+                  .filter(item => item.name.toLowerCase().includes(query.toLowerCase()))
+                  .map(item => (
+                    <button
+                      className="asset-row sub-item"
+                      key={item.id}
+                      onClick={() => insertSnippet ? insertSnippet(item) : snippets()}
+                      onContextMenu={event => {
+                        event.preventDefault();
+                        openMenu('snippet', item.id, `${item.name} 操作`, event.clientX, event.clientY);
+                      }}
+                    >
+                      <Icon name="snippets" />
+                      <span>{item.name}</span>
+                    </button>
+                  ))
+          )}
+        </div>
       </nav>
+
       {notice && <p className="asset-notice" role="status">{notice}</p>}
+
       <div
         className="sidebar-resizer"
         role="separator"
@@ -319,108 +743,330 @@ export function AssetSidebar({ servers, current, ready, connect, add, manage, da
         }}
         onPointerUp={event => event.currentTarget.releasePointerCapture(event.pointerId)}
       />
-      {menuServer && createPortal(
-        <div
-          ref={menuRef}
-          className="asset-menu"
-          role="menu"
-          aria-label={`${menuServer.name} 操作`}
-          style={{ top: menuPos.top, left: menuPos.left }}
-        >
-          <button role="menuitem" onClick={() => { setMenu(null); connect(menuServer); }}>连接</button>
-          <button role="menuitem" onClick={() => { setMenu(null); edit(menuServer); }}>编辑连接</button>
-          <button role="menuitem" disabled={busy} onClick={() => void operate('server.duplicate', { id: menuServer.id, name: `${menuServer.name} 副本` }, '已复制服务器')}>复制服务器</button>
-          <button role="menuitem" disabled={busy} onClick={() => void operate('server.test', { id: menuServer.id }, '连接测试成功')}>测试连接</button>
-          <button role="menuitem" disabled={busy} onClick={() => void operate('server.pin', { id: menuServer.id, is_pinned: !menuServer.is_pinned }, menuServer.is_pinned ? '已取消置顶' : '已置顶')}>{menuServer.is_pinned ? '取消置顶' : '置顶'}</button>
-          <button role="menuitem" onClick={() => void navigator.clipboard.writeText(`${menuServer.username}@${menuServer.host}:${menuServer.port}`).then(() => { setMenu(null); setNotice('已复制连接地址'); }).catch(error => setNotice(String(error)))}>复制连接地址</button>
-          <div className="asset-menu-divider" />
-          <div className="asset-menu-label">标签</div>
-          {org.tags.map(tag => {
-            const hasTag = org.tag_links.some(link => link.server_id === menuServer.id && link.tag_id === tag.id);
-            return (
-              <button
-                key={tag.id}
-                role="menuitem"
-                disabled={busy}
-                onClick={() => void operate(
-                  'server.batch_tags',
-                  { server_ids: [menuServer.id], add_tag_ids: hasTag ? [] : [tag.id], remove_tag_ids: hasTag ? [tag.id] : [] },
-                  hasTag ? `已移除标签「${tag.name}」` : `已添加标签「${tag.name}」`,
-                )}
-              >
-                {hasTag ? '✓ ' : ''}{tag.name}
-              </button>
-            );
-          })}
-          <button role="menuitem" onClick={() => { setMenu(null); manage(); }}>批量/管理标签…</button>
-          <div className="asset-menu-divider" />
-          <button role="menuitem" className="danger-item" disabled={busy || connected.includes(menuServer.id)} onClick={() => { setMenu(null); remove(menuServer); }}>删除服务器</button>
+
+      <ContextMenu state={menu} onClose={() => setMenu(null)}>
+        {menuServer && (
+          <>
+            <button role="menuitem" onClick={() => { setMenu(null); connect(menuServer); }}>连接</button>
+            {activeTerminal && openSplit && (
+              <>
+                <button role="menuitem" onClick={() => { setMenu(null); openSplit(menuServer, false); }}>在右侧分屏打开</button>
+                <button role="menuitem" onClick={() => { setMenu(null); openSplit(menuServer, true); }}>在下方分屏打开</button>
+              </>
+            )}
+            {openSftp && <button role="menuitem" onClick={() => { setMenu(null); openSftp(menuServer); }}>打开 SFTP</button>}
+            {openMonitor && <button role="menuitem" onClick={() => { setMenu(null); openMonitor(menuServer); }}>打开监控</button>}
+            <div className="asset-menu-divider" />
+            <button role="menuitem" onClick={() => { setMenu(null); edit(menuServer); }}>编辑连接</button>
+            <button role="menuitem" disabled={busy} onClick={() => void operate('server.duplicate', { id: menuServer.id, name: `${menuServer.name} 副本` }, '已复制服务器')}>复制服务器</button>
+            <button role="menuitem" disabled={busy} onClick={() => void operate('server.test', { id: menuServer.id }, '连接测试成功')}>测试连接</button>
+            <button role="menuitem" disabled={busy} onClick={() => void operate('server.pin', { id: menuServer.id, is_pinned: !menuServer.is_pinned }, menuServer.is_pinned ? '已取消置顶' : '已置顶')}>{menuServer.is_pinned ? '取消置顶' : '置顶'}</button>
+            <button role="menuitem" onClick={() => void navigator.clipboard.writeText(`${menuServer.username}@${menuServer.host}:${menuServer.port}`).then(() => { setMenu(null); setNotice('已复制连接地址'); }).catch(error => setNotice(String(error)))}>复制连接地址</button>
+            <div className="asset-menu-divider" />
+            <button role="menuitem" onClick={() => setShowMoveSub(v => !v)}>{showMoveSub ? '▾ ' : '▸ '}移动到目录…</button>
+            {showMoveSub && (
+              <div className="asset-menu-sub">
+                <button role="menuitem" disabled={busy || !menuServer.folder_id} onClick={() => void operate('server.move', { id: menuServer.id, folder_id: null }, '已移动到未分类')}>未分类</button>
+                {org.folders.map(f => (
+                  <button key={f.id} role="menuitem" disabled={busy || menuServer.folder_id === f.id} onClick={() => void operate('server.move', { id: menuServer.id, folder_id: f.id }, `已移动到「${f.name}」`)}>
+                    {folderPath(f.id)}
+                  </button>
+                ))}
+              </div>
+            )}
+            <div className="asset-menu-divider" />
+            <div className="asset-menu-label">标签</div>
+            {org.tags.map(tag => {
+              const hasTag = org.tag_links.some(link => link.server_id === menuServer.id && link.tag_id === tag.id);
+              return (
+                <button
+                  key={tag.id}
+                  role="menuitem"
+                  disabled={busy}
+                  onClick={() => void operate(
+                    'server.batch_tags',
+                    { server_ids: [menuServer.id], add_tag_ids: hasTag ? [] : [tag.id], remove_tag_ids: hasTag ? [tag.id] : [] },
+                    hasTag ? `已移除标签「${tag.name}」` : `已添加标签「${tag.name}」`,
+                  )}
+                >
+                  {hasTag ? '✓ ' : ''}{tag.name}
+                </button>
+              );
+            })}
+            <button role="menuitem" onClick={() => { setMenu(null); manage(); }}>批量/管理标签…</button>
+            <div className="asset-menu-divider" />
+            <button role="menuitem" className="danger-item" disabled={busy || connected.includes(menuServer.id)} onClick={() => { setMenu(null); remove(menuServer); }}>删除服务器</button>
+          </>
+        )}
+
+        {menuFolder && (
+          <>
+            <div className="asset-menu-label">目录：{menuFolder.name}（{menuFolderServerIds.length} 台）</div>
+            {folderDepth(menuFolder.id) < 3 && (
+              <button role="menuitem" onClick={() => openCreateFolder(menuFolder.id)}>新建子目录</button>
+            )}
+            <button
+              role="menuitem"
+              onClick={() => {
+                const target = menuFolder;
+                setMenu(null);
+                const next = window.prompt('目录名称', target.name);
+                if (next?.trim()) void operate('folder.rename', { id: target.id, input: { name: next.trim() } }, '已重命名目录');
+              }}
+            >
+              重命名目录
+            </button>
+            <button role="menuitem" disabled={busy || menuFolderIdx <= 0} onClick={() => void reorderFolder(menuFolder, -1)}>上移</button>
+            <button role="menuitem" disabled={busy || menuFolderIdx < 0 || menuFolderIdx >= menuFolderSiblings.length - 1} onClick={() => void reorderFolder(menuFolder, 1)}>下移</button>
+            <div className="asset-menu-divider" />
+            {menuFolderServerIds.length === 0 ? (
+              <div className="asset-menu-label">此目录暂无主机</div>
+            ) : (
+              <>
+                {org.tags.map(tag => {
+                  const count = menuFolderServerIds.filter(sid => org.tag_links.some(link => link.server_id === sid && link.tag_id === tag.id)).length;
+                  const allHave = count === menuFolderServerIds.length;
+                  return (
+                    <button
+                      key={tag.id}
+                      role="menuitem"
+                      disabled={busy}
+                      onClick={() => void operate(
+                        'server.batch_tags',
+                        { server_ids: menuFolderServerIds, add_tag_ids: allHave ? [] : [tag.id], remove_tag_ids: allHave ? [tag.id] : [] },
+                        allHave ? `已从目录移除标签「${tag.name}」` : `已为目录添加标签「${tag.name}」`,
+                      )}
+                    >
+                      {allHave ? '✓ ' : ''}{tag.name} ({count}/{menuFolderServerIds.length})
+                    </button>
+                  );
+                })}
+                <form className="asset-menu-inline-form" onSubmit={event => { event.preventDefault(); void applyNewTagToFolder(menuFolderServerIds); }}>
+                  <input aria-label="新建标签并打到此目录" placeholder="新建标签打到此目录" value={folderTagInput} onChange={event => setFolderTagInput(event.target.value)} />
+                  <button type="submit" disabled={busy || !folderTagInput.trim()}>应用</button>
+                </form>
+              </>
+            )}
+            <div className="asset-menu-divider" />
+            <button role="menuitem" onClick={() => { setMenu(null); manage('servers'); }}>批量/管理标签…</button>
+            <div className="asset-menu-divider" />
+            <button role="menuitem" className="danger-item" disabled={busy} onClick={() => requestDeleteFolder(menuFolder)}>删除目录</button>
+          </>
+        )}
+
+        {menuTag && (
+          <>
+            <button role="menuitem" onClick={() => { setFilter(`tag:${menuTag.id}`); setMenu(null); }}>筛选此标签</button>
+            <button role="menuitem" onClick={() => { setMenu(null); manage('tags'); }}>批量/管理标签…</button>
+            <div className="asset-menu-divider" />
+            <button
+              role="menuitem"
+              className="danger-item"
+              disabled={busy}
+              onClick={() => {
+                const target = menuTag;
+                setMenu(null);
+                if (window.confirm(`确定删除标签「${target.name}」？此操作不会删除主机。`)) {
+                  void operate('tag.delete', { id: target.id }, `已删除标签「${target.name}」`);
+                }
+              }}
+            >
+              删除标签
+            </button>
+          </>
+        )}
+
+        {menuDatabase && (
+          <>
+            <button role="menuitem" onClick={() => { setMenu(null); database({ id: menuDatabase.id, name: menuDatabase.name }); }}>打开数据库</button>
+            <button role="menuitem" disabled={busy} onClick={() => void operate('database.test', { id: menuDatabase.id }, '数据库连接测试成功')}>测试连接</button>
+            <button role="menuitem" disabled={busy} onClick={() => void operate('database.backup', { id: menuDatabase.id }, '数据库备份完成')}>备份数据库</button>
+            <div className="asset-menu-divider" />
+            <button role="menuitem" onClick={() => { const d = menuDatabase; setMenu(null); if (editDatabase) editDatabase(d); else database({ id: d.id, name: d.name }); }}>编辑连接</button>
+            <div className="asset-menu-divider" />
+            <button
+              role="menuitem"
+              className="danger-item"
+              disabled={busy}
+              onClick={() => {
+                const d = menuDatabase;
+                setMenu(null);
+                if (window.confirm(`删除数据库连接「${d.name}」？`)) {
+                  void operate('database.delete', { id: d.id }, `已删除连接「${d.name}」`).then(() => databaseRemoved?.(d.id));
+                }
+              }}
+            >
+              删除连接
+            </button>
+          </>
+        )}
+
+        {menuCredential && (
+          <>
+            <button role="menuitem" onClick={() => { const c = menuCredential; setMenu(null); if (editCredential) editCredential(c); else manage('credentials'); }}>编辑凭据组</button>
+            <div className="asset-menu-divider" />
+            <button
+              role="menuitem"
+              className="danger-item"
+              disabled={busy}
+              onClick={() => {
+                const c = menuCredential;
+                setMenu(null);
+                if (window.confirm(`删除凭据组「${c.name}」？`)) {
+                  void operate('credentials.delete', { id: c.id }, `已删除凭据组「${c.name}」`);
+                }
+              }}
+            >
+              删除凭据组
+            </button>
+          </>
+        )}
+
+        {menuSnippet && (
+          <>
+            <button role="menuitem" disabled={!activeTerminal} onClick={() => { const s = menuSnippet; setMenu(null); if (insertSnippet) insertSnippet(s); else snippets(); }}>插入到终端</button>
+            <button role="menuitem" onClick={() => { const cmd = menuSnippet.command; setMenu(null); void navigator.clipboard.writeText(cmd).then(() => setNotice('已复制命令片段')); }}>复制命令</button>
+            <button role="menuitem" onClick={() => { setMenu(null); snippets(); }}>编辑片段</button>
+            <div className="asset-menu-divider" />
+            <button
+              role="menuitem"
+              className="danger-item"
+              onClick={() => {
+                const s = menuSnippet;
+                setMenu(null);
+                if (window.confirm(`删除命令片段「${s.name}」？`)) {
+                  const next = savedSnippets.filter(item => item.id !== s.id);
+                  localStorage.setItem('orbit-snippets', JSON.stringify(next));
+                  setSavedSnippets(next);
+                  window.dispatchEvent(new Event('orbit-assets-changed'));
+                }
+              }}
+            >
+              删除片段
+            </button>
+          </>
+        )}
+      </ContextMenu>
+
+      {folderModal && createPortal(
+        <div className="scrim" onPointerDown={event => { if (event.target === event.currentTarget && !busy) setFolderModal(null); }}>
+          <section className="dialog" role="dialog" aria-modal="true" aria-label="新建目录">
+            <div className="dialog-heading">
+              <h2>新建目录</h2>
+              <button type="button" disabled={busy} onClick={() => setFolderModal(null)}>关闭</button>
+            </div>
+            <label>
+              目录名称
+              <input
+                autoFocus
+                aria-label="目录名称"
+                placeholder="输入目录名称"
+                value={newFolderName}
+                onChange={event => setNewFolderName(event.target.value)}
+                onKeyDown={event => {
+                  if (event.key === 'Enter' && newFolderName.trim()) {
+                    event.preventDefault();
+                    void submitCreateFolder();
+                  }
+                }}
+              />
+            </label>
+            <label>
+              上级目录
+              <select aria-label="上级目录" value={newFolderParentId} onChange={event => setNewFolderParentId(event.target.value)}>
+                <option value="">根目录（一级目录）</option>
+                {org.folders
+                  .filter(item => folderDepth(item.id) < 3)
+                  .sort((a, b) => folderPath(a.id).localeCompare(folderPath(b.id)))
+                  .map(item => <option key={item.id} value={item.id}>{folderPath(item.id)}</option>)}
+              </select>
+            </label>
+            <div className="dialog-actions">
+              <button type="button" disabled={busy} onClick={() => setFolderModal(null)}>取消</button>
+              <button type="button" className="primary" disabled={busy || !newFolderName.trim()} onClick={() => void submitCreateFolder()}>创建</button>
+            </div>
+          </section>
         </div>,
         document.querySelector('.app') || document.body,
       )}
-      {menuFolder && createPortal(
-        <div
-          ref={menuRef}
-          className="asset-menu"
-          role="menu"
-          aria-label={`${menuFolder.name} 批量操作`}
-          style={{ top: menuPos.top, left: menuPos.left }}
-        >
-          <div className="asset-menu-label">目录：{menuFolder.name}（{menuFolderServerIds.length} 台）</div>
-          {menuFolderServerIds.length === 0 ? (
-            <div className="asset-menu-label">此目录暂无主机</div>
-          ) : (
-            <>
-              {org.tags.map(tag => {
-                const count = menuFolderServerIds.filter(sid => org.tag_links.some(link => link.server_id === sid && link.tag_id === tag.id)).length;
-                const allHave = count === menuFolderServerIds.length;
-                return (
-                  <button
-                    key={tag.id}
-                    role="menuitem"
-                    disabled={busy}
-                    onClick={() => void operate(
-                      'server.batch_tags',
-                      { server_ids: menuFolderServerIds, add_tag_ids: allHave ? [] : [tag.id], remove_tag_ids: allHave ? [tag.id] : [] },
-                      allHave ? `已从目录移除标签「${tag.name}」` : `已为目录添加标签「${tag.name}」`,
-                    )}
-                  >
-                    {allHave ? '✓ ' : ''}{tag.name} ({count}/{menuFolderServerIds.length})
-                  </button>
-                );
-              })}
-              <form
-                className="asset-menu-inline-form"
-                onSubmit={event => { event.preventDefault(); void applyNewTagToFolder(menuFolder.id, menuFolderServerIds); }}
+
+      {deletingFolder && (
+        <ModalScrim dismissible={!busy} onClose={() => setDeletingFolder(null)}>
+          <section className="dialog" role="dialog" aria-modal="true" aria-label="删除非空目录">
+            <div className="dialog-heading">
+              <h2>删除非空目录「{deletingFolder.name}」</h2>
+              <button type="button" disabled={busy} onClick={() => setDeletingFolder(null)}>取消</button>
+            </div>
+            <p className="muted">请选择目录内服务器的目标归属，或连同服务器一起删除。</p>
+            <label>
+              移动服务器到
+              <select value={deleteDestId} onChange={e => setDeleteDestId(e.target.value)}>
+                <option value="">未分类</option>
+                {org.folders
+                  .filter(f => !collectSubtreeIds(deletingFolder.id).has(f.id))
+                  .map(f => <option key={f.id} value={f.id}>{folderPath(f.id)}</option>)}
+              </select>
+            </label>
+            <div className="dialog-actions">
+              <button
+                type="button"
+                className="danger-btn"
+                disabled={busy}
+                onClick={() => {
+                  const target = deletingFolder;
+                  if (!window.confirm(`确认连同「${target.name}」下的全部服务器一起删除？此操作不可撤销。`)) return;
+                  setDeletingFolder(null);
+                  void operate('folder.delete', { id: target.id, input: { destination_folder_id: null, delete_servers: true } }, `已删除目录「${target.name}」及服务器`);
+                }}
               >
-                <input
-                  aria-label="新建标签并打到此目录"
-                  placeholder="新建标签打到此目录"
-                  value={folderTagInput}
-                  onChange={event => setFolderTagInput(event.target.value)}
-                />
-                <button type="submit" disabled={busy || !folderTagInput.trim()}>应用</button>
-              </form>
-            </>
-          )}
-          <div className="asset-menu-divider" />
-          <button role="menuitem" onClick={() => { setMenu(null); manage(); }}>批量/管理标签…</button>
-        </div>,
-        document.querySelector('.app') || document.body,
+                连同服务器删除
+              </button>
+              <span className="spacer" />
+              <button type="button" disabled={busy} onClick={() => setDeletingFolder(null)}>取消</button>
+              <button
+                type="button"
+                className="primary"
+                disabled={busy}
+                onClick={() => {
+                  const target = deletingFolder;
+                  const dest = deleteDestId || null;
+                  setDeletingFolder(null);
+                  void operate('folder.delete', { id: target.id, input: { destination_folder_id: dest, delete_servers: false } }, `已删除目录「${target.name}」`);
+                }}
+              >
+                移动并删除目录
+              </button>
+            </div>
+          </section>
+        </ModalScrim>
       )}
     </aside>
   );
 }
 
-export function Home({ servers, connect, local, add, palette, openImport }: {
+export function Home({
+  servers,
+  connect,
+  local,
+  add,
+  palette,
+  openImport,
+  edit,
+  remove,
+  changed,
+}: {
   servers: Server[];
   connect: (server: Server) => void;
   local: () => void;
   add: () => void;
   palette: () => void;
   openImport: (source: 'xshell' | 'ssh_config') => void;
+  edit?: (server: Server) => void;
+  remove?: (server: Server) => void;
+  changed?: () => void;
 }) {
   const [showAll, setShowAll] = useState(false);
+  const [homeMenu, setHomeMenu] = useState<(ContextMenuState & { server: Server }) | null>(null);
   const recent = servers
     .filter(server => server.last_connected_at)
     .sort((a, b) => (b.last_connected_at || '').localeCompare(a.last_connected_at || ''))
@@ -442,17 +1088,37 @@ export function Home({ servers, connect, local, add, palette, openImport }: {
         {items.length > 0 ? (
           <div className="recent-list">
             {items.map(server => (
-              <button key={server.id} onClick={() => connect(server)}>
-                <i className={`dot ${server.last_connection_result === 'failed' ? 'failed' : ''}`} />
-                <span className="recent-meta">
-                  <span className="recent-title-row">
-                    <strong>{server.name}</strong>
-                    {server.group_name && <em>{server.group_name}</em>}
+              <div
+                key={server.id}
+                className="recent-row-wrap"
+                onContextMenu={event => {
+                  event.preventDefault();
+                  setHomeMenu({ x: event.clientX, y: event.clientY, label: `${server.name} 操作`, server });
+                }}
+              >
+                <button onClick={() => connect(server)}>
+                  <i className={`dot ${server.last_connection_result === 'failed' ? 'failed' : ''}`} />
+                  <span className="recent-meta">
+                    <span className="recent-title-row">
+                      <strong>{server.is_pinned ? '★ ' : ''}{server.name}</strong>
+                      {server.group_name && <em>{server.group_name}</em>}
+                    </span>
+                    <code>{server.host}:{server.port}</code>
                   </span>
-                  <code>{server.host}:{server.port}</code>
-                </span>
-                <small>{server.last_connected_at ? new Date(server.last_connected_at).toLocaleDateString() : '尚未连接'}</small>
-              </button>
+                  <small>{server.last_connected_at ? new Date(server.last_connected_at).toLocaleDateString() : '尚未连接'}</small>
+                </button>
+                <button
+                  type="button"
+                  className="recent-more"
+                  aria-label={`更多操作 ${server.name}`}
+                  onClick={event => {
+                    const rect = event.currentTarget.getBoundingClientRect();
+                    setHomeMenu({ x: rect.right - 160, y: rect.bottom + 4, anchorTop: rect.top, label: `${server.name} 操作`, server });
+                  }}
+                >
+                  ⋯
+                </button>
+              </div>
             ))}
           </div>
         ) : (
@@ -470,6 +1136,41 @@ export function Home({ servers, connect, local, add, palette, openImport }: {
           <button onClick={palette}><Icon name="search" />命令面板</button>
         </div>
       </div>
+
+      <ContextMenu state={homeMenu} onClose={() => setHomeMenu(null)}>
+        {homeMenu && (
+          <>
+            <button role="menuitem" onClick={() => { const s = homeMenu.server; setHomeMenu(null); connect(s); }}>连接</button>
+            {edit && <button role="menuitem" onClick={() => { const s = homeMenu.server; setHomeMenu(null); edit(s); }}>编辑连接</button>}
+            <button
+              role="menuitem"
+              onClick={() => {
+                const s = homeMenu.server;
+                setHomeMenu(null);
+                void request('server.pin', { id: s.id, is_pinned: !s.is_pinned }).then(() => changed?.()).catch(() => {});
+              }}
+            >
+              {homeMenu.server.is_pinned ? '取消置顶' : '置顶'}
+            </button>
+            <button
+              role="menuitem"
+              onClick={() => {
+                const s = homeMenu.server;
+                setHomeMenu(null);
+                void navigator.clipboard.writeText(`${s.username}@${s.host}:${s.port}`).catch(() => {});
+              }}
+            >
+              复制连接地址
+            </button>
+            {remove && (
+              <>
+                <div className="asset-menu-divider" />
+                <button role="menuitem" className="danger-item" onClick={() => { const s = homeMenu.server; setHomeMenu(null); remove(s); }}>删除服务器</button>
+              </>
+            )}
+          </>
+        )}
+      </ContextMenu>
     </div>
   );
 }

@@ -4,14 +4,39 @@ import { listen } from '@tauri-apps/api/event';
 import { message, Organization, request, Server } from './api';
 import { ModalScrim } from './ModalScrim';
 
-type Approval = { requestId: string; kind: string; agentName: string; serverId: string | null; command: string };
+type Approval = { requestId: string; kind: string; agentName: string; serverId: string | null; targetName?: string | null; command: string };
 type Snapshot = { enabled: boolean; redactSecrets?: boolean; exposed: string[]; approvals: Approval[]; sessions: { sessionId: string; agentName: string; createdAt: number; openJobCount: number; writeServers: string[] }[]; audit: Record<string, unknown>[] };
+type PluginPolicy = { pluginId: string; targetId: string; enabled: boolean; accessMode: string; allowedScopes: string[]; deniedScopes: string[]; deniedReadResources: string[]; deniedWriteResources: string[]; effectiveEnabledTools: string[] };
+type PluginTool = { id: string; mcpName: string; title: string; description: string; mode: string; defaultEnabled: boolean; isListTargets: boolean };
+type PluginTarget = { target: { id: string; name: string; subtitle?: string | null; knownScopes: string[] }; policy: PluginPolicy };
+type PluginOverview = { pluginId: string; pluginName: string; enabled: boolean; aiPolicy?: { targetLabel: string; scopeLabel: string } | null; tools: PluginTool[]; targets: PluginTarget[]; targetError?: string | null };
+type PolicyDraft = { enabled: boolean; accessMode: string; allowedText: string; deniedText: string; denySecretRead: boolean; enabledTools: string[]; deniedReadResources: string[]; deniedWriteResources: string[] };
 const empty: Snapshot = { enabled: false, redactSecrets: true, exposed: [], approvals: [], sessions: [], audit: [] };
 const emptyOrg: Organization = { folders: [], tags: [], tag_links: [] };
+
+function toDraft(policy: PluginPolicy): PolicyDraft {
+  return {
+    enabled: policy.enabled,
+    accessMode: policy.accessMode,
+    allowedText: policy.allowedScopes.join(', '),
+    deniedText: policy.deniedScopes.join(', '),
+    denySecretRead: policy.deniedReadResources.includes('secret'),
+    enabledTools: [...policy.effectiveEnabledTools],
+    deniedReadResources: [...policy.deniedReadResources],
+    deniedWriteResources: [...policy.deniedWriteResources],
+  };
+}
+
+function splitList(text: string): string[] {
+  return text.split(',').map(s => s.trim()).filter(Boolean);
+}
 
 export function Agent({ servers, visible, close }: { servers: Server[]; visible: boolean; close: () => void }) {
   const [snapshot, setSnapshot] = useState<Snapshot>(empty);
   const [org, setOrg] = useState<Organization>(emptyOrg);
+  const [pluginItems, setPluginItems] = useState<PluginOverview[]>([]);
+  const [drafts, setDrafts] = useState<Record<string, PolicyDraft>>({});
+  const [pluginMsg, setPluginMsg] = useState('');
   const [query, setQuery] = useState('');
   const [tagFilter, setTagFilter] = useState('all');
   const [error, setError] = useState('');
@@ -21,6 +46,23 @@ export function Agent({ servers, visible, close }: { servers: Server[]; visible:
   const refreshOrg = async () => {
     const next = await request<Organization>('organization.list');
     setOrg(next || emptyOrg);
+  };
+  const refreshPluginPolicies = async () => {
+    try {
+      const res = await request<{ plugins: PluginOverview[] }>('plugins.agent_overview');
+      const items = res?.plugins || [];
+      setPluginItems(items);
+      const next: Record<string, PolicyDraft> = {};
+      for (const item of items) {
+        for (const t of item.targets) {
+          next[`${item.pluginId}::${t.target.id}`] = toDraft(t.policy);
+        }
+      }
+      setDrafts(next);
+      setPluginMsg('');
+    } catch {
+      setPluginItems([]);
+    }
   };
 
   useEffect(() => {
@@ -43,7 +85,10 @@ export function Agent({ servers, visible, close }: { servers: Server[]; visible:
   }, []);
 
   useEffect(() => {
-    if (visible) void refreshOrg().catch(() => {});
+    if (visible) {
+      void refreshOrg().catch(() => {});
+      void refreshPluginPolicies();
+    }
   }, [visible, servers]);
 
   const folderPathById = useMemo(() => {
@@ -110,8 +155,61 @@ export function Agent({ servers, visible, close }: { servers: Server[]; visible:
   const openLabel = activeTag && !query.trim() ? `开放「${activeTag.name}」` : '开放当前筛选';
   const revokeLabel = activeTag && !query.trim() ? `撤销「${activeTag.name}」` : '撤销当前筛选';
 
+  const targetNameByGrant = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const item of pluginItems) {
+      for (const t of item.targets) {
+        map.set(`plugin:${item.pluginId}:${t.target.id}`, t.target.name);
+      }
+    }
+    return map;
+  }, [pluginItems]);
+
+  const updateDraft = (key: string, patch: Partial<PolicyDraft>, fallback: PluginPolicy) => {
+    setDrafts(prev => ({ ...prev, [key]: { ...(prev[key] || toDraft(fallback)), ...patch } }));
+  };
+
+  const savePolicy = async (pluginId: string, targetId: string, fallback: PluginPolicy) => {
+    const key = `${pluginId}::${targetId}`;
+    const draft = drafts[key] || toDraft(fallback);
+    const deniedRead = draft.deniedReadResources.filter(r => r !== 'secret');
+    if (draft.denySecretRead) deniedRead.push('secret');
+    setBusy(true);
+    setError('');
+    setPluginMsg('');
+    try {
+      const saved = await invoke<PluginPolicy>('gateway_save_plugin_policy', {
+        policy: {
+          pluginId,
+          targetId,
+          enabled: draft.enabled,
+          accessMode: draft.accessMode,
+          allowedScopes: splitList(draft.allowedText),
+          deniedScopes: splitList(draft.deniedText),
+          deniedReadResources: deniedRead,
+          deniedWriteResources: draft.deniedWriteResources,
+          enabledTools: draft.enabledTools,
+        },
+      });
+      setDrafts(prev => ({ ...prev, [key]: toDraft(saved) }));
+      setPluginMsg(`已保存策略：${targetNameByGrant.get(`plugin:${pluginId}:${targetId}`) || targetId}`);
+      await refresh();
+    } catch (err) {
+      setError(message(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const run = async (command: string, args: Record<string, unknown>) => { setBusy(true); setError(''); try { await invoke(command, args); await refresh(); } catch (error) { setError(message(error)); } finally { setBusy(false); } };
   const approval = snapshot.approvals[0];
+  const approvalTitle = approval?.kind === 'admission'
+    ? '允许客户端连接？'
+    : approval?.kind === 'high_risk'
+      ? '允许执行高危操作？（仅本次生效）'
+      : approval?.kind === 'plugin_write'
+        ? '允许集群写入？'
+        : '允许服务器写入？';
   return <>{visible && <section className="tool-panel"><div className="dialog-heading"><h2>Agent 授权与活动</h2><button onClick={close}>关闭</button></div>
     <label className="toolbar"><input type="checkbox" disabled={busy} checked={snapshot.enabled} onChange={event => void run('gateway_enable', { enabled: event.target.checked })} />启用本机 Agent 网关</label>
     <label className="toolbar"><input type="checkbox" disabled={busy} checked={snapshot.redactSecrets !== false} onChange={event => { const next = event.target.checked; if (!next && !window.confirm('关闭后，远端输出中的 .env 密码、私钥和 API Token 将以明文返回给外部 AI Agent。确认关闭？')) return; void run('gateway_redact_secrets', { enabled: next }); }} />自动脱敏 Agent 返回的敏感凭据</label>
@@ -154,10 +252,65 @@ export function Agent({ servers, visible, close }: { servers: Server[]; visible:
             })}
       </div>
     </fieldset>
-    <fieldset><legend>已授权客户端</legend>{!snapshot.sessions.length && <p className="muted">暂无已授权客户端</p>}{snapshot.sessions.map(session => <div className="row" key={session.sessionId}><span>{session.agentName} · {new Date(session.createdAt * 1000).toLocaleString()} · {session.openJobCount} 个运行作业<br />写权限：{session.writeServers.map(id => servers.find(server => server.id === id)?.name || id).join('、') || '无'}</span><button disabled={busy} onClick={() => void run('gateway_revoke', { id: session.sessionId })}>撤销授权</button></div>)}</fieldset>
+    <fieldset disabled={busy}><legend>插件与 Kubernetes 能力边界</legend>
+      <div className="toolbar">
+        <small className="muted">SSH 借道模式无需在上方开放通用 SSH 服务器；exec / delete / apply 默认禁用，Secret 默认禁读。</small>
+        <button type="button" onClick={() => void refreshPluginPolicies()}>刷新目标</button>
+      </div>
+      {pluginMsg && <p className="muted">{pluginMsg}</p>}
+      {pluginItems.length === 0 && <p className="muted">暂无已安装的 AI 插件（可在插件设置中安装 com.orbit.k8s）</p>}
+      {pluginItems.map(item => (
+        <div className="plugin-policy-group" key={item.pluginId}>
+          <strong>{item.pluginName} ({item.pluginId})</strong>
+          {item.targetError && <p className="error">{item.targetError}</p>}
+          {!item.targetError && item.targets.length === 0 && <p className="muted">尚未配置任何{item.aiPolicy?.targetLabel || '目标'}</p>}
+          {item.targets.map(t => {
+            const key = `${item.pluginId}::${t.target.id}`;
+            const draft = drafts[key] || toDraft(t.policy);
+            return <div className="plugin-policy-card" key={t.target.id}>
+              <div className="toolbar plugin-policy-head">
+                <div><strong>{t.target.name}</strong>{t.target.subtitle && <small className="muted"> · {t.target.subtitle}</small>}</div>
+                <label><input type="checkbox" checked={draft.enabled} onChange={e => updateDraft(key, { enabled: e.target.checked }, t.policy)} />开放给 AI</label>
+              </div>
+              <label className="plugin-policy-field">访问模式
+                <select aria-label={`${t.target.name} 访问模式`} value={draft.accessMode} onChange={e => updateDraft(key, { accessMode: e.target.value }, t.policy)}>
+                  <option value="read_only">仅只读</option>
+                  <option value="write_with_approval">读写（写会话审批 / 高危逐次审批）</option>
+                </select>
+              </label>
+              <label className="plugin-policy-field">允许的 {item.aiPolicy?.scopeLabel || 'Namespace'}
+                <input aria-label={`${t.target.name} 允许的 Namespace`} value={draft.allowedText} onChange={e => updateDraft(key, { allowedText: e.target.value }, t.policy)} placeholder="default, app-*" />
+              </label>
+              <label className="plugin-policy-field">禁止的 {item.aiPolicy?.scopeLabel || 'Namespace'}
+                <input aria-label={`${t.target.name} 禁止的 Namespace`} value={draft.deniedText} onChange={e => updateDraft(key, { deniedText: e.target.value }, t.policy)} placeholder="kube-system, kube-node-lease" />
+              </label>
+              {t.target.knownScopes.length > 0 && <div className="tag-filter-bar">{t.target.knownScopes.map(scope => {
+                const selected = splitList(draft.allowedText).includes(scope);
+                return <button type="button" className="tag-chip" key={scope} aria-pressed={selected} onClick={() => {
+                  const list = splitList(draft.allowedText);
+                  const next = selected ? list.filter(s => s !== scope) : [...list, scope];
+                  updateDraft(key, { allowedText: next.join(', ') }, t.policy);
+                }}>{scope}</button>;
+              })}</div>}
+              <label><input type="checkbox" checked={draft.denySecretRead} onChange={e => updateDraft(key, { denySecretRead: e.target.checked }, t.policy)} />禁止读取 Secret</label>
+              <div className="plugin-policy-tools">{item.tools.filter(tool => !tool.isListTargets).map(tool => {
+                const checked = draft.enabledTools.includes(tool.mcpName);
+                const badge = tool.mode === 'high_risk' ? '高危·逐次' : (tool.mode === 'write' ? '写审批' : '只读');
+                return <label key={tool.mcpName}><input type="checkbox" checked={checked} onChange={e => {
+                  const next = e.target.checked ? [...draft.enabledTools, tool.mcpName] : draft.enabledTools.filter(n => n !== tool.mcpName);
+                  updateDraft(key, { enabledTools: Array.from(new Set(next)) }, t.policy);
+                }} />[{badge}] {tool.title} ({tool.mcpName})</label>;
+              })}</div>
+              <div className="toolbar"><button type="button" className="primary" onClick={() => void savePolicy(item.pluginId, t.target.id, t.policy)}>保存策略</button></div>
+            </div>;
+          })}
+        </div>
+      ))}
+    </fieldset>
+    <fieldset><legend>已授权客户端</legend>{!snapshot.sessions.length && <p className="muted">暂无已授权客户端</p>}{snapshot.sessions.map(session => <div className="row" key={session.sessionId}><span>{session.agentName} · {new Date(session.createdAt * 1000).toLocaleString()} · {session.openJobCount} 个运行作业<br />写权限：{session.writeServers.map(id => targetNameByGrant.get(id) || servers.find(server => server.id === id)?.name || id).join('、') || '无'}</span><button disabled={busy} onClick={() => void run('gateway_revoke', { id: session.sessionId })}>撤销授权</button></div>)}</fieldset>
     <details><summary>最近审计记录</summary>{snapshot.audit.slice().reverse().map((event, index) => <pre key={index} className="result-output">{JSON.stringify(event, null, 2)}</pre>)}</details>
     <p>CLI：<code>orbit-cli.exe auth --client Codex</code><br />MCP：<code>orbit-cli.exe mcp --client Codex</code></p>
   </section>}
-  {approval && <ModalScrim className="agent-approval" dismissible={false}><section className="dialog" role="dialog" aria-modal="true" aria-label="Agent 授权请求"><h2>{approval.kind === 'admission' ? '允许客户端连接？' : '允许服务器写入？'}</h2><p>客户端声明的名称：<strong>{approval.agentName}</strong></p>{approval.kind === 'admission' ? <p>批准后，此客户端可读取已开放服务器的列表并执行只读命令。写操作仍需单独授权。</p> : <><p>服务器：{servers.find(server => server.id === approval.serverId)?.name || approval.serverId}</p><pre className="result-output">{approval.command}</pre><p>批准后，该客户端在当前会话内获得此服务器的写权限。后续写命令不再逐条询问，可在 Agent 面板随时撤销。</p></>}{error && <p className="error">{error}</p>}<div className="dialog-actions"><button disabled={busy} onClick={() => void run('gateway_approve', { id: approval.requestId, approved: false })}>拒绝</button><button disabled={busy} className="primary" onClick={() => void run('gateway_approve', { id: approval.requestId, approved: true })}>批准</button></div></section></ModalScrim>}
+  {approval && <ModalScrim className="agent-approval" dismissible={false}><section className="dialog" role="dialog" aria-modal="true" aria-label="Agent 授权请求"><h2>{approvalTitle}</h2><p>客户端声明的名称：<strong>{approval.agentName}</strong></p>{approval.kind === 'admission' ? <p>批准后，此客户端可读取已开放服务器的列表并执行只读命令。写操作仍需单独授权。</p> : <><p>目标：{approval.targetName || servers.find(server => server.id === approval.serverId)?.name || approval.serverId}</p><pre className="result-output">{approval.command}</pre><p>{approval.kind === 'high_risk' ? '该操作属于高危能力，仅允许本次执行一次，不会记住会话免批。' : '批准后，该客户端在当前会话内获得此目标的写权限，可在 Agent 面板随时撤销。'}</p></>}{error && <p className="error">{error}</p>}<div className="dialog-actions"><button disabled={busy} onClick={() => void run('gateway_approve', { id: approval.requestId, approved: false })}>拒绝</button><button disabled={busy} className="primary" onClick={() => void run('gateway_approve', { id: approval.requestId, approved: true })}>{approval.kind === 'high_risk' ? '仅允许本次执行' : '批准'}</button></div></section></ModalScrim>}
   </>;
 }

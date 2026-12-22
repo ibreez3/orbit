@@ -47,6 +47,7 @@ test('connection lifecycle keeps inactive sessions and releases closed tabs', as
   await page.getByRole('tab').first().click();
   expect(await page.evaluate(() => (window as any).calls.filter((call: any) => call.command === 'connect').length)).toBe(2);
   await page.getByRole('button', { name: '关闭 开发服务器' }).first().click();
+  await page.getByRole('dialog', { name: '关闭终端确认' }).getByRole('button', { name: '关闭终端', exact: true }).click();
   await expect(page.getByRole('tab')).toHaveCount(1);
   await expect.poll(() => page.evaluate(() => (window as any).calls.filter((call: any) => call.command === 'disconnect').length)).toBe(1);
   await page.screenshot({ path: '/tmp/orbit-windows-terminal.png' });
@@ -140,6 +141,7 @@ test('temporary connections do not persist assets before explicit save', async (
   expect(calls.some((call: any) => call.command === 'add_server')).toBe(false);
   expect(calls.find((call: any) => call.command === 'connect').args.temporary.password).toBe('temporary-test');
   await page.getByRole('button', { name: '关闭 临时主机' }).click();
+  await page.getByRole('dialog', { name: '关闭终端确认' }).getByRole('button', { name: '关闭终端', exact: true }).click();
   await expect(page.getByRole('tab')).toHaveCount(0);
 });
 
@@ -758,20 +760,43 @@ test('AI Agent supports 3-tier execution policies, auto-approved read-only steps
   await expect(page.locator('.ai-panel del')).toHaveCount(0);
 });
 
-test('Plugin system installs official templates, pins to right dock, and renders declarative L3 UI panels', async ({ page }) => {
+test('Plugin system installs online plugins, pins to right dock, and renders declarative L3 UI panels', async ({ page }) => {
   await page.evaluate(() => {
     const internals = (window as any).__TAURI_INTERNALS__, original = internals.invoke;
     let installed: any[] = [];
     const catalog = () => ({
       pluginsDir: 'C:\\Users\\dev\\AppData\\Roaming\\orbit\\plugins',
-      installed,
-      templates: [
-        { id: 'com.orbit.aliyun', name: '阿里云 ECS 与安全组', category: '云厂商对接', runtimeType: 'process', description: '同步阿里云 ECS', icon: 'cloud', installed: installed.some(p => p.id === 'com.orbit.aliyun') }
-      ]
+      installed
+    });
+    const registry = () => ({
+      sources: [{ name: 'Orbit Official Plugins', url: 'https://raw.githubusercontent.com/ibreez3/orbit-plugins/main/registry.json', builtin: true }],
+      errors: [],
+      fetchedAt: '2026-12-22T00:00:00Z',
+      plugins: [{
+        id: 'com.orbit.aliyun',
+        name: '阿里云 ECS 与安全组',
+        version: '1.0.0',
+        author: 'Orbit Official',
+        category: '云厂商对接',
+        runtimeType: 'process',
+        description: '同步阿里云 ECS',
+        icon: 'cloud',
+        permissions: ['inventory.provide', 'panel.render'],
+        downloadUrl: 'https://raw.githubusercontent.com/ibreez3/orbit-plugins/main/dist/com.orbit.aliyun-1.0.0.tar.gz',
+        sha256: 'abc123',
+        size: 4096,
+        official: true,
+        sourceName: 'Orbit Official Plugins',
+        sourceUrl: 'https://raw.githubusercontent.com/ibreez3/orbit-plugins/main/registry.json',
+        installed: installed.some(p => p.id === 'com.orbit.aliyun'),
+        installedVersion: installed.find(p => p.id === 'com.orbit.aliyun')?.manifest.version,
+        updateAvailable: false
+      }]
     });
     internals.invoke = async (command: string, args: any, options: unknown) => {
       if (command === 'request' && args?.action === 'plugins.list') return catalog();
-      if (command === 'request' && args?.action === 'plugins.install_template') {
+      if (command === 'request' && args?.action === 'plugins.fetch_registry') return registry();
+      if (command === 'request' && args?.action === 'plugins.install_remote') {
         installed = [{
           id: 'com.orbit.aliyun',
           path: 'C:\\plugins\\com.orbit.aliyun',
@@ -828,8 +853,8 @@ test('Plugin system installs official templates, pins to right dock, and renders
 
   await page.getByRole('button', { name: '设置', exact: true }).click();
   await page.getByRole('button', { name: '插件', exact: true }).click();
-  await page.getByRole('button', { name: '一键安装', exact: true }).click();
-  await expect(page.getByText('插件 com.orbit.aliyun 安装成功')).toBeVisible();
+  await page.getByRole('button', { name: '在线安装', exact: true }).click();
+  await expect(page.getByText('已安装 阿里云 ECS 与安全组 v1.0.0')).toBeVisible();
   await page.getByRole('button', { name: '打开面板', exact: true }).click();
 
   await expect(page.locator('.plugin-drawer-panel')).toBeVisible();
@@ -873,8 +898,7 @@ test('Rapidly switching between plugins discards stale out-of-order panel respon
       installed: [
         makePlugin('com.orbit.tencent', '腾讯云 CVM', 'tencent-cvm-panel', '腾讯云 CVM', 'cloud.bolt', 0),
         makePlugin('com.orbit.docker', 'Docker 容器', 'docker-containers', 'Docker 容器', 'shippingbox', 1)
-      ],
-      templates: []
+      ]
     };
     internals.invoke = async (command: string, args: any, options: unknown) => {
       if (command === 'request' && args?.action === 'plugins.list') return catalog;
@@ -927,7 +951,7 @@ test('Online plugin marketplace installs verified plugins, supports upgrades, an
     const sources: any[] = [
       { name: 'Orbit Official Plugins', url: 'https://raw.githubusercontent.com/ibreez3/orbit-plugins/main/registry.json', builtin: true }
     ];
-    const catalog = () => ({ pluginsDir: 'C:\\plugins', installed, templates: [] });
+    const catalog = () => ({ pluginsDir: 'C:\\plugins', installed });
     const registry = () => ({
       sources,
       errors: [],
@@ -1040,8 +1064,7 @@ test('Plugin declarative tables support select-all checkboxes and bulk actions',
             snippets: []
           }
         }
-      }],
-      templates: []
+      }]
     };
     let rows = [
       { id: 'c1', cells: { name: 'api-1', status: 'Exited (137)' }, rowActions: [] },
@@ -1125,8 +1148,7 @@ test('plugin forms submit defaults and open local reports', async ({ page }) => 
             snippets: []
           }
         }
-      }],
-      templates: []
+      }]
     };
     const renderDoc = () => ({
       title: 'JMeter · 开发服务器',
@@ -1650,5 +1672,430 @@ test('xshell import sends custom tagNames and folder context menu tags subtree',
     server_ids: ['s-1'],
     add_tag_ids: ['t-1'],
     remove_tag_ids: [],
+  });
+});
+
+test('server tree renders under 全部服务器, 最近连接, and tag root nodes', async ({ page }) => {
+  await page.evaluate(() => {
+    const servers = [
+      { id: 's-folder', name: '目录内主机', host: '10.0.1.10', port: 22, username: 'root', auth_type: 'password', jump_server_id: '', folder_id: 'f-root', last_connected_at: '2026-12-20T10:00:00Z' },
+      { id: 's-root', name: '未分类主机', host: '10.0.1.20', port: 22, username: 'root', auth_type: 'password', jump_server_id: '', folder_id: null },
+    ];
+    const org = {
+      folders: [{ id: 'f-root', name: '核心环境', parent_id: null, sort_order: 0 }],
+      tags: [{ id: 't-prod', name: '生产' }],
+      tag_links: [{ server_id: 's-folder', tag_id: 't-prod' }],
+    };
+    const internals = (window as any).__TAURI_INTERNALS__;
+    const original = internals.invoke;
+    internals.invoke = async (command: string, args: any, options: unknown) => {
+      if (command === 'servers') return servers;
+      if (command === 'request' && args.action === 'organization.list') return org;
+      return original(command, args, options);
+    };
+  });
+
+  await page.getByLabel('资产与凭据管理').click();
+  await page.getByRole('dialog', { name: '资产管理' }).getByRole('button', { name: '关闭' }).click();
+
+  const recentRoot = page.locator('.asset-tree-root').filter({ has: page.locator('> .asset-row', { hasText: '最近连接' }) });
+  const allRoot = page.locator('.asset-tree-root').filter({ has: page.locator('> .asset-row', { hasText: '全部服务器' }) });
+  const tagRoot = page.locator('.asset-tree-root').filter({ has: page.locator('> .asset-row', { hasText: '生产' }) });
+
+  await expect(allRoot.locator('> .asset-row')).toHaveAttribute('aria-expanded', 'true');
+  await expect(allRoot.locator('> .folder-children')).toContainText('核心环境');
+  await expect(allRoot.locator('> .folder-children')).toContainText('未分类主机');
+  await expect(recentRoot.locator('> .folder-children')).toHaveCount(0);
+
+  await recentRoot.locator('> .asset-row').click();
+  await expect(recentRoot.locator('> .asset-row')).toHaveAttribute('aria-expanded', 'true');
+  await expect(recentRoot.locator('> .folder-children')).toContainText('目录内主机');
+  await expect(allRoot.locator('> .folder-children')).toHaveCount(0);
+
+  await allRoot.locator('> .asset-row').click();
+  await expect(allRoot.locator('> .asset-row')).toHaveAttribute('aria-expanded', 'true');
+  await expect(allRoot.locator('> .folder-children')).toContainText('核心环境');
+  await expect(allRoot.locator('> .folder-children')).toContainText('未分类主机');
+
+  await allRoot.locator('> .asset-row').click();
+  await expect(allRoot.locator('> .asset-row')).toHaveAttribute('aria-expanded', 'false');
+  await expect(allRoot.locator('> .folder-children')).toHaveCount(0);
+
+  await allRoot.locator('> .asset-row').click();
+  await expect(allRoot.locator('> .asset-row')).toHaveAttribute('aria-expanded', 'true');
+  await expect(allRoot.locator('> .folder-children')).toContainText('核心环境');
+
+  await tagRoot.locator('> .asset-row').click();
+  await expect(tagRoot.locator('> .asset-row')).toHaveAttribute('aria-expanded', 'true');
+  await expect(tagRoot.locator('> .folder-children')).toContainText('目录内主机');
+  await expect(recentRoot.locator('> .folder-children')).toHaveCount(0);
+  await expect(allRoot.locator('> .folder-children')).toHaveCount(0);
+});
+
+test('sidebar creates folder with parent selection and AssetManager uses tabbed folder tree', async ({ page }) => {
+  await page.evaluate(() => {
+    const state: any = {
+      org: {
+        folders: [
+          { id: 'f-root', name: '生产集群', parent_id: null, sort_order: 0 },
+          { id: 'f-child', name: '华东区', parent_id: 'f-root', sort_order: 0 },
+        ],
+        tags: [{ id: 't-1', name: '核心' }],
+        tag_links: [],
+      },
+      createdFolders: [] as any[],
+    };
+    (window as any).__folderTestState = state;
+    const internals = (window as any).__TAURI_INTERNALS__;
+    const original = internals.invoke;
+    internals.invoke = async (command: string, args: any, options: unknown) => {
+      if (command === 'request') {
+        if (args.action === 'organization.list') return JSON.parse(JSON.stringify(state.org));
+        if (args.action === 'folder.create') {
+          state.createdFolders.push(args.args.input);
+          state.org.folders.push({
+            id: `f-new-${state.createdFolders.length}`,
+            name: args.args.input.name,
+            parent_id: args.args.input.parent_id,
+            sort_order: 0,
+          });
+          return { id: `f-new-${state.createdFolders.length}` };
+        }
+      }
+      return original(command, args, options);
+    };
+  });
+
+  await page.getByLabel('资产与凭据管理').click();
+  await page.getByRole('dialog', { name: '资产管理' }).getByRole('button', { name: '关闭' }).click();
+
+  await page.getByLabel('新建目录', { exact: true }).click();
+  const folderModal = page.getByRole('dialog', { name: '新建目录' });
+  await folderModal.getByLabel('目录名称').fill('支付节点');
+  await folderModal.getByLabel('上级目录').selectOption('f-root');
+  await folderModal.getByRole('button', { name: '创建', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => (window as any).__folderTestState.createdFolders)).toEqual([
+    { name: '支付节点', parent_id: 'f-root' },
+  ]);
+
+  await page.getByLabel('管理标签', { exact: true }).click();
+  const manager = page.getByRole('dialog', { name: '资产管理' });
+  await expect(manager.getByRole('tab', { name: /标签管理/ })).toHaveAttribute('aria-selected', 'true');
+
+  await manager.getByRole('tab', { name: /目录树/ }).click();
+  const childRow = manager.locator('.folder-tree-row').filter({ hasText: '华东区' });
+  await expect(childRow).toBeVisible();
+  await childRow.getByRole('button', { name: '+ 子目录' }).click();
+  await expect(manager.getByLabel('上级目录')).toHaveValue('f-child');
+});
+
+test('broadcast textarea wraps and auto-expands without pushing toolbar or statusbar out of viewport', async ({ page }) => {
+  await page.getByRole('button', { name: '本地终端' }).click();
+  await page.getByRole('button', { name: '群发命令', exact: true }).click();
+
+  const textarea = page.getByLabel('群发命令输入');
+  const initialBox = await textarea.boundingBox();
+  expect(initialBox).not.toBeNull();
+
+  await textarea.fill('echo line1');
+  await textarea.press('Shift+Enter');
+  await textarea.type('echo line2');
+  await textarea.press('Shift+Enter');
+  await textarea.type('echo line3');
+  await textarea.press('Shift+Enter');
+  await textarea.type('echo line4');
+
+  const expandedBox = await textarea.boundingBox();
+  expect(expandedBox!.height).toBeGreaterThan(initialBox!.height + 24);
+
+  const viewportHeight = page.viewportSize()!.height;
+  const toolbarBox = await page.locator('.global-toolbar').boundingBox();
+  const statusBox = await page.locator('.statusbar').boundingBox();
+  expect(toolbarBox!.y).toBe(0);
+  expect(statusBox!.y + statusBox!.height).toBeLessThanOrEqual(viewportHeight + 1);
+});
+
+test('double-clicking topbar spacer requests window toggle maximize', async ({ page }) => {
+  await page.evaluate(() => {
+    (window as any).__maximizeCalls = 0;
+    const internals = (window as any).__TAURI_INTERNALS__;
+    internals.metadata = { ...(internals.metadata || {}), currentWindow: { label: 'main' } };
+    const original = internals.invoke;
+    internals.invoke = async (command: string, args: any, options: unknown) => {
+      if (command === 'plugin:window|toggle_maximize') {
+        (window as any).__maximizeCalls += 1;
+        return null;
+      }
+      return original(command, args, options);
+    };
+  });
+
+  await page.locator('.topbar-spacer').dblclick();
+  await expect.poll(() => page.evaluate(() => (window as any).__maximizeCalls)).toBe(1);
+});
+
+test('connection test passes id on edit for SSH and database dialogs', async ({ page }) => {
+  await page.evaluate(() => {
+    const state = { sshTest: null as any, dbTest: null as any };
+    (window as any).__connTestState = state;
+    const internals = (window as any).__TAURI_INTERNALS__;
+    const original = internals.invoke;
+    internals.invoke = async (command: string, args: any, options: unknown) => {
+      if (command === 'request' && args.action === 'server.test_input') {
+        state.sshTest = args.args;
+        return { ok: true };
+      }
+      if (command === 'request' && args.action === 'database.test_input') {
+        state.dbTest = args.args;
+        return { ok: true, code: 'ok', message: '数据库连接成功', artifact_path: null };
+      }
+      return original(command, args, options);
+    };
+  });
+
+  const server = page.getByRole('button', { name: '开发服务器 dev@10.0.0.10' });
+  await server.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: '编辑连接' }).click();
+  await page.getByRole('button', { name: '测试连接' }).click();
+  await expect(page.getByRole('dialog').getByText('连接成功')).toBeVisible();
+  expect(await page.evaluate(() => (window as any).__connTestState.sshTest?.id)).toBe('server-1');
+  expect(await page.evaluate(() => (window as any).__connTestState.sshTest?.input?.password)).toBeNull();
+  await page.getByRole('button', { name: '取消', exact: true }).click();
+
+  await page.getByRole('button', { name: '管理数据库', exact: true }).click();
+  const panel = page.locator('.database-panel:visible');
+  await panel.getByLabel('数据库连接', { exact: true }).selectOption('db-1');
+  await panel.getByRole('button', { name: '编辑连接' }).click();
+  await page.getByRole('dialog', { name: '数据库连接' }).getByRole('button', { name: '测试连接' }).click();
+  await expect(page.getByRole('dialog', { name: '数据库连接' }).getByText('数据库连接成功')).toBeVisible();
+  expect(await page.evaluate(() => (window as any).__connTestState.dbTest?.id)).toBe('db-1');
+  expect(await page.evaluate(() => (window as any).__connTestState.dbTest?.input?.password)).toBeNull();
+});
+
+test('database accordion collapses open table fields without re-querying and supports 5 studio views', async ({ page }) => {
+  await page.evaluate(() => {
+    const state = { queries: [] as any[], exported: null as any };
+    (window as any).__dbStudioState = state;
+    const schema = {
+      connection_id: 'db-1',
+      engine: 'mysql',
+      tables: [
+        {
+          name: 'users',
+          columns: [
+            { name: 'id', db_type: 'bigint', nullable: false, primary_key: true, auto_generated: true },
+            { name: 'username', db_type: 'varchar(64)', nullable: false, primary_key: false, auto_generated: false },
+          ],
+        },
+        {
+          name: 'orders',
+          columns: [
+            { name: 'id', db_type: 'bigint', nullable: false, primary_key: true, auto_generated: true },
+            { name: 'user_id', db_type: 'bigint', nullable: false, primary_key: false, auto_generated: false },
+          ],
+        },
+      ],
+    };
+    const internals = (window as any).__TAURI_INTERNALS__;
+    const original = internals.invoke;
+    internals.invoke = async (command: string, args: any, options: unknown) => {
+      if (command === 'plugin:dialog|save') return 'C:\\exports\\users-schema.sql';
+      if (command === 'request') {
+        if (args.action === 'database.schema') return schema;
+        if (args.action === 'database.export_table') { state.exported = args.args; return true; }
+        if (args.action === 'database.query') {
+          const sql = args.args.input.sql;
+          state.queries.push(args.args);
+          if (sql.includes('KEY_COLUMN_USAGE')) {
+            return { columns: ['TABLE_NAME', 'COLUMN_NAME', 'REFERENCED_TABLE_NAME', 'REFERENCED_COLUMN_NAME'], rows: [['orders', 'user_id', 'users', 'id']], affected_rows: 0, elapsed_ms: 1, message: 'OK' };
+          }
+          if (sql.startsWith('SHOW INDEX')) {
+            return { columns: ['Key_name', 'Non_unique', 'Seq_in_index', 'Column_name', 'Index_type'], rows: [['PRIMARY', '0', '1', 'id', 'BTREE'], ['idx_user', '1', '1', 'username', 'BTREE']], affected_rows: 0, elapsed_ms: 1, message: 'OK' };
+          }
+          if (sql.startsWith('UPDATE ') || sql.startsWith('CREATE ') || sql.startsWith('DROP ')) {
+            return { columns: [], rows: [], affected_rows: 1, elapsed_ms: 2, message: 'OK' };
+          }
+          return { columns: ['id', 'username'], rows: [['1', 'alice']], affected_rows: 0, elapsed_ms: 2, message: 'OK' };
+        }
+      }
+      return original(command, args, options);
+    };
+  });
+
+  await page.getByRole('button', { name: '管理数据库', exact: true }).click();
+  const panel = page.locator('.database-panel:visible');
+  await panel.getByLabel('数据库连接', { exact: true }).selectOption('db-1');
+
+  const usersSummary = panel.locator('summary').filter({ hasText: 'users' });
+  await usersSummary.click();
+  await expect(panel.locator('.schema-column').filter({ hasText: 'username' })).toBeVisible();
+  await expect(panel.getByRole('cell', { name: 'alice' })).toBeVisible();
+  const countAfterOpen = await page.evaluate(() => (window as any).__dbStudioState.queries.length);
+
+  await usersSummary.click();
+  await expect(panel.locator('.schema-column').filter({ hasText: 'username' })).toHaveCount(0);
+  expect(await page.evaluate(() => (window as any).__dbStudioState.queries.length)).toBe(countAfterOpen);
+
+  await usersSummary.click();
+  await expect(panel.locator('.schema-column').filter({ hasText: 'username' })).toBeVisible();
+  expect(await page.evaluate(() => (window as any).__dbStudioState.queries.length)).toBe(countAfterOpen);
+
+  await panel.getByLabel('只读模式').uncheck();
+  await panel.getByRole('cell', { name: 'alice' }).dblclick();
+  await panel.locator('.db-inline-editor input').fill('bob');
+  await panel.locator('.db-inline-editor input').press('Enter');
+  await panel.getByRole('button', { name: '提交修改' }).click();
+  await expect.poll(() => page.evaluate(() => (window as any).__dbStudioState.queries.some((q: any) => q.input.sql.startsWith('UPDATE ') && q.input.single_row_write === true))).toBe(true);
+
+  await panel.getByRole('button', { name: '对象', exact: true }).click();
+  await expect(panel.getByRole('button', { name: '▦ orders' })).toBeVisible();
+
+  await panel.getByRole('tablist', { name: '数据库视图' }).getByRole('button', { name: '结构与索引', exact: true }).click();
+  await expect(panel.getByText('idx_user')).toBeVisible();
+  await panel.getByRole('button', { name: '导出表结构 SQL' }).click();
+  await expect.poll(() => page.evaluate(() => (window as any).__dbStudioState.exported?.table)).toBe('users');
+
+  await panel.getByRole('button', { name: 'ER 图', exact: true }).click();
+  await expect(panel.getByText('1 条外键关联')).toBeVisible();
+  await expect(panel.locator('.db-er-card')).toHaveCount(2);
+
+  await usersSummary.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: '生成 SELECT 查询' }).click();
+  await expect(panel.getByLabel('SQL', { exact: true })).toHaveValue(/SELECT \* FROM `users`/);
+});
+
+test('global context menus, multiline paste guard, traffic statusbar, and plugin center popover work', async ({ page }) => {
+  await page.evaluate(() => {
+    const state = { exposed: [] as string[], trafficCalls: 0 };
+    (window as any).__parityState = state;
+    const internals = (window as any).__TAURI_INTERNALS__;
+    const original = internals.invoke;
+    internals.invoke = async (command: string, args: any, options: unknown) => {
+      if (command === 'request' && args.action === 'ssh.traffic') {
+        state.trafficCalls += 1;
+        return { read: 2048, written: 1024 };
+      }
+      if (command === 'request' && args.action === 'database.list') {
+        return [{ id: 'db-1', name: '测试数据库', engine: 'mysql', group_name: '核心', host: 'localhost', port: 3306, username: 'test', database_name: 'test' }];
+      }
+      if (command === 'gateway_snapshot') return { enabled: true, exposed: state.exposed, approvals: [], sessions: [], audit: [] };
+      if (command === 'gateway_expose') {
+        if (args.enabled) state.exposed = [args.id];
+        else state.exposed = state.exposed.filter(id => id !== args.id);
+        return null;
+      }
+      return original(command, args, options);
+    };
+  });
+
+  const server = page.getByRole('button', { name: '开发服务器 dev@10.0.0.10' });
+  await server.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: '编辑连接' }).click();
+  await page.getByLabel('允许 AI Agent 使用此服务器').check();
+  await expect.poll(() => page.evaluate(() => (window as any).__parityState.exposed)).toEqual(['server-1']);
+  await page.getByRole('button', { name: '取消', exact: true }).click();
+
+  await server.click();
+  await expect(page.locator('.status-traffic')).toContainText('↑ 1.0K');
+  await expect(page.locator('.status-traffic')).toContainText('↓ 2.0K');
+
+  await page.locator('.terminal.xterm').click({ button: 'right' });
+  await expect(page.getByRole('menu', { name: '终端操作' })).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  await page.locator('.tab').first().click({ button: 'right' });
+  await expect(page.getByRole('menu', { name: /标签操作/ })).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  await page.getByRole('button', { name: '文件', exact: true }).click();
+  await page.locator('.file-row').first().click({ button: 'right' });
+  await expect(page.getByRole('menu', { name: 'projects 操作' })).toBeVisible();
+  await page.getByRole('menuitem', { name: '在终端中 cd 到此目录' }).click();
+
+  await page.getByRole('button', { name: '插件扩展中心' }).click();
+  await expect(page.getByRole('dialog', { name: '插件扩展中心' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '前往安装官方插件' })).toBeVisible();
+});
+
+test('agent panel configures kubernetes capability boundaries and high-risk one-time approval', async ({ page }) => {
+  await page.evaluate(() => {
+    const state = { saved: null as any, approved: null as any, approvals: [{ requestId: 'hr-1', kind: 'high_risk', agentName: 'Claude', serverId: 'plugin:com.orbit.k8s:cls-prod', targetName: '生产集群', command: 'orbit_k8s_delete @ 生产集群 · ns=app-web · kind=pod · name=web-0' }] };
+    (window as any).__k8sState = state;
+    const internals = (window as any).__TAURI_INTERNALS__;
+    const original = internals.invoke;
+    internals.invoke = async (command: string, args: any, options: unknown) => {
+      if (command === 'gateway_snapshot') {
+        return { enabled: true, redactSecrets: true, exposed: [], approvals: state.approvals, sessions: [], audit: [] };
+      }
+      if (command === 'gateway_approve') {
+        state.approved = args;
+        state.approvals = [];
+        return null;
+      }
+      if (command === 'gateway_save_plugin_policy') {
+        state.saved = args.policy;
+        return {
+          ...args.policy,
+          disabledTools: [],
+          enabledTools: [],
+          effectiveEnabledTools: args.policy.enabledTools,
+          updatedAt: '2026-12-22T00:00:00Z',
+        };
+      }
+      if (command === 'request' && args.action === 'plugins.agent_overview') {
+        return {
+          plugins: [{
+            pluginId: 'com.orbit.k8s',
+            pluginName: 'Kubernetes 集群与 AI 运维',
+            enabled: true,
+            aiPolicy: { targetLabel: 'K8s 集群', scopeLabel: 'Namespace' },
+            tools: [
+              { id: 'k8s.get', mcpName: 'orbit_k8s_get', title: '查询 K8s 资源', description: 'get', mode: 'read', defaultEnabled: true, isListTargets: false },
+              { id: 'k8s.exec', mcpName: 'orbit_k8s_exec', title: 'Pod 容器诊断命令', description: 'exec', mode: 'high_risk', defaultEnabled: false, isListTargets: false },
+            ],
+            targets: [{
+              target: { id: 'cls-prod', name: '生产集群', subtitle: 'ssh: bastion-01', knownScopes: ['default', 'app-web', 'kube-system'] },
+              policy: {
+                pluginId: 'com.orbit.k8s',
+                targetId: 'cls-prod',
+                enabled: false,
+                accessMode: 'read_only',
+                allowedScopes: ['default'],
+                deniedScopes: ['kube-system'],
+                deniedReadResources: ['secret'],
+                deniedWriteResources: ['secret', 'node'],
+                effectiveEnabledTools: ['orbit_k8s_get'],
+              },
+            }],
+          }],
+        };
+      }
+      return original(command, args, options);
+    };
+  });
+
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  const approvalDialog = page.getByRole('dialog', { name: 'Agent 授权请求' });
+  await expect(approvalDialog).toContainText('仅本次生效');
+  await approvalDialog.getByRole('button', { name: '仅允许本次执行' }).click();
+  await expect.poll(() => page.evaluate(() => (window as any).__k8sState.approved)).toEqual({ id: 'hr-1', approved: true });
+
+  await page.getByLabel('工作区操作').click();
+  await page.getByRole('button', { name: 'Agent', exact: true }).click();
+
+  await expect(page.getByText('Kubernetes 集群与 AI 运维 (com.orbit.k8s)')).toBeVisible();
+  await expect(page.getByLabel('[高危·逐次] Pod 容器诊断命令 (orbit_k8s_exec)')).not.toBeChecked();
+  await expect(page.getByLabel('禁止读取 Secret')).toBeChecked();
+  await page.getByLabel('开放给 AI').check();
+  await page.getByLabel('生产集群 访问模式').selectOption('write_with_approval');
+  await page.getByLabel('生产集群 允许的 Namespace').fill('app-web, staging-*');
+  await page.getByRole('button', { name: '保存策略' }).click();
+  await expect.poll(() => page.evaluate(() => (window as any).__k8sState.saved)).toMatchObject({
+    pluginId: 'com.orbit.k8s',
+    targetId: 'cls-prod',
+    enabled: true,
+    accessMode: 'write_with_approval',
+    allowedScopes: ['app-web', 'staging-*'],
+    deniedReadResources: ['secret'],
   });
 });

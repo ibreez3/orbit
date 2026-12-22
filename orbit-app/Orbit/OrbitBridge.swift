@@ -962,6 +962,13 @@ class OrbitBridge: SftpTransferClient {
         return try decodeDatabaseResponse(DatabaseOperationResult.self, rc: rc, outJson: outJson)
     }
 
+    func testDatabaseConnectionInputAsync(id: String?, input: DatabaseConnectionInput, installSqlite: Bool = false) async throws -> DatabaseOperationResult {
+        let encoded = try JSONSerialization.jsonObject(with: JSONEncoder().encode(input))
+        var args: [String: Any] = ["input": encoded, "install_sqlite": installSqlite]
+        if let id, !id.isEmpty { args["id"] = id }
+        return try await databaseRequestAsync("database.test_input", arguments: args, as: DatabaseOperationResult.self)
+    }
+
     func databaseRequestAsync<T: Decodable>(_ action: String, arguments: [String: Any], as type: T.Type) async throws -> T {
         let data = try JSONSerialization.data(withJSONObject: arguments)
         let json = String(decoding: data, as: UTF8.self)
@@ -2219,19 +2226,6 @@ class OrbitBridge: SftpTransferClient {
         }
     }
 
-    func installPluginTemplate(_ templateId: String) async throws -> PluginCatalogResponse {
-        try await runOffThread {
-            try self.ensureInitialized()
-            var outJSON: UnsafeMutablePointer<CChar>?
-            let rc = templateId.withCString { tidPtr in
-                orbit_plugins_install_template(self.app, tidPtr, &outJSON)
-            }
-            guard rc == 0, let outJSON else { throw self.pluginError(rc) }
-            defer { orbit_free_string(outJSON) }
-            return try JSONDecoder().decode(PluginCatalogResponse.self, from: Data(String(cString: outJSON).utf8))
-        }
-    }
-
     func uninstallPlugin(_ pluginId: String) async throws -> PluginCatalogResponse {
         try await runOffThread {
             try self.ensureInitialized()
@@ -2357,6 +2351,23 @@ class OrbitBridge: SftpTransferClient {
             guard rc == 0, let outJSON else { throw self.pluginError(rc) }
             defer { orbit_free_string(outJSON) }
             return try JSONDecoder().decode([PluginRegistrySource].self, from: Data(String(cString: outJSON).utf8))
+        }
+    }
+
+    func pluginAgentRequestAsync<T: Decodable>(_ action: String, arguments: [String: Any], as type: T.Type) async throws -> T {
+        let data = try JSONSerialization.data(withJSONObject: arguments)
+        let json = String(decoding: data, as: UTF8.self)
+        return try await runOffThread {
+            try self.ensureInitialized()
+            var outJSON: UnsafeMutablePointer<CChar>?
+            let rc = action.withCString { actPtr in
+                json.withCString { argsPtr in
+                    orbit_plugins_agent_request(self.app, actPtr, argsPtr, &outJSON)
+                }
+            }
+            guard rc == 0, let outJSON else { throw self.pluginError(rc) }
+            defer { orbit_free_string(outJSON) }
+            return try JSONDecoder().decode(type, from: Data(String(cString: outJSON).utf8))
         }
     }
 }
