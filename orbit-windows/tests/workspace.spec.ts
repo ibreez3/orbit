@@ -1593,6 +1593,7 @@ test('server dialog creates and persists tags, and agent panel batch-exposes by 
 
   await page.getByLabel('工作区操作').click();
   await page.locator('.workspace-menu').getByRole('button', { name: 'Agent', exact: true }).click();
+  await page.getByRole('button', { name: /服务器暴露/ }).click();
   await expect(page.getByRole('button', { name: '测试主机 (0/2)' })).toBeVisible();
   await page.getByRole('button', { name: '测试主机 (0/2)' }).click();
   await expect(page.getByText('当前 2 台 · 已开放 0 台')).toBeVisible();
@@ -2082,8 +2083,11 @@ test('agent panel configures kubernetes capability boundaries and high-risk one-
 
   await page.getByLabel('工作区操作').click();
   await page.getByRole('button', { name: 'Agent', exact: true }).click();
+  await page.getByRole('button', { name: /插件能力边界/ }).click();
 
   await expect(page.getByText('Kubernetes 集群与 AI 运维 (com.orbit.k8s)')).toBeVisible();
+  await expect(page.getByText('生产集群')).toBeVisible();
+  await page.getByRole('button', { name: '配置', exact: true }).click();
   await expect(page.getByLabel('[高危·逐次] Pod 容器诊断命令 (orbit_k8s_exec)')).not.toBeChecked();
   await expect(page.getByLabel('禁止读取 Secret')).toBeChecked();
   await page.getByLabel('开放给 AI').check();
@@ -2098,4 +2102,8 @@ test('agent panel configures kubernetes capability boundaries and high-risk one-
     allowedScopes: ['app-web', 'staging-*'],
     deniedReadResources: ['secret'],
   });
+  await page.getByRole('button', { name: '← 返回插件能力边界' }).click();
+  await expect(page.getByText('Kubernetes 集群与 AI 运维 (com.orbit.k8s)')).toBeVisible();
+  await page.getByRole('button', { name: '← 返回 Agent' }).click();
+  await expect(page.getByRole('heading', { name: 'Agent 授权与活动' })).toBeVisible();
 });
