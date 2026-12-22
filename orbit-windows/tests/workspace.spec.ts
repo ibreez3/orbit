@@ -1652,3 +1652,162 @@ test('xshell import sends custom tagNames and folder context menu tags subtree',
     remove_tag_ids: [],
   });
 });
+
+test('server tree renders under 全部服务器, 最近连接, and tag root nodes', async ({ page }) => {
+  await page.evaluate(() => {
+    const servers = [
+      { id: 's-folder', name: '目录内主机', host: '10.0.1.10', port: 22, username: 'root', auth_type: 'password', jump_server_id: '', folder_id: 'f-root', last_connected_at: '2026-12-20T10:00:00Z' },
+      { id: 's-root', name: '未分类主机', host: '10.0.1.20', port: 22, username: 'root', auth_type: 'password', jump_server_id: '', folder_id: null },
+    ];
+    const org = {
+      folders: [{ id: 'f-root', name: '核心环境', parent_id: null, sort_order: 0 }],
+      tags: [{ id: 't-prod', name: '生产' }],
+      tag_links: [{ server_id: 's-folder', tag_id: 't-prod' }],
+    };
+    const internals = (window as any).__TAURI_INTERNALS__;
+    const original = internals.invoke;
+    internals.invoke = async (command: string, args: any, options: unknown) => {
+      if (command === 'servers') return servers;
+      if (command === 'request' && args.action === 'organization.list') return org;
+      return original(command, args, options);
+    };
+  });
+
+  await page.getByLabel('资产与凭据管理').click();
+  await page.getByRole('dialog', { name: '资产管理' }).getByRole('button', { name: '关闭' }).click();
+
+  const recentRoot = page.locator('.asset-tree-root').filter({ has: page.locator('> .asset-row', { hasText: '最近连接' }) });
+  const allRoot = page.locator('.asset-tree-root').filter({ has: page.locator('> .asset-row', { hasText: '全部服务器' }) });
+  const tagRoot = page.locator('.asset-tree-root').filter({ has: page.locator('> .asset-row', { hasText: '生产' }) });
+
+  await expect(allRoot.locator('> .asset-row')).toHaveAttribute('aria-expanded', 'true');
+  await expect(allRoot.locator('> .folder-children')).toContainText('核心环境');
+  await expect(allRoot.locator('> .folder-children')).toContainText('未分类主机');
+  await expect(recentRoot.locator('> .folder-children')).toHaveCount(0);
+
+  await recentRoot.locator('> .asset-row').click();
+  await expect(recentRoot.locator('> .asset-row')).toHaveAttribute('aria-expanded', 'true');
+  await expect(recentRoot.locator('> .folder-children')).toContainText('目录内主机');
+  await expect(allRoot.locator('> .folder-children')).toHaveCount(0);
+
+  await allRoot.locator('> .asset-row').click();
+  await expect(allRoot.locator('> .asset-row')).toHaveAttribute('aria-expanded', 'true');
+  await expect(allRoot.locator('> .folder-children')).toContainText('核心环境');
+  await expect(allRoot.locator('> .folder-children')).toContainText('未分类主机');
+
+  await allRoot.locator('> .asset-row').click();
+  await expect(allRoot.locator('> .asset-row')).toHaveAttribute('aria-expanded', 'false');
+  await expect(allRoot.locator('> .folder-children')).toHaveCount(0);
+
+  await allRoot.locator('> .asset-row').click();
+  await expect(allRoot.locator('> .asset-row')).toHaveAttribute('aria-expanded', 'true');
+  await expect(allRoot.locator('> .folder-children')).toContainText('核心环境');
+
+  await tagRoot.locator('> .asset-row').click();
+  await expect(tagRoot.locator('> .asset-row')).toHaveAttribute('aria-expanded', 'true');
+  await expect(tagRoot.locator('> .folder-children')).toContainText('目录内主机');
+  await expect(recentRoot.locator('> .folder-children')).toHaveCount(0);
+  await expect(allRoot.locator('> .folder-children')).toHaveCount(0);
+});
+
+test('sidebar creates folder with parent selection and AssetManager uses tabbed folder tree', async ({ page }) => {
+  await page.evaluate(() => {
+    const state: any = {
+      org: {
+        folders: [
+          { id: 'f-root', name: '生产集群', parent_id: null, sort_order: 0 },
+          { id: 'f-child', name: '华东区', parent_id: 'f-root', sort_order: 0 },
+        ],
+        tags: [{ id: 't-1', name: '核心' }],
+        tag_links: [],
+      },
+      createdFolders: [] as any[],
+    };
+    (window as any).__folderTestState = state;
+    const internals = (window as any).__TAURI_INTERNALS__;
+    const original = internals.invoke;
+    internals.invoke = async (command: string, args: any, options: unknown) => {
+      if (command === 'request') {
+        if (args.action === 'organization.list') return JSON.parse(JSON.stringify(state.org));
+        if (args.action === 'folder.create') {
+          state.createdFolders.push(args.args.input);
+          state.org.folders.push({
+            id: `f-new-${state.createdFolders.length}`,
+            name: args.args.input.name,
+            parent_id: args.args.input.parent_id,
+            sort_order: 0,
+          });
+          return { id: `f-new-${state.createdFolders.length}` };
+        }
+      }
+      return original(command, args, options);
+    };
+  });
+
+  await page.getByLabel('资产与凭据管理').click();
+  await page.getByRole('dialog', { name: '资产管理' }).getByRole('button', { name: '关闭' }).click();
+
+  await page.getByLabel('新建目录', { exact: true }).click();
+  const folderModal = page.getByRole('dialog', { name: '新建目录' });
+  await folderModal.getByLabel('目录名称').fill('支付节点');
+  await folderModal.getByLabel('上级目录').selectOption('f-root');
+  await folderModal.getByRole('button', { name: '创建', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => (window as any).__folderTestState.createdFolders)).toEqual([
+    { name: '支付节点', parent_id: 'f-root' },
+  ]);
+
+  await page.getByLabel('管理标签', { exact: true }).click();
+  const manager = page.getByRole('dialog', { name: '资产管理' });
+  await expect(manager.getByRole('tab', { name: /标签管理/ })).toHaveAttribute('aria-selected', 'true');
+
+  await manager.getByRole('tab', { name: /目录树/ }).click();
+  const childRow = manager.locator('.folder-tree-row').filter({ hasText: '华东区' });
+  await expect(childRow).toBeVisible();
+  await childRow.getByRole('button', { name: '+ 子目录' }).click();
+  await expect(manager.getByLabel('上级目录')).toHaveValue('f-child');
+});
+
+test('broadcast textarea wraps and auto-expands without pushing toolbar or statusbar out of viewport', async ({ page }) => {
+  await page.getByRole('button', { name: '本地终端' }).click();
+  await page.getByRole('button', { name: '群发命令', exact: true }).click();
+
+  const textarea = page.getByLabel('群发命令输入');
+  const initialBox = await textarea.boundingBox();
+  expect(initialBox).not.toBeNull();
+
+  await textarea.fill('echo line1');
+  await textarea.press('Shift+Enter');
+  await textarea.type('echo line2');
+  await textarea.press('Shift+Enter');
+  await textarea.type('echo line3');
+  await textarea.press('Shift+Enter');
+  await textarea.type('echo line4');
+
+  const expandedBox = await textarea.boundingBox();
+  expect(expandedBox!.height).toBeGreaterThan(initialBox!.height + 24);
+
+  const viewportHeight = page.viewportSize()!.height;
+  const toolbarBox = await page.locator('.global-toolbar').boundingBox();
+  const statusBox = await page.locator('.statusbar').boundingBox();
+  expect(toolbarBox!.y).toBe(0);
+  expect(statusBox!.y + statusBox!.height).toBeLessThanOrEqual(viewportHeight + 1);
+});
+
+test('double-clicking topbar spacer requests window toggle maximize', async ({ page }) => {
+  await page.evaluate(() => {
+    (window as any).__maximizeCalls = 0;
+    const internals = (window as any).__TAURI_INTERNALS__;
+    internals.metadata = { ...(internals.metadata || {}), currentWindow: { label: 'main' } };
+    const original = internals.invoke;
+    internals.invoke = async (command: string, args: any, options: unknown) => {
+      if (command === 'plugin:window|toggle_maximize') {
+        (window as any).__maximizeCalls += 1;
+        return null;
+      }
+      return original(command, args, options);
+    };
+  });
+
+  await page.locator('.topbar-spacer').dblclick();
+  await expect.poll(() => page.evaluate(() => (window as any).__maximizeCalls)).toBe(1);
+});

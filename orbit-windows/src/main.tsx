@@ -3,6 +3,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Channel, invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
@@ -17,7 +18,7 @@ import { Forward, Forwards, Snippets } from './Tools';
 import { AIChat, AuditEvent } from './AI';
 import { ActivePluginPanel, PluginCatalogResponse, PluginDrawerPanel } from './Plugins';
 import { Agent } from './Agent';
-import { ServerDialog, AssetManager, ImportDialog, ImportSourceKind } from './Inventory';
+import { ServerDialog, AssetManager, AssetManagerTab, ImportDialog, ImportSourceKind } from './Inventory';
 import { actionFor, KeyAction, keyActions } from './keyboard';
 import { ModalScrim } from './ModalScrim';
 import { Pane, layout, leaves, splitPane, removePane, resizePane } from './panes';
@@ -511,7 +512,7 @@ function App() {
   useEffect(() => { if (tool) setOpenedTools(value => value.includes(tool) ? value : [...value, tool]); }, [tool]);
   const [forwards, setForwards] = useState<Forward[]>([]);
   const [temporaryOpen, setTemporaryOpen] = useState(false); const [connectionDefaults, setConnectionDefaults] = useState<Partial<Server>>({});
-  const [managing, setManaging] = useState(false); const [editing, setEditing] = useState<Server | undefined>();
+  const [managingTab, setManagingTab] = useState<AssetManagerTab | null>(null); const [editing, setEditing] = useState<Server | undefined>();
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [sidebarWidth, setSidebarWidth] = useState(() => Math.min(480, Math.max(180, Number(localStorage.getItem('orbit-sidebar-width')) || 245)));
   const [aiWidth, setAIWidth] = useState(() => Math.min(720, Math.max(300, Number(localStorage.getItem('orbit-ai-width')) || 420)));
@@ -695,9 +696,23 @@ function App() {
   }, [active, current?.server.id, hasRemoteSession]);
   const shortcutHint = (action: KeyAction) => (settings.bindings[action] ?? keyActions[action][1]).replace(/\+/g, ' ');
 
+  const toggleWindowMaximize = async () => {
+    try {
+      await getCurrentWindow().toggleMaximize();
+    } catch {}
+  };
+
   return <div className="app" data-scheme={colorScheme} data-theme={themePreset} data-ligatures={ligatures}><UpdateDialog updates={updates} />
     <header className="global-toolbar">
-      <div className={`topbar-brand ${sidebarCollapsed ? 'collapsed' : ''}`} style={sidebarCollapsed ? undefined : { width: sidebarWidth }}>
+      <div
+        className={`topbar-brand ${sidebarCollapsed ? 'collapsed' : ''}`}
+        style={sidebarCollapsed ? undefined : { width: sidebarWidth }}
+        data-tauri-drag-region
+        onDoubleClick={event => {
+          if ((event.target as Element).closest('button')) return;
+          void toggleWindowMaximize();
+        }}
+      >
         <span className="brand-badge" aria-hidden="true">O</span>
         {!sidebarCollapsed && <span className="brand-title">Orbit</span>}
         <button type="button" className="sidebar-toggle" title={sidebarCollapsed ? '展开资产栏' : '折叠资产栏'} aria-label={sidebarCollapsed ? '展开资产栏' : '折叠资产栏'} onClick={() => setSidebarCollapsed(v => !v)}><Icon name="sidebar" /></button>
@@ -719,7 +734,7 @@ function App() {
             </div>
           </details>
         </div>
-        <div className="topbar-spacer" />
+        <div className="topbar-spacer" data-tauri-drag-region onDoubleClick={() => void toggleWindowMaximize()} />
         <div className="quick-connect" ref={quickRef}>
           <Icon name="search" />
           <input aria-label="快速连接" placeholder="快速连接或搜索…" value={quick} onFocus={() => setQuickOpen(true)} onChange={event => setQuick(event.target.value)} onKeyDown={event => { if (event.key === 'Escape') { setQuickOpen(false); event.currentTarget.blur(); } if (event.key === 'Enter') { const trimmed = quick.trim(); if (!trimmed) return; const match = /^([^@\s]+)@([^:\s]+)(?::(\d+))?$/.exec(trimmed); if (match && Number(match[3] || 22) <= 65535 && Number(match[3] || 22) > 0) { setConnectionDefaults({ name: match[2], username: match[1], host: match[2], port: Number(match[3] || 22) }); setTemporaryOpen(true); setQuickOpen(false); } else { const found = servers.find(server => `${server.name} ${server.host}`.toLowerCase().includes(trimmed.toLowerCase())); if (found) { connect(found); setQuickOpen(false); setQuick(''); } } } }} />
@@ -741,7 +756,7 @@ function App() {
         </div>
       </div>
     </header>
-    <div className="workbench"><AssetSidebar collapsed={sidebarCollapsed} onExpand={() => setSidebarCollapsed(false)} width={sidebarWidth} onResize={resizeSidebar} changed={refresh} edit={server => { setEditing(server); setAdding(true); }} servers={servers} connected={tabs.map(tab => tab.server.id)} remove={server => { if (window.confirm(`删除服务器“${server.name}”？`)) void invoke('delete_server', { id: server.id }).then(refresh).catch(error => setError(message(error))); }} current={current?.server.id} ready={ready} connect={server => connect(server)} add={() => setAdding(true)} manage={() => setManaging(true)} database={connection => connection ? openDatabase(connection) : setTool('database')} snippets={() => setTool('snippets')} />
+    <div className="workbench"><AssetSidebar collapsed={sidebarCollapsed} onExpand={() => setSidebarCollapsed(false)} width={sidebarWidth} onResize={resizeSidebar} changed={refresh} edit={server => { setEditing(server); setAdding(true); }} servers={servers} connected={tabs.map(tab => tab.server.id)} remove={server => { if (window.confirm(`删除服务器“${server.name}”？`)) void invoke('delete_server', { id: server.id }).then(refresh).catch(error => setError(message(error))); }} current={current?.server.id} ready={ready} connect={server => connect(server)} add={() => setAdding(true)} manage={(tab = 'servers') => setManagingTab(tab)} database={connection => connection ? openDatabase(connection) : setTool('database')} snippets={() => setTool('snippets')} />
     <main>
       {error && <div className="notice" role="alert"><span>{error}</span><button aria-label="关闭提示" onClick={() => setError('')}>×</button></div>}
       <div className="workspace" data-tool={tool || (activePluginPanel ? 'plugin' : '')}>{activePluginPanel && <PluginDrawerPanel key={`${activePluginPanel.pluginId}::${activePluginPanel.panelId}`} activePanel={activePluginPanel} catalog={pluginCatalog} sessionContext={{ kind: active.startsWith('db:') ? 'database' : 'terminal', serverId: current && !current.server.id.startsWith('local') && !current.server.id.startsWith('temporary:') ? current.server.id : undefined, serverName: current?.server.name, host: current?.server.host }} close={() => setActivePluginPanel(null)} onInsert={text => { if (current) handles.current.get(current.focused)?.paste(text); }} onSynced={() => void refresh()} onOpenSettings={() => setSettingsOpen(true)} />}<Agent servers={servers} visible={tool === 'agent'} close={() => setTool(null)} />{aiContexts.filter(id => id === 'home' || tabs.some(tab => tab.token === id) || databaseTabs.some(tab => `db:${tab.id}` === id)).map(id => { const target = tabs.find(tab => tab.token === id); return <AIChat width={aiWidth} onResize={resizeAI} configRequest={aiConfigRequest.id === id ? aiConfigRequest.serial : 0} key={id} audit={event => setAudit(value => ({ ...value, [id]: [...(value[id] || []).slice(-99), event] }))} servers={servers} visible={tool === 'ai' && (active || 'home') === id} contextLabel={id.startsWith('db:') ? '附加当前数据库上下文' : '附加当前终端最近输出'} context={() => target ? handles.current.get(target.focused)?.context() || '' : databaseContexts.current.get(id.slice(3)) || ''} insert={text => { if (target) { handles.current.get(target.focused)?.paste(text); setTool(null); } else setError('请先打开终端'); }} close={() => setTool(null)} />; })}{tool === 'logs' && <section className="tool-panel audit-panel"><div className="dialog-heading"><h2>执行日志</h2><button onClick={() => setTool(null)}>关闭</button></div><p className="muted">当前会话的 AI 命令执行记录</p>{!(audit[active || 'home'] || []).length && <p className="muted">暂无执行记录</p>}{(audit[active || 'home'] || []).slice().reverse().map(event => <details key={event.id}><summary>{event.success ? '成功' : '失败'} · {event.server} · {new Date(event.time).toLocaleTimeString()}</summary><pre className="result-output">$ {event.command}{'\n'}{event.output}</pre></details>)}</section>}{tool === 'snippets' && <Snippets server={current?.server} insert={text => { if (current) { handles.current.get(current.focused)?.paste(text); setTool(null); } else setError('请先打开终端'); }} close={() => setTool(null)} />}{tool === 'forwards' && <Forwards servers={servers} forwards={forwards} setForwards={setForwards} close={() => setTool(null)} />}{openedTools.includes('database') && <Databases context={(id, text) => databaseContexts.current.set(id, text)} servers={servers} settings={settings} visible={tool === 'database'} openConnection={openDatabase} removed={closeDatabase} close={returnToTerminal} />}{databaseTabs.map(tab => <Databases context={(id, text) => databaseContexts.current.set(id, text)} key={tab.id} connectionId={tab.id} servers={servers} settings={settings} visible={active === `db:${tab.id}` && tool !== 'database'} openConnection={openDatabase} removed={closeDatabase} close={returnToTerminal} />)}{openedTools.includes('batch') && <Batch servers={servers} visible={tool === 'batch'} close={() => setTool(null)} />}{tool === 'monitor' && hasRemoteSession && current && <Monitor settings={settings} key={current.server.id} server={current.server} close={() => setTool(null)} />}{tabs.length ? tabs.flatMap(tab => layout(tab.root).panes.map(pane => <TerminalPane key={pane.id} tab={{ ...tab, token: pane.id }} active={tab.token === active} focused={tab.focused === pane.id} focus={() => focusPane(pane.id)} handles={handles} settings={settings} saved={refresh} onDirectory={(sid, dir) => setSyncedDirs(prev => prev[sid] === dir ? prev : { ...prev, [sid]: dir })} onMirrorInput={mirrorInput} style={{ top: `${pane.rect.top}%`, left: `${pane.rect.left}%`, width: `${pane.rect.width}%`, height: `${pane.rect.height}%`, bottom: 'auto', right: 'auto' }} report={setError} />)) : <Home servers={servers} connect={server => connect(server)} local={() => connect(localServer)} add={() => setAdding(true)} palette={() => setPalette(true)} openImport={src => setImportSource(src)} />}{current && layout(current.root).dividers.map(({ node, rect }) => <div key={node.id} role="separator" aria-label="调整分屏" aria-orientation={node.vertical ? 'horizontal' : 'vertical'} aria-valuenow={node.ratio} aria-valuemin={10} aria-valuemax={90} tabIndex={0} className={`pane-divider ${node.vertical ? 'horizontal' : 'vertical'}`} style={node.vertical ? { left: `${rect.left}%`, width: `${rect.width}%`, top: `${rect.top + rect.height * node.ratio / 100}%` } : { top: `${rect.top}%`, height: `${rect.height}%`, left: `${rect.left + rect.width * node.ratio / 100}%` }} onKeyDown={event => { if (['ArrowLeft', 'ArrowUp', 'ArrowRight', 'ArrowDown'].includes(event.key)) { event.preventDefault(); changeRatio(node.id, node.ratio + (['ArrowLeft', 'ArrowUp'].includes(event.key) ? -5 : 5)); } }} onPointerDown={event => { event.preventDefault(); event.currentTarget.setPointerCapture(event.pointerId); }} onPointerMove={event => { if (!event.currentTarget.hasPointerCapture(event.pointerId)) return; const box = event.currentTarget.parentElement!.getBoundingClientRect(); const position = node.vertical ? (event.clientY - box.top) / box.height * 100 : (event.clientX - box.left) / box.width * 100; changeRatio(node.id, (position - (node.vertical ? rect.top : rect.left)) / (node.vertical ? rect.height : rect.width) * 100); }} onPointerUp={event => event.currentTarget.releasePointerCapture(event.pointerId)} />)}{current && leaves(current.root).length > 1 && <button className="merge-panes" onClick={() => setTabs(value => value.map(tab => tab.token === active ? { ...tab, root: tab.focused } : tab))}>合并视图</button>}{sftpDock === 'right' && fileContexts.map(server => <Files key={server.id} server={server} syncedDir={syncedDirs[server.id]} visible={fileServer?.id === server.id} close={() => setFileServer(null)} dockPlacement="right" onToggleDock={toggleSftpDock} bottomHeight={sftpBottomHeight} onResizeBottom={resizeSftpBottom} dirCache={dirCache} onCacheDir={cacheDir} />)}</div>
@@ -853,7 +868,7 @@ function App() {
       ...paletteSnippets.map(snippet => ({ id: `snippet-${snippet.id}`, name: snippet.name, detail: `${snippet.group} · ${snippet.command} · ${snippet.description || ''} ${(snippet.tags || []).join(' ')}`, disabled: !current, run: () => handles.current.get(current!.focused)?.paste(snippet.command) })),
     ]} />}
     {credentialCreating && <ServerDialog servers={servers} credentialsOnly close={() => setCredentialCreating(false)} created={() => window.dispatchEvent(new Event('orbit-assets-changed'))} />}
-    {managing && <AssetManager servers={servers} changed={refresh} close={() => setManaging(false)} edit={server => { setEditing(server); setAdding(true); }} />}
+    {managingTab && <AssetManager initialTab={managingTab} servers={servers} changed={refresh} close={() => setManagingTab(null)} edit={server => { setEditing(server); setAdding(true); }} />}
     {adding && <ServerDialog servers={servers} server={editing} close={() => { setAdding(false); setEditing(undefined); }} created={refresh} />}
     {key && <ModalScrim dismissible={false}><div className="dialog" role="dialog" aria-modal="true" aria-labelledby="trust-title"><small>SSH 主机验证 · {key.role}</small><h2 id="trust-title">{key.previous_fingerprint ? '主机指纹发生变化' : '确认服务器身份'}</h2><p>{key.host}:{key.port} · {key.algorithm}</p><label>当前指纹<code className="fingerprint">{key.fingerprint}</code></label>{key.previous_fingerprint && <label>此前指纹<code className="fingerprint">{key.previous_fingerprint}</code></label>}<p className="muted">请与服务器管理员提供的指纹核对，确认一致后再信任。</p><div className="dialog-actions"><button onClick={() => void trust(false)}>拒绝</button><button className="primary" onClick={() => void trust(true)}>信任此指纹</button></div></div></ModalScrim>}
   </div>;

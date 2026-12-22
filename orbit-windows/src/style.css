@@ -621,7 +621,7 @@ input[type="checkbox"], input[type="radio"] {
 .new-menu summary:hover { background: var(--bg-card-hover); color: var(--text); }
 .new-menu > div { left: 0; right: auto; }
 
-.topbar-spacer { flex: 1; min-width: 12px; }
+.topbar-spacer { flex: 1; min-width: 12px; align-self: stretch; }
 
 .quick-connect {
   position: relative;
@@ -734,12 +734,13 @@ input[type="checkbox"], input[type="radio"] {
 .workspace-menu > div button:hover { background: var(--bg-active-row); color: var(--accent); }
 
 /* Main 3-column Workbench */
-.workbench { display: flex; flex: 1; min-height: 0; }
+.workbench { display: flex; flex: 1; min-height: 0; overflow: hidden; }
 
 /* Left Asset Sidebar */
 .sidebar {
   position: relative;
   width: 245px;
+  min-height: 0;
   flex-shrink: 0;
   border-right: 1px solid var(--border);
   display: flex;
@@ -793,7 +794,7 @@ input[type="checkbox"], input[type="radio"] {
   font-size: 14px;
 }
 
-.sidebar nav { flex: 1; overflow: auto; padding: 4px 0 12px; scrollbar-gutter: stable; }
+.sidebar nav { flex: 1; min-height: 0; overflow: auto; padding: 4px 0 12px; scrollbar-gutter: stable; }
 .sidebar nav::-webkit-scrollbar-thumb { background: rgba(128, 128, 140, 0.48); }
 .asset-heading {
   height: 32px;
@@ -935,8 +936,8 @@ input[type="checkbox"], input[type="radio"] {
 .asset-notice { font-size: 11px; padding: 8px 12px; border-top: 1px solid var(--border); color: var(--text-secondary); overflow-wrap: anywhere; }
 
 /* Workspace Center */
-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.workspace { flex: 1; min-height: 0; position: relative; background: var(--bg-app); }
+main { flex: 1; min-width: 0; min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
+.workspace { flex: 1; min-height: 0; overflow: hidden; position: relative; background: var(--bg-app); }
 
 /* Home View (macOS HomeView + RecentConnectionsView) */
 .home { height: 100%; overflow: auto; background: var(--bg-app); padding: 24px 32px; }
@@ -1048,6 +1049,7 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 /* Status Bar */
 .statusbar {
   height: 24px;
+  flex-shrink: 0;
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -1067,6 +1069,8 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 /* Right Tool Dock (width: 52px preserved for layout contract) */
 .tool-dock {
   width: 52px;
+  min-height: 0;
+  overflow-y: auto;
   flex-shrink: 0;
   background: var(--bg-sidebar);
   border-left: 1px solid var(--border);
@@ -1739,11 +1743,12 @@ legend { padding: 0 6px; font-weight: 600; font-size: 12px; color: var(--text); 
 .snippet-preview { background: var(--bg-input); padding: 8px 10px; border-radius: 6px; display: flex; flex-direction: column; gap: 4px; }
 .snippet-preview code { font-family: var(--code-font); font-size: 12px; word-break: break-all; }
 
-.broadcast-bar { background: var(--bg-chrome); border-top: 1px solid var(--border); padding: 8px 12px; display: flex; flex-direction: column; gap: 6px; flex-shrink: 0; }
-.broadcast-targets, .assist-strip { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.broadcast-close { margin-left: auto; border: 0; background: transparent; padding: 2px 6px; font-size: 16px; }
-.broadcast-form { display: flex; gap: 8px; }
-.broadcast-form input { flex: 1; font-family: var(--code-font); font-size: 12px; padding: 6px 10px; }
+.broadcast-bar { background: var(--bg-chrome); border-top: 1px solid var(--border); padding: 8px 12px; display: flex; flex-direction: column; gap: 6px; flex-shrink: 0; max-height: 45vh; overflow-y: auto; }
+.broadcast-targets, .assist-strip { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; max-height: 76px; overflow-y: auto; }
+.broadcast-newline-toggle { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--text-secondary); cursor: pointer; user-select: none; }
+.broadcast-close { border: 0; background: transparent; padding: 2px 6px; font-size: 16px; }
+.broadcast-form { display: flex; gap: 8px; align-items: flex-end; }
+.broadcast-form textarea { flex: 1; min-width: 0; min-height: 32px; max-height: 160px; font-family: var(--code-font); font-size: 12px; line-height: 1.45; padding: 6px 10px; resize: none; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* Code Editor */
 .code-editor-dialog { width: min(1040px, 94vw); height: min(760px, 88vh); padding: 16px; gap: 10px; }
@@ -1890,6 +1895,15 @@ legend { padding: 0 6px; font-weight: 600; font-size: 12px; color: var(--text); 
 .bulk-server-check { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .bulk-server-name { font-weight: 500; }
 .bulk-tag-bar { display: flex; flex-direction: column; gap: 8px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 7px; background: var(--bg-subtle); }
+.asset-manager-dialog { width: min(760px, 94vw); max-height: min(760px, calc(100vh - 48px)); padding: 0; gap: 0; overflow: hidden; }
+.asset-manager-dialog > .dialog-heading { padding: 13px 20px; background: var(--bg-chrome); border-bottom: 1px solid var(--border); flex-shrink: 0; }
+.asset-manager-tabs { display: flex; gap: 4px; padding: 8px 20px; border-bottom: 1px solid var(--border); background: var(--bg-subtle); flex-shrink: 0; }
+.asset-manager-tabs button { border: 0; background: transparent; padding: 5px 12px; border-radius: 6px; font-size: 12px; color: var(--text-secondary); }
+.asset-manager-tabs button.active { background: var(--bg-elevated); color: var(--text); font-weight: 600; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12); }
+.asset-manager-body { flex: 1; min-height: 0; overflow-y: auto; padding: 16px 20px 18px; display: flex; flex-direction: column; gap: 12px; }
+.folder-tree-list { display: flex; flex-direction: column; gap: 4px; }
+.folder-tree-row { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg-card); font-size: 12px; }
+.folder-tree-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: flex; align-items: center; gap: 6px; }
 .asset-menu-divider { height: 1px; background: var(--border); margin: 4px 6px; }
 .asset-menu-label { font-size: 10.5px; color: var(--text-secondary); padding: 3px 10px; }
 .asset-menu-inline-form { display: flex; gap: 4px; padding: 4px 6px 2px; }

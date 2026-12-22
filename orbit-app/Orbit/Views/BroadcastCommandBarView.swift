@@ -245,6 +245,7 @@ struct BroadcastCommandBarView: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .background(chrome.isCatppuccin ? AnyShapeStyle(chrome.topBarBg) : AnyShapeStyle(.ultraThinMaterial))
+        .fixedSize(horizontal: false, vertical: true)
         .onAppear {
             DispatchQueue.main.async {
                 isCommandFocused = true
@@ -430,6 +431,7 @@ struct BroadcastCommandBarView: View {
                 }
             }
         }
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private func remoteFileAssistBar(query: String) -> some View {
@@ -480,6 +482,7 @@ struct BroadcastCommandBarView: View {
                         }
                     }
                 }
+                .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
             Button {

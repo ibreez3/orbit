@@ -18,27 +18,34 @@ struct TabBarView: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 0) {
-                    ForEach(Array(tabState.tabs.enumerated()), id: \.element.id) { index, tab in
-                        let isActive = tab.id == tabState.activeTabId
-                        let prevIsActive = index > 0 && tabState.tabs[index - 1].id == tabState.activeTabId
-                        if index > 0 && !isActive && !prevIsActive {
-                            Rectangle()
-                                .fill(Color.primary.opacity(0.1))
-                                .frame(width: 1, height: 15)
-                        }
-                        tabPill(tab)
-                    }
+            ViewThatFits(in: .horizontal) {
+                tabStrip
+                ScrollView(.horizontal, showsIndicators: false) {
+                    tabStrip
                 }
+                .fixedSize(horizontal: false, vertical: true)
             }
-            .fixedSize(horizontal: false, vertical: true)
 
             newTabMenu
                 .padding(.leading, 4)
 
             networkIndicator
                 .padding(.leading, 6)
+        }
+    }
+
+    private var tabStrip: some View {
+        HStack(spacing: 0) {
+            ForEach(Array(tabState.tabs.enumerated()), id: \.element.id) { index, tab in
+                let isActive = tab.id == tabState.activeTabId
+                let prevIsActive = index > 0 && tabState.tabs[index - 1].id == tabState.activeTabId
+                if index > 0 && !isActive && !prevIsActive {
+                    Rectangle()
+                        .fill(Color.primary.opacity(0.1))
+                        .frame(width: 1, height: 15)
+                }
+                tabPill(tab)
+            }
         }
     }
 

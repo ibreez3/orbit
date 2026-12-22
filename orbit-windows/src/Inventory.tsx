@@ -732,7 +732,10 @@ export function ImportDialog({ initialSource = 'xshell', close, imported }: {
   );
 }
 
-export function AssetManager({ servers, changed, close, edit }: { servers: Server[]; changed: () => void; close: () => void; edit: (server: Server) => void }) {
+export type AssetManagerTab = 'servers' | 'folders' | 'tags' | 'credentials';
+
+export function AssetManager({ servers, initialTab = 'servers', changed, close, edit }: { servers: Server[]; initialTab?: AssetManagerTab; changed: () => void; close: () => void; edit: (server: Server) => void }) {
+  const [tab, setTab] = useState<AssetManagerTab>(initialTab);
   const [organization, setOrganization] = useState<Organization>({ folders: [], tags: [], tag_links: [] });
   const [credentials, setCredentials] = useState<Credential[]>([]);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -741,12 +744,18 @@ export function AssetManager({ servers, changed, close, edit }: { servers: Serve
   const [tagFilter, setTagFilter] = useState('all');
   const [search, setSearch] = useState('');
   const [quickTagName, setQuickTagName] = useState('');
+  const [newTagName, setNewTagName] = useState('');
   const [credential, setCredential] = useState<Credential | 'new' | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
   const [name, setName] = useState('');
   const [parent, setParent] = useState('');
+  const folderNameRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    setTab(initialTab);
+  }, [initialTab]);
 
   const load = async () => {
     const [org, groups] = await Promise.all([request<Organization>('organization.list'), request<Credential[]>('credentials.list')]);
@@ -852,155 +861,298 @@ export function AssetManager({ servers, changed, close, edit }: { servers: Serve
     }
   };
 
+  const folderDepth = (folderId: string) => {
+    const byId = new Map(organization.folders.map(f => [f.id, f]));
+    let depth = 0;
+    const visited = new Set<string>();
+    let current = byId.get(folderId);
+    while (current && !visited.has(current.id)) {
+      visited.add(current.id);
+      depth += 1;
+      current = current.parent_id ? byId.get(current.parent_id) : undefined;
+    }
+    return depth || 1;
+  };
+
+  const eligibleParents = useMemo(
+    () => organization.folders.filter(f => folderDepth(f.id) < 3).sort((a, b) => folderLabel(a.id).localeCompare(folderLabel(b.id))),
+    [organization.folders],
+  );
+
+  const renderFolderTreeRows = (parentId: string | null, depth: number): React.ReactNode => {
+    const children = organization.folders
+      .filter(f => (f.parent_id || null) === parentId)
+      .sort((a, b) => (a.sort_order - b.sort_order) || a.name.localeCompare(b.name));
+    return children.map(folder => {
+      const hostCount = servers.filter(s => s.folder_id === folder.id).length;
+      const canAddChild = depth + 1 < 3;
+      return (
+        <React.Fragment key={folder.id}>
+          <div className="folder-tree-row" style={{ marginLeft: depth * 18 }}>
+            <span className="folder-tree-name">
+              <Icon name="folder" />
+              <strong>{folder.name}</strong>
+              <small className="muted">{hostCount} 台</small>
+            </span>
+            {canAddChild && (
+              <button
+                type="button"
+                onClick={() => {
+                  setParent(folder.id);
+                  folderNameRef.current?.focus();
+                }}
+              >
+                + 子目录
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                const next = window.prompt('目录名称', folder.name);
+                if (next?.trim()) void run('folder.rename', { id: folder.id, input: { name: next.trim() } });
+              }}
+            >
+              重命名
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const destination = parent && parent !== folder.id ? parent : null;
+                if (window.confirm(`删除目录“${folder.name}”？${destination ? '服务器移入上方选中的目标目录。' : '仅能删除空目录；非空目录请先在上方选择目标目录。'}`)) {
+                  void run('folder.delete', { id: folder.id, input: { destination_folder_id: destination, delete_servers: false } });
+                }
+              }}
+            >
+              删除目录
+            </button>
+          </div>
+          {depth + 1 < 3 && renderFolderTreeRows(folder.id, depth + 1)}
+        </React.Fragment>
+      );
+    });
+  };
+
   return (
     <ModalScrim dismissible={!busy} onClose={close}>
-      <section className="dialog wide" role="dialog" aria-modal="true" aria-label="资产管理">
+      <section className="dialog wide asset-manager-dialog" role="dialog" aria-modal="true" aria-label="资产管理">
         <div className="dialog-heading">
           <h2>资产管理</h2>
           <button disabled={busy} onClick={close}>关闭</button>
         </div>
-        {error && <p className="error" role="alert">{error}</p>}
-        {notice && <p className="success-banner" role="status">{notice}</p>}
-        <fieldset disabled={busy}>
-          <legend>批量打标签与服务器管理</legend>
-          <div className="toolbar">
-            <select aria-label="按目录筛选" value={folderFilter} onChange={e => setFolderFilter(e.target.value)}>
-              <option value="all">全部目录</option>
-              <option value="uncategorized">未分类</option>
-              {organization.folders.map(folder => <option key={folder.id} value={folder.id}>{folderLabel(folder.id)}</option>)}
-            </select>
-            <select aria-label="按标签筛选" value={tagFilter} onChange={e => setTagFilter(e.target.value)}>
-              <option value="all">全部标签</option>
-              <option value="untagged">未打标</option>
-              {sortedTags.map(tag => <option key={tag.id} value={tag.id}>{tag.name}</option>)}
-            </select>
-            <input aria-label="筛选主机" placeholder="筛选主机名或地址…" value={search} onChange={e => setSearch(e.target.value)} />
-          </div>
-          <div className="toolbar">
-            <button type="button" onClick={() => setSelectedIds(filteredServers.map(s => s.id))}>全选当前筛选</button>
-            <button type="button" onClick={() => setSelectedIds([])}>取消全选</button>
-            <span className="spacer" />
-            <small className="muted">已选 {selectedIds.length} / {filteredServers.length} 台</small>
-          </div>
-          <div className="bulk-server-list">
-            {filteredServers.length === 0 ? <p className="muted">无匹配服务器</p> : filteredServers.map(server => {
-              const checked = selectedIds.includes(server.id);
-              const serverTags = tagsByServerId.get(server.id) || [];
-              return (
-                <div className="bulk-server-row" key={server.id}>
-                  <label className="check bulk-server-check">
-                    <input
-                      type="checkbox"
-                      aria-label={`选择主机 ${server.name}`}
-                      checked={checked}
-                      onChange={e => setSelectedIds(prev => e.target.checked ? [...prev, server.id] : prev.filter(id => id !== server.id))}
-                    />
-                    <span className="bulk-server-name">{server.name}</span>
-                    <small className="muted">{server.host}</small>
-                    <span className="agent-server-badges">
-                      {serverTags.map(tag => <span className="tag-pill" key={tag.id}>{tag.name}</span>)}
-                    </span>
-                  </label>
-                  <button type="button" onClick={() => edit(server)}>编辑</button>
-                </div>
-              );
-            })}
-          </div>
-          <div className="bulk-tag-bar">
-            <div className="tag-chip-list">
-              {sortedTags.map(tag => {
-                const active = pickedTagIds.includes(tag.id);
-                return (
-                  <button
-                    type="button"
-                    key={tag.id}
-                    className="tag-chip"
-                    aria-pressed={active}
-                    onClick={() => setPickedTagIds(prev => active ? prev.filter(id => id !== tag.id) : [...prev, tag.id])}
-                  >
-                    {active ? '✓ ' : ''}{tag.name}
-                  </button>
-                );
-              })}
-            </div>
-            <div className="toolbar">
-              <input
-                aria-label="快速新建标签"
-                placeholder="新建标签（如：生产主机）"
-                value={quickTagName}
-                onChange={e => setQuickTagName(e.target.value)}
-                onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); void createQuickTag(); } }}
-              />
-              <button type="button" disabled={!quickTagName.trim()} onClick={() => void createQuickTag()}>新建并选中</button>
-              <span className="spacer" />
-              <button
-                type="button"
-                className="primary"
-                disabled={!selectedIds.length || !pickedTagIds.length}
-                onClick={() => void run('server.batch_tags', { server_ids: selectedIds, add_tag_ids: pickedTagIds, remove_tag_ids: [] }, `已为 ${selectedIds.length} 台主机添加 ${pickedTagIds.length} 个标签`)}
-              >
-                批量添加标签 ({selectedIds.length})
-              </button>
-              <button
-                type="button"
-                disabled={!selectedIds.length || !pickedTagIds.length}
-                onClick={() => void run('server.batch_tags', { server_ids: selectedIds, add_tag_ids: [], remove_tag_ids: pickedTagIds }, `已从 ${selectedIds.length} 台主机移除 ${pickedTagIds.length} 个标签`)}
-              >
-                批量移除标签 ({selectedIds.length})
-              </button>
-            </div>
-          </div>
-          {singleServer && (
-            <div className="stack">
+        <div className="asset-manager-tabs" role="tablist" aria-label="资产管理分类">
+          {([
+            { id: 'servers', label: `主机与标签 (${servers.length})` },
+            { id: 'folders', label: `目录树 (${organization.folders.length})` },
+            { id: 'tags', label: `标签管理 (${organization.tags.length})` },
+            { id: 'credentials', label: `共享凭据 (${credentials.length})` },
+          ] as const).map(item => (
+            <button
+              key={item.id}
+              type="button"
+              role="tab"
+              aria-selected={tab === item.id}
+              className={tab === item.id ? 'active' : ''}
+              onClick={() => setTab(item.id)}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+        <div className="asset-manager-body">
+          {error && <p className="error" role="alert">{error}</p>}
+          {notice && <p className="success-banner" role="status">{notice}</p>}
+          {tab === 'servers' && (
+            <fieldset disabled={busy}>
+              <legend>批量打标签与服务器管理</legend>
               <div className="toolbar">
-                <button onClick={() => edit(singleServer)}>编辑连接</button>
-                <button onClick={() => void run('server.duplicate', { id: singleServer.id, name: `${singleServer.name} 副本` })}>复制服务器</button>
-                <button onClick={() => void run('server.test', { id: singleServer.id })}>测试连接</button>
-                <button onClick={() => void run('server.pin', { id: singleServer.id, is_pinned: !singleServer.is_pinned })}>{singleServer.is_pinned ? '取消置顶' : '置顶'}</button>
-                <select aria-label="移动目录" value={singleServer.folder_id || ''} onChange={event => void run('server.move', { id: singleServer.id, folder_id: event.target.value || null })}>
-                  <option value="">根目录</option>
+                <select aria-label="按目录筛选" value={folderFilter} onChange={e => setFolderFilter(e.target.value)}>
+                  <option value="all">全部目录</option>
+                  <option value="uncategorized">未分类</option>
                   {organization.folders.map(folder => <option key={folder.id} value={folder.id}>{folderLabel(folder.id)}</option>)}
                 </select>
+                <select aria-label="按标签筛选" value={tagFilter} onChange={e => setTagFilter(e.target.value)}>
+                  <option value="all">全部标签</option>
+                  <option value="untagged">未打标</option>
+                  {sortedTags.map(tag => <option key={tag.id} value={tag.id}>{tag.name}</option>)}
+                </select>
+                <input aria-label="筛选主机" placeholder="筛选主机名或地址…" value={search} onChange={e => setSearch(e.target.value)} />
               </div>
-              <p className="muted">最近连接：{singleServer.last_connected_at || '尚未连接'} · {singleServer.last_connection_result || ''} {singleServer.last_connection_error || ''}</p>
-            </div>
+              <div className="toolbar">
+                <button type="button" onClick={() => setSelectedIds(filteredServers.map(s => s.id))}>全选当前筛选</button>
+                <button type="button" onClick={() => setSelectedIds([])}>取消全选</button>
+                <span className="spacer" />
+                <small className="muted">已选 {selectedIds.length} / {filteredServers.length} 台</small>
+              </div>
+              <div className="bulk-server-list">
+                {filteredServers.length === 0 ? <p className="muted">无匹配服务器</p> : filteredServers.map(server => {
+                  const checked = selectedIds.includes(server.id);
+                  const serverTags = tagsByServerId.get(server.id) || [];
+                  return (
+                    <div className="bulk-server-row" key={server.id}>
+                      <label className="check bulk-server-check">
+                        <input
+                          type="checkbox"
+                          aria-label={`选择主机 ${server.name}`}
+                          checked={checked}
+                          onChange={e => setSelectedIds(prev => e.target.checked ? [...prev, server.id] : prev.filter(id => id !== server.id))}
+                        />
+                        <span className="bulk-server-name">{server.name}</span>
+                        <small className="muted">{server.host}</small>
+                        <span className="agent-server-badges">
+                          {serverTags.map(tag => <span className="tag-pill" key={tag.id}>{tag.name}</span>)}
+                        </span>
+                      </label>
+                      <button type="button" onClick={() => edit(server)}>编辑</button>
+                    </div>
+                  );
+                })}
+              </div>
+              <div className="bulk-tag-bar">
+                <div className="tag-chip-list">
+                  {sortedTags.map(tag => {
+                    const active = pickedTagIds.includes(tag.id);
+                    return (
+                      <button
+                        type="button"
+                        key={tag.id}
+                        className="tag-chip"
+                        aria-pressed={active}
+                        onClick={() => setPickedTagIds(prev => active ? prev.filter(id => id !== tag.id) : [...prev, tag.id])}
+                      >
+                        {active ? '✓ ' : ''}{tag.name}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="toolbar">
+                  <input
+                    aria-label="快速新建标签"
+                    placeholder="新建标签（如：生产主机）"
+                    value={quickTagName}
+                    onChange={e => setQuickTagName(e.target.value)}
+                    onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); void createQuickTag(); } }}
+                  />
+                  <button type="button" disabled={!quickTagName.trim()} onClick={() => void createQuickTag()}>新建并选中</button>
+                  <span className="spacer" />
+                  <button
+                    type="button"
+                    className="primary"
+                    disabled={!selectedIds.length || !pickedTagIds.length}
+                    onClick={() => void run('server.batch_tags', { server_ids: selectedIds, add_tag_ids: pickedTagIds, remove_tag_ids: [] }, `已为 ${selectedIds.length} 台主机添加 ${pickedTagIds.length} 个标签`)}
+                  >
+                    批量添加标签 ({selectedIds.length})
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!selectedIds.length || !pickedTagIds.length}
+                    onClick={() => void run('server.batch_tags', { server_ids: selectedIds, add_tag_ids: [], remove_tag_ids: pickedTagIds }, `已从 ${selectedIds.length} 台主机移除 ${pickedTagIds.length} 个标签`)}
+                  >
+                    批量移除标签 ({selectedIds.length})
+                  </button>
+                </div>
+              </div>
+              {singleServer && (
+                <div className="stack">
+                  <div className="toolbar">
+                    <button onClick={() => edit(singleServer)}>编辑连接</button>
+                    <button onClick={() => void run('server.duplicate', { id: singleServer.id, name: `${singleServer.name} 副本` })}>复制服务器</button>
+                    <button onClick={() => void run('server.test', { id: singleServer.id })}>测试连接</button>
+                    <button onClick={() => void run('server.pin', { id: singleServer.id, is_pinned: !singleServer.is_pinned })}>{singleServer.is_pinned ? '取消置顶' : '置顶'}</button>
+                    <select aria-label="移动目录" value={singleServer.folder_id || ''} onChange={event => void run('server.move', { id: singleServer.id, folder_id: event.target.value || null })}>
+                      <option value="">根目录</option>
+                      {organization.folders.map(folder => <option key={folder.id} value={folder.id}>{folderLabel(folder.id)}</option>)}
+                    </select>
+                  </div>
+                  <p className="muted">最近连接：{singleServer.last_connected_at || '尚未连接'} · {singleServer.last_connection_result || ''} {singleServer.last_connection_error || ''}</p>
+                </div>
+              )}
+            </fieldset>
           )}
-        </fieldset>
-        <fieldset disabled={busy}>
-          <legend>目录与标签</legend>
-          <div className="toolbar">
-            <input aria-label="新目录或标签名称" value={name} onChange={event => setName(event.target.value)} placeholder="名称" />
-            <select aria-label="父目录" value={parent} onChange={event => setParent(event.target.value)}>
-              <option value="">根目录</option>
-              {organization.folders.map(folder => <option key={folder.id} value={folder.id}>{folder.name}</option>)}
-            </select>
-            <button disabled={!name.trim()} onClick={() => void run('folder.create', { input: { name, parent_id: parent || null } })}>新建目录</button>
-            <button disabled={!name.trim()} onClick={() => void run('tag.create', { name })}>新建标签</button>
-          </div>
-          {organization.folders.map(folder => (
-            <div className="row" key={folder.id}>
-              <span>{folder.parent_id ? `${organization.folders.find(parent => parent.id === folder.parent_id)?.name} / ` : ''}{folder.name}</span>
-              <button onClick={() => { const name = window.prompt('目录名称', folder.name); if (name?.trim()) void run('folder.rename', { id: folder.id, input: { name } }); }}>重命名</button>
-              <button onClick={() => { if (window.confirm(`删除目录“${folder.name}”？${parent ? '服务器移入上方选中的目标目录。' : '仅能删除空目录；非空目录请先在上方选择目标目录。'}`)) void run('folder.delete', { id: folder.id, input: { destination_folder_id: parent || null, delete_servers: false } }); }}>删除目录</button>
-            </div>
-          ))}
-          <div className="toolbar">
-            {organization.tags.map(tag => (
-              <button key={tag.id} onClick={() => { if (window.confirm(`删除标签“${tag.name}”？`)) void run('tag.delete', { id: tag.id }); }}>{tag.name} ×</button>
-            ))}
-          </div>
-        </fieldset>
-        <fieldset disabled={busy}>
-          <legend>共享凭据</legend>
-          <button onClick={() => setCredential('new')}>添加凭据组</button>
-          {credentials.map(group => (
-            <div className="row" key={group.id}>
-              <span>{group.name} · {group.username} · {group.auth_type}</span>
-              <button onClick={() => setCredential(group)}>编辑</button>
-              <button onClick={() => { if (window.confirm(`删除凭据组“${group.name}”？`)) void run('credentials.delete', { id: group.id }); }}>删除</button>
-            </div>
-          ))}
-        </fieldset>
+          {tab === 'folders' && (
+            <fieldset disabled={busy}>
+              <legend>目录树（最多 3 级）</legend>
+              <div className="toolbar">
+                <input
+                  ref={folderNameRef}
+                  aria-label="目录名称"
+                  value={name}
+                  onChange={event => setName(event.target.value)}
+                  onKeyDown={event => {
+                    if (event.key === 'Enter' && name.trim()) {
+                      event.preventDefault();
+                      void run('folder.create', { input: { name: name.trim(), parent_id: parent || null } }, `已创建目录「${name.trim()}」`).then(() => setName(''));
+                    }
+                  }}
+                  placeholder="输入目录名称"
+                />
+                <select aria-label="上级目录" value={parent} onChange={event => setParent(event.target.value)}>
+                  <option value="">根目录（一级目录）</option>
+                  {eligibleParents.map(folder => <option key={folder.id} value={folder.id}>{folderLabel(folder.id)}</option>)}
+                </select>
+                <button
+                  type="button"
+                  className="primary"
+                  disabled={!name.trim()}
+                  onClick={() => void run('folder.create', { input: { name: name.trim(), parent_id: parent || null } }, `已创建目录「${name.trim()}」`).then(() => setName(''))}
+                >
+                  新建目录
+                </button>
+              </div>
+              <div className="folder-tree-list">
+                {organization.folders.length === 0 ? <p className="muted">暂无目录，请在上方新建</p> : renderFolderTreeRows(null, 0)}
+              </div>
+            </fieldset>
+          )}
+          {tab === 'tags' && (
+            <fieldset disabled={busy}>
+              <legend>标签管理</legend>
+              <div className="toolbar">
+                <input
+                  aria-label="新标签名称"
+                  value={newTagName}
+                  onChange={event => setNewTagName(event.target.value)}
+                  onKeyDown={event => {
+                    if (event.key === 'Enter' && newTagName.trim()) {
+                      event.preventDefault();
+                      void run('tag.create', { name: newTagName.trim() }, `已创建标签「${newTagName.trim()}」`).then(() => setNewTagName(''));
+                    }
+                  }}
+                  placeholder="输入新标签名称"
+                />
+                <button
+                  type="button"
+                  className="primary"
+                  disabled={!newTagName.trim()}
+                  onClick={() => void run('tag.create', { name: newTagName.trim() }, `已创建标签「${newTagName.trim()}」`).then(() => setNewTagName(''))}
+                >
+                  新建标签
+                </button>
+              </div>
+              {sortedTags.length === 0 ? <p className="muted">暂无标签</p> : sortedTags.map(tag => {
+                const count = organization.tag_links.filter(link => link.tag_id === tag.id).length;
+                return (
+                  <div className="row" key={tag.id}>
+                    <span><span className="tag-pill">{tag.name}</span> <small className="muted">{count} 台主机</small></span>
+                    <button type="button" onClick={() => { if (window.confirm(`删除标签“${tag.name}”？`)) void run('tag.delete', { id: tag.id }); }}>删除</button>
+                  </div>
+                );
+              })}
+            </fieldset>
+          )}
+          {tab === 'credentials' && (
+            <fieldset disabled={busy}>
+              <legend>共享凭据</legend>
+              <button onClick={() => setCredential('new')}>添加凭据组</button>
+              {credentials.length === 0 ? <p className="muted">暂无凭据组</p> : credentials.map(group => (
+                <div className="row" key={group.id}>
+                  <span>{group.name} · {group.username} · {group.auth_type}</span>
+                  <button onClick={() => setCredential(group)}>编辑</button>
+                  <button onClick={() => { if (window.confirm(`删除凭据组“${group.name}”？`)) void run('credentials.delete', { id: group.id }); }}>删除</button>
+                </div>
+              ))}
+            </fieldset>
+          )}
+        </div>
         {credential && <ServerDialog servers={servers} credentialsOnly credential={credential === 'new' ? undefined : credential} close={() => setCredential(null)} created={() => void load().catch(error => setError(message(error)))} />}
       </section>
     </ModalScrim>

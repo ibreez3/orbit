@@ -10,8 +10,10 @@ struct ServerTreeSection: View {
     var showsHeader = true
 
     @State private var expandedFolderIds: Set<String> = []
+    @State private var allExpanded = true
     @State private var folderEditor: FolderEditor?
     @State private var folderName = ""
+    @State private var folderParentId: String? = nil
     @State private var emptyDeletion: ServerFolder?
     @State private var populatedDeletion: ServerFolder?
     @State private var batchTagSheetTarget: BatchTagSheetTarget?
@@ -23,7 +25,6 @@ struct ServerTreeSection: View {
 
             if searchQuery.isEmpty {
                 systemViews
-                folderTree
                 tagFilters
             } else {
                 searchResults
@@ -33,13 +34,23 @@ struct ServerTreeSection: View {
                 Divider().padding(.leading, 12)
             }
         }
-        .alert(folderEditor?.title ?? "目录", isPresented: Binding(
-            get: { folderEditor != nil },
-            set: { if !$0 { folderEditor = nil } }
-        )) {
-            TextField("目录名称", text: $folderName)
-            Button("确定") { commitFolderEditor() }
-            Button("取消", role: .cancel) { folderEditor = nil }
+        .onChange(of: uiState.selectedServerSystemView) { view in
+            if view == .all {
+                allExpanded = true
+            }
+        }
+        .sheet(item: $folderEditor) { editor in
+            FolderEditorSheet(
+                title: editor.title,
+                isCreating: editor.isCreating,
+                confirmLabel: editor.isCreating ? "创建" : "保存",
+                folderName: $folderName,
+                parentId: $folderParentId,
+                parentOptions: creatableParentFolders(),
+                onCommit: commitFolderEditor,
+                onCancel: { folderEditor = nil }
+            )
+            .applyOrbitThemeChrome(chrome)
         }
         .alert("删除空目录", isPresented: Binding(
             get: { emptyDeletion != nil },
@@ -135,8 +146,8 @@ struct ServerTreeSection: View {
             }
             .buttonStyle(.plain)
             .foregroundStyle(.secondary)
-            .help("新建一级目录")
-            .accessibilityLabel("新建一级目录")
+            .help("新建目录")
+            .accessibilityLabel("新建目录")
             Button {
                 batchTagSheetTarget = BatchTagSheetTarget(folderId: nil)
             } label: {
@@ -163,12 +174,24 @@ struct ServerTreeSection: View {
 
     private var systemViews: some View {
         VStack(spacing: 0) {
-            ForEach(projection.visibleSystemViews, id: \.rawValue) { view in
+            ForEach(projection.quickSystemViews, id: \.rawValue) { view in
+                let isSelected = uiState.selectedServerSystemView == view && uiState.selectedServerTagId == nil
                 Button {
-                    uiState.homeShowingAllServers = (view == .all)
-                    appState.selectServerSystemView(view)
+                    if isSelected {
+                        uiState.homeShowingAllServers = true
+                        allExpanded = true
+                        appState.selectServerSystemView(.all)
+                    } else {
+                        uiState.homeShowingAllServers = false
+                        appState.selectServerSystemView(view)
+                    }
                 } label: {
-                    HStack(spacing: 8) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 8, weight: .bold))
+                            .foregroundStyle(.tertiary)
+                            .rotationEffect(.degrees(isSelected ? 90 : 0))
+                            .frame(width: 14, height: 28)
                         Image(systemName: icon(for: view))
                             .font(.system(size: 10))
                             .frame(width: 14)
@@ -179,23 +202,72 @@ struct ServerTreeSection: View {
                             .font(.system(size: 10))
                             .foregroundStyle(.tertiary)
                     }
-                    .padding(.horizontal, 12)
+                    .padding(.leading, 10)
+                    .padding(.trailing, 12)
                     .frame(height: 28)
                     .contentShape(Rectangle())
-                    .background(
-                        uiState.selectedServerSystemView == view && uiState.selectedServerTagId == nil
-                            ? Color.accentColor.opacity(0.12)
-                            : Color.clear
-                    )
+                    .background(isSelected ? Color.accentColor.opacity(0.12) : Color.clear)
                 }
                 .buttonStyle(.plain)
 
-                if uiState.selectedServerSystemView == view && uiState.selectedServerTagId == nil && view != .all {
+                if isSelected {
                     ForEach(projection.servers(for: view)) { server in
                         ServerNodeRow(server: server, appState: appState, indent: 30)
                             .draggable("server:\(server.id)")
                     }
                 }
+            }
+
+            allServersRoot
+        }
+    }
+
+    @ViewBuilder
+    private var allServersRoot: some View {
+        let isAllSelected = uiState.selectedServerSystemView == .all && uiState.selectedServerTagId == nil
+        let isAllExpanded = isAllSelected && allExpanded
+
+        Button {
+            if isAllSelected {
+                allExpanded.toggle()
+            } else {
+                uiState.homeShowingAllServers = true
+                allExpanded = true
+                appState.selectServerSystemView(.all)
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 8, weight: .bold))
+                    .foregroundStyle(.tertiary)
+                    .rotationEffect(.degrees(isAllExpanded ? 90 : 0))
+                    .frame(width: 14, height: 28)
+                Image(systemName: icon(for: .all))
+                    .font(.system(size: 10))
+                    .frame(width: 14)
+                Text(title(for: .all))
+                    .font(.system(size: 11))
+                Spacer()
+                Text("\(projection.servers(for: .all).count)")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.leading, 10)
+            .padding(.trailing, 12)
+            .frame(height: 28)
+            .contentShape(Rectangle())
+            .background(isAllSelected ? Color.accentColor.opacity(0.12) : Color.clear)
+        }
+        .buttonStyle(.plain)
+        .dropDestination(for: String.self) { items, _ in
+            handleDrop(items.first, parentId: nil)
+        }
+
+        if isAllExpanded {
+            folderTree
+            ForEach(projection.servers(for: .uncategorized)) { server in
+                ServerNodeRow(server: server, appState: appState, indent: 30)
+                    .draggable("server:\(server.id)")
             }
         }
     }
@@ -233,7 +305,7 @@ struct ServerTreeSection: View {
                         .font(.system(size: 10))
                         .foregroundStyle(.tertiary)
                 }
-                .padding(.leading, CGFloat(16 + (node.depth - 1) * 14))
+                .padding(.leading, CGFloat(24 + (node.depth - 1) * 14))
                 .padding(.trailing, 12)
                 .frame(height: 28)
                 .contentShape(Rectangle())
@@ -319,7 +391,12 @@ struct ServerTreeSection: View {
                 Button {
                     uiState.selectedServerTagId = uiState.selectedServerTagId == tag.id ? nil : tag.id
                 } label: {
-                    HStack(spacing: 8) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 8, weight: .bold))
+                            .foregroundStyle(.tertiary)
+                            .rotationEffect(.degrees(uiState.selectedServerTagId == tag.id ? 90 : 0))
+                            .frame(width: 14, height: 28)
                         Image(systemName: "tag")
                             .font(.system(size: 10))
                         Text(tag.name)
@@ -330,7 +407,8 @@ struct ServerTreeSection: View {
                             .font(.system(size: 10))
                             .foregroundStyle(.tertiary)
                     }
-                    .padding(.horizontal, 12)
+                    .padding(.leading, 10)
+                    .padding(.trailing, 12)
                     .frame(height: 28)
                     .contentShape(Rectangle())
                     .background(uiState.selectedServerTagId == tag.id ? Color.accentColor.opacity(0.12) : Color.clear)
@@ -377,11 +455,13 @@ struct ServerTreeSection: View {
 
     private func beginCreatingFolder(parentId: String?) {
         folderName = ""
+        folderParentId = parentId
         folderEditor = .create(parentId: parentId)
     }
 
     private func beginRenamingFolder(_ folder: ServerFolder) {
         folderName = folder.name
+        folderParentId = folder.parent_id
         folderEditor = .rename(folder)
     }
 
@@ -389,12 +469,19 @@ struct ServerTreeSection: View {
         let name = folderName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, let editor = folderEditor else { return }
         switch editor {
-        case .create(let parentId):
-            appState.createServerFolder(name: name, parentId: parentId)
+        case .create:
+            appState.createServerFolder(name: name, parentId: folderParentId)
         case .rename(let folder):
             appState.renameServerFolder(folder, name: name)
         }
         folderEditor = nil
+    }
+
+    private func creatableParentFolders() -> [(id: String, path: String)] {
+        appState.serverOrganization.folders
+            .filter { projection.canCreateChild(in: $0.id) }
+            .map { (id: $0.id, path: folderPath($0)) }
+            .sorted { $0.path.localizedCaseInsensitiveCompare($1.path) == .orderedAscending }
     }
 
     private func handleDrop(_ payload: String?, parentId: String?) -> Bool {
@@ -481,14 +568,92 @@ private struct BatchTagSheetTarget: Identifiable {
     let folderId: String?
 }
 
-private enum FolderEditor {
+private enum FolderEditor: Identifiable {
     case create(parentId: String?)
     case rename(ServerFolder)
+
+    var id: String {
+        switch self {
+        case .create(let parentId): return "create:\(parentId ?? "root")"
+        case .rename(let folder): return "rename:\(folder.id)"
+        }
+    }
+
+    var isCreating: Bool {
+        if case .create = self { return true }
+        return false
+    }
 
     var title: String {
         switch self {
         case .create: return "新建目录"
         case .rename: return "重命名目录"
+        }
+    }
+}
+
+private struct FolderEditorSheet: View {
+    let title: String
+    let isCreating: Bool
+    let confirmLabel: String
+    @Binding var folderName: String
+    @Binding var parentId: String?
+    let parentOptions: [(id: String, path: String)]
+    let onCommit: () -> Void
+    let onCancel: () -> Void
+    @FocusState private var nameFocused: Bool
+
+    private var trimmedName: String {
+        folderName.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(title)
+                .font(.system(size: 14, weight: .semibold))
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("目录名称")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                TextField("请输入目录名称", text: $folderName)
+                    .textFieldStyle(.roundedBorder)
+                    .focused($nameFocused)
+                    .onSubmit {
+                        if !trimmedName.isEmpty { onCommit() }
+                    }
+            }
+
+            if isCreating {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("上级目录")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                    Picker("上级目录", selection: $parentId) {
+                        Text("根目录（一级目录）").tag(Optional<String>.none)
+                        ForEach(parentOptions, id: \.id) { option in
+                            Text(option.path).tag(Optional(option.id))
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+
+            HStack {
+                Spacer()
+                Button("取消") { onCancel() }
+                    .keyboardShortcut(.cancelAction)
+                Button(confirmLabel) { onCommit() }
+                    .keyboardShortcut(.defaultAction)
+                    .buttonStyle(.borderedProminent)
+                    .disabled(trimmedName.isEmpty)
+            }
+        }
+        .padding(18)
+        .frame(width: 360)
+        .onAppear {
+            DispatchQueue.main.async { nameFocused = true }
         }
     }
 }

@@ -87,7 +87,9 @@ final class TitlebarInteractionController {
         guard let window else { return }
         switch WindowDoubleClickAction.systemPreference {
         case .zoom:
-            window.performZoom(nil)
+            if !window.styleMask.contains(.fullScreen) {
+                window.zoom(nil)
+            }
         case .minimize:
             window.performMiniaturize(nil)
         case .none:

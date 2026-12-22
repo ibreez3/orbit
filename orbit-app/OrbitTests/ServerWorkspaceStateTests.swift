@@ -168,10 +168,14 @@ final class ServerWorkspaceStateTests: XCTestCase {
         let tree = ServerTreeProjection(snapshot: snapshot, servers: servers)
 
         XCTAssertEqual(tree.visibleSystemViews, [.all, .pinned, .recent, .uncategorized])
+        XCTAssertEqual(tree.quickSystemViews, [.pinned, .recent, .uncategorized])
         XCTAssertEqual(tree.servers(tagged: "prod").map(\.id), ["plain"])
         XCTAssertEqual(
             ServerTreeProjection(snapshot: .empty, servers: []).visibleSystemViews,
             [.all]
+        )
+        XCTAssertTrue(
+            ServerTreeProjection(snapshot: .empty, servers: []).quickSystemViews.isEmpty
         )
     }
 
