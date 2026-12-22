@@ -3490,6 +3490,39 @@ pub extern "C" fn orbit_plugins_remove_registry(
 }
 
 #[no_mangle]
+pub extern "C" fn orbit_plugins_agent_request(
+    app: *mut OrbitApp,
+    action: *const c_char,
+    args_json: *const c_char,
+    out_json: *mut *mut c_char,
+) -> i32 {
+    if app.is_null() || action.is_null() || args_json.is_null() || out_json.is_null() {
+        return -1;
+    }
+    let app = unsafe { &*app };
+    app.clear_error();
+    let Ok(act) = cstr_to_str(action, "action") else {
+        app.set_error("无效的 action");
+        return -1;
+    };
+    let args: serde_json::Value = match parse_json_input_with_error(args_json) {
+        Ok(v) => v,
+        Err(e) => {
+            app.set_error(e);
+            return -1;
+        }
+    };
+    let redact = app.agent_redact_secrets.load(std::sync::atomic::Ordering::Relaxed);
+    match app.plugins.handle_agent_request(&app.db, &app.pool, redact, act, args) {
+        Ok(val) => write_json_out(out_json, &val),
+        Err(err) => {
+            app.set_error(err.to_string());
+            -1
+        }
+    }
+}
+
+#[no_mangle]
 pub extern "C" fn orbit_free_string(s: *mut c_char) {
     if !s.is_null() {
         unsafe { drop(CString::from_raw(s)) };

@@ -108,6 +108,20 @@ impl Database {
                 metadata_json TEXT NOT NULL DEFAULT '{}',
                 last_synced_at TEXT NOT NULL,
                 PRIMARY KEY (provider_id, external_id)
+            );
+            CREATE TABLE IF NOT EXISTS plugin_agent_policies (
+                plugin_id TEXT NOT NULL,
+                target_id TEXT NOT NULL,
+                enabled INTEGER NOT NULL DEFAULT 0,
+                access_mode TEXT NOT NULL DEFAULT 'read_only',
+                allowed_scopes_json TEXT NOT NULL DEFAULT '[\"default\"]',
+                denied_scopes_json TEXT NOT NULL DEFAULT '[\"kube-system\",\"kube-node-lease\"]',
+                disabled_tools_json TEXT NOT NULL DEFAULT '[]',
+                enabled_tools_json TEXT NOT NULL DEFAULT '[]',
+                denied_read_resources_json TEXT NOT NULL DEFAULT '[\"secret\"]',
+                denied_write_resources_json TEXT NOT NULL DEFAULT '[\"secret\",\"role\",\"rolebinding\",\"clusterrole\",\"clusterrolebinding\",\"node\",\"persistentvolume\",\"namespace\",\"validatingwebhookconfiguration\",\"mutatingwebhookconfiguration\",\"customresourcedefinition\"]',
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY (plugin_id, target_id)
             );",
         )?;
 
@@ -1340,6 +1354,22 @@ pub struct PluginStateRecord {
     pub config: serde_json::Value,
 }
 
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginAgentPolicyRow {
+    pub plugin_id: String,
+    pub target_id: String,
+    pub enabled: bool,
+    pub access_mode: String,
+    pub allowed_scopes: Vec<String>,
+    pub denied_scopes: Vec<String>,
+    pub disabled_tools: Vec<String>,
+    pub enabled_tools: Vec<String>,
+    pub denied_read_resources: Vec<String>,
+    pub denied_write_resources: Vec<String>,
+    pub updated_at: String,
+}
+
 impl Database {
     pub fn get_plugin_state(&self, plugin_id: &str) -> Result<PluginStateRecord> {
         let conn = self.conn.lock().map_err(|_| anyhow!("DB lock poisoned"))?;
@@ -1461,11 +1491,149 @@ impl Database {
         Ok(keys)
     }
 
+    pub fn delete_plugin_secret(&self, plugin_id: &str, secret_key: &str) -> Result<()> {
+        let conn = self.conn.lock().map_err(|_| anyhow!("DB lock poisoned"))?;
+        conn.execute(
+            "DELETE FROM plugin_secrets WHERE plugin_id = ?1 AND secret_key = ?2",
+            rusqlite::params![plugin_id, secret_key],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_plugin_agent_policies(&self, plugin_id: Option<&str>) -> Result<Vec<PluginAgentPolicyRow>> {
+        let conn = self.conn.lock().map_err(|_| anyhow!("DB lock poisoned"))?;
+        let map_row = |r: &rusqlite::Row| -> rusqlite::Result<PluginAgentPolicyRow> {
+            let parse_vec = |idx: usize| -> Vec<String> {
+                r.get::<_, String>(idx)
+                    .ok()
+                    .and_then(|s| serde_json::from_str::<Vec<String>>(&s).ok())
+                    .unwrap_or_default()
+            };
+            Ok(PluginAgentPolicyRow {
+                plugin_id: r.get(0)?,
+                target_id: r.get(1)?,
+                enabled: r.get::<_, i64>(2)? != 0,
+                access_mode: r.get(3)?,
+                allowed_scopes: parse_vec(4),
+                denied_scopes: parse_vec(5),
+                disabled_tools: parse_vec(6),
+                enabled_tools: parse_vec(7),
+                denied_read_resources: parse_vec(8),
+                denied_write_resources: parse_vec(9),
+                updated_at: r.get(10)?,
+            })
+        };
+        let mut out = Vec::new();
+        if let Some(pid) = plugin_id {
+            let mut stmt = conn.prepare(
+                "SELECT plugin_id, target_id, enabled, access_mode, allowed_scopes_json, denied_scopes_json, disabled_tools_json, enabled_tools_json, denied_read_resources_json, denied_write_resources_json, updated_at
+                 FROM plugin_agent_policies WHERE plugin_id = ?1 ORDER BY target_id ASC",
+            )?;
+            let rows = stmt.query_map([pid], map_row)?;
+            for row in rows {
+                out.push(row?);
+            }
+        } else {
+            let mut stmt = conn.prepare(
+                "SELECT plugin_id, target_id, enabled, access_mode, allowed_scopes_json, denied_scopes_json, disabled_tools_json, enabled_tools_json, denied_read_resources_json, denied_write_resources_json, updated_at
+                 FROM plugin_agent_policies ORDER BY plugin_id ASC, target_id ASC",
+            )?;
+            let rows = stmt.query_map([], map_row)?;
+            for row in rows {
+                out.push(row?);
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn get_plugin_agent_policy(&self, plugin_id: &str, target_id: &str) -> Result<Option<PluginAgentPolicyRow>> {
+        let conn = self.conn.lock().map_err(|_| anyhow!("DB lock poisoned"))?;
+        conn.query_row(
+            "SELECT plugin_id, target_id, enabled, access_mode, allowed_scopes_json, denied_scopes_json, disabled_tools_json, enabled_tools_json, denied_read_resources_json, denied_write_resources_json, updated_at
+             FROM plugin_agent_policies WHERE plugin_id = ?1 AND target_id = ?2",
+            rusqlite::params![plugin_id, target_id],
+            |r| {
+                let parse_vec = |idx: usize| -> Vec<String> {
+                    r.get::<_, String>(idx)
+                        .ok()
+                        .and_then(|s| serde_json::from_str::<Vec<String>>(&s).ok())
+                        .unwrap_or_default()
+                };
+                Ok(PluginAgentPolicyRow {
+                    plugin_id: r.get(0)?,
+                    target_id: r.get(1)?,
+                    enabled: r.get::<_, i64>(2)? != 0,
+                    access_mode: r.get(3)?,
+                    allowed_scopes: parse_vec(4),
+                    denied_scopes: parse_vec(5),
+                    disabled_tools: parse_vec(6),
+                    enabled_tools: parse_vec(7),
+                    denied_read_resources: parse_vec(8),
+                    denied_write_resources: parse_vec(9),
+                    updated_at: r.get(10)?,
+                })
+            },
+        )
+        .optional()
+        .map_err(Into::into)
+    }
+
+    pub fn upsert_plugin_agent_policy(&self, row: &PluginAgentPolicyRow) -> Result<PluginAgentPolicyRow> {
+        let conn = self.conn.lock().map_err(|_| anyhow!("DB lock poisoned"))?;
+        let now = chrono::Utc::now().to_rfc3339();
+        let allowed = serde_json::to_string(&row.allowed_scopes)?;
+        let denied = serde_json::to_string(&row.denied_scopes)?;
+        let disabled_tools = serde_json::to_string(&row.disabled_tools)?;
+        let enabled_tools = serde_json::to_string(&row.enabled_tools)?;
+        let denied_read = serde_json::to_string(&row.denied_read_resources)?;
+        let denied_write = serde_json::to_string(&row.denied_write_resources)?;
+        conn.execute(
+            "INSERT INTO plugin_agent_policies (plugin_id, target_id, enabled, access_mode, allowed_scopes_json, denied_scopes_json, disabled_tools_json, enabled_tools_json, denied_read_resources_json, denied_write_resources_json, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+             ON CONFLICT(plugin_id, target_id) DO UPDATE SET
+               enabled = excluded.enabled,
+               access_mode = excluded.access_mode,
+               allowed_scopes_json = excluded.allowed_scopes_json,
+               denied_scopes_json = excluded.denied_scopes_json,
+               disabled_tools_json = excluded.disabled_tools_json,
+               enabled_tools_json = excluded.enabled_tools_json,
+               denied_read_resources_json = excluded.denied_read_resources_json,
+               denied_write_resources_json = excluded.denied_write_resources_json,
+               updated_at = excluded.updated_at",
+            rusqlite::params![
+                row.plugin_id,
+                row.target_id,
+                if row.enabled { 1 } else { 0 },
+                row.access_mode,
+                allowed,
+                denied,
+                disabled_tools,
+                enabled_tools,
+                denied_read,
+                denied_write,
+                now
+            ],
+        )?;
+        let mut saved = row.clone();
+        saved.updated_at = now;
+        Ok(saved)
+    }
+
+    pub fn delete_plugin_agent_policy(&self, plugin_id: &str, target_id: &str) -> Result<()> {
+        let conn = self.conn.lock().map_err(|_| anyhow!("DB lock poisoned"))?;
+        conn.execute(
+            "DELETE FROM plugin_agent_policies WHERE plugin_id = ?1 AND target_id = ?2",
+            rusqlite::params![plugin_id, target_id],
+        )?;
+        Ok(())
+    }
+
     pub fn delete_plugin_data(&self, plugin_id: &str) -> Result<()> {
         let conn = self.conn.lock().map_err(|_| anyhow!("DB lock poisoned"))?;
         conn.execute("DELETE FROM plugin_secrets WHERE plugin_id = ?1", [plugin_id])?;
         conn.execute("DELETE FROM plugin_states WHERE plugin_id = ?1", [plugin_id])?;
         conn.execute("DELETE FROM plugin_external_assets WHERE provider_id = ?1", [plugin_id])?;
+        conn.execute("DELETE FROM plugin_agent_policies WHERE plugin_id = ?1", [plugin_id])?;
         Ok(())
     }
 

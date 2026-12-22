@@ -116,3 +116,17 @@ orbit-cli db query --db <连接ID> --sql 'SELECT COUNT(*) FROM orders'
 ```
 
 MCP 对应工具为 `orbit_db_list`、`orbit_db_schema`、`orbit_db_query`。MySQL 连接未指定库名时，先用 schema 查看 catalogs，再在 schema 或 query 中传入 `--catalog`（MCP 参数为 `catalog`）。查询支持单条 SELECT 或只读 WITH，语句超时为 15 秒，结果最多返回 200 行，列和行的 JSON 大小预算为 256 KiB。返回的 `truncated` 表示是否省略了结果行。远程 SQLite 查询需要远端 sqlite3 支持 `-safe`、`-readonly` 和 `-json`。
+
+## 动态插件 MCP 工具与 Kubernetes 能力边界
+
+启用带有 `ai.tool` 权限的插件（例如官方 `com.orbit.k8s` 插件）后，Orbit 网关会通过 `list_tools` 动态合并已开放且启用的 MCP 工具：
+
+- `orbit-cli tools`：查看当前静态与动态插件 MCP 工具列表。
+- `orbit-cli call <mcpName> '<json>'`：调用任意静态或插件 MCP 工具（macOS 与 Windows 统一支持）。
+
+Kubernetes 插件默认遵循四层宿主强制边界（`orbit-rs/src/plugins/policy.rs`）：
+
+1. **集群暴露开关**：默认关闭；关闭后立即吊销该集群的活跃写授权。
+2. **Namespace 白名单/黑名单**：支持精确匹配与 `prefix*` 通配；非 `*` 白名单下禁止空 Namespace、`allNamespaces: true` (`-A`) 以及 `Node`/`PersistentVolume`/`ClusterRole` 等集群级资源。
+3. **访问模式分级**：`read_only`（默认）拦截全部写与高危动作（`rollout status/history` 自动降级为只读）；`write_with_approval` 对写操作做会话级审批，对高危操作（`exec`/`delete`/`apply`）做**逐次人工审批**。
+4. **单能力开关与资源黑名单**：`orbit_k8s_exec`、`orbit_k8s_delete`、`orbit_k8s_apply` 默认禁用且不出现在 `tools/list`；默认连只读也拦截 `Secret`（自动归一 `sec`/`secrets`/`v1/Secret` 与 `pod,sec` 别名），`apply` 会逐文档解析 YAML `kind` 与 `metadata.namespace`。

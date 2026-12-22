@@ -72,6 +72,7 @@ public enum AgentJSONValue: Codable, Equatable, Sendable {
 public enum AgentOp: String, Codable, Sendable {
     case hello
     case admissionStatus = "admission_status"
+    case listTools = "list_tools"
     case call
     case revoke
     case ping

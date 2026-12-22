@@ -2353,6 +2353,23 @@ class OrbitBridge: SftpTransferClient {
             return try JSONDecoder().decode([PluginRegistrySource].self, from: Data(String(cString: outJSON).utf8))
         }
     }
+
+    func pluginAgentRequestAsync<T: Decodable>(_ action: String, arguments: [String: Any], as type: T.Type) async throws -> T {
+        let data = try JSONSerialization.data(withJSONObject: arguments)
+        let json = String(decoding: data, as: UTF8.self)
+        return try await runOffThread {
+            try self.ensureInitialized()
+            var outJSON: UnsafeMutablePointer<CChar>?
+            let rc = action.withCString { actPtr in
+                json.withCString { argsPtr in
+                    orbit_plugins_agent_request(self.app, actPtr, argsPtr, &outJSON)
+                }
+            }
+            guard rc == 0, let outJSON else { throw self.pluginError(rc) }
+            defer { orbit_free_string(outJSON) }
+            return try JSONDecoder().decode(type, from: Data(String(cString: outJSON).utf8))
+        }
+    }
 }
 
 extension OrbitBridge: ServerWorkspaceBridge {}

@@ -278,7 +278,15 @@ public final class MCPBridgeCore {
         case "notifications/initialized", "notifications/cancelled":
             return nil
         case "tools/list":
-            let encoded = (try? AgentJSONValue.encoding(tools)) ?? .array([])
+            var merged = tools
+            var seen = Set(tools.map(\.name))
+            if let dynamic = try? client.listTools() {
+                for tool in dynamic where !seen.contains(tool.name) {
+                    seen.insert(tool.name)
+                    merged.append(tool)
+                }
+            }
+            let encoded = (try? AgentJSONValue.encoding(merged)) ?? .array([])
             return MCPResponse(id: request.id, result: .object(["tools": encoded]))
         case "tools/call":
             return handleToolCall(request)

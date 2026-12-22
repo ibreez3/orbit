@@ -15,7 +15,7 @@ pub struct Request { id: String, op: String, session_id: Option<String>, token: 
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 struct Approval {
-    request_id: String, kind: String, agent_name: String, session_id: Option<String>, server_id: Option<String>, command: String, status: String,
+    request_id: String, kind: String, agent_name: String, session_id: Option<String>, server_id: Option<String>, target_name: Option<String>, fingerprint: Option<String>, command: String, status: String,
     #[serde(skip)]
     created: Option<Instant>,
     #[serde(skip)]
@@ -25,7 +25,7 @@ struct Approval {
 struct Job { value: Arc<AgentJob>, server: String, mode: String, escalated: bool }
 struct Session {
     token: String, name: String, created: Instant, touched: Instant, created_at: u64,
-    writes: HashSet<String>, jobs: HashMap<String, Job>, idempotency: HashMap<String, (String, String)>, shells: HashMap<String, Arc<crate::agent_shell::Shell>>,
+    writes: HashSet<String>, high_risk_grants: HashSet<String>, jobs: HashMap<String, Job>, idempotency: HashMap<String, (String, String)>, shells: HashMap<String, Arc<crate::agent_shell::Shell>>,
 }
 
 #[derive(Default)]
@@ -48,6 +48,20 @@ fn requires_write(command: &str, mode: &str) -> bool {
     if mode != "read" || command.chars().any(|ch| ";|&$><`\n\r\\".contains(ch)) { return true; }
     let words: Vec<_> = command.split_whitespace().collect();
     !matches!(words.first().copied(), Some("whoami" | "pwd" | "id" | "uname" | "uptime" | "ls" | "cat" | "head" | "tail" | "wc" | "ps" | "free" | "df" | "du" | "hostname"))
+}
+
+fn parse_plugin_grant_key(grant_key: &str) -> Option<(&str, &str)> {
+    let rest = grant_key.strip_prefix("plugin:")?;
+    rest.split_once(':')
+}
+
+fn revoke_plugin_target_locked(inner: &mut Inner, plugin_id: &str, target_id: &str) {
+    let grant_key = format!("plugin:{plugin_id}:{target_id}");
+    for session in inner.sessions.values_mut() {
+        session.writes.remove(&grant_key);
+        session.high_risk_grants.retain(|fp| !fp.starts_with(&format!("{grant_key}:")));
+    }
+    inner.approvals.retain(|_, approval| approval.server_id.as_deref() != Some(grant_key.as_str()));
 }
 
 impl Gateway {
@@ -175,13 +189,23 @@ impl Gateway {
     }
 
     fn upsert_write_approval(inner: &mut Inner, session_id: &str, server: &str, command: &str) -> Result<Option<(Approval, bool)>, Value> {
+        Self::upsert_scoped_approval(inner, session_id, "write", server, None, None, command)
+    }
+
+    fn upsert_scoped_approval(inner: &mut Inner, session_id: &str, kind: &str, target_key: &str, target_name: Option<String>, fingerprint: Option<String>, command: &str) -> Result<Option<(Approval, bool)>, Value> {
         let session = inner.sessions.get(session_id).ok_or_else(|| failure("unauthorized", "会话已撤销"))?;
-        if session.writes.contains(server) { return Ok(None); }
-        if let Some(approval) = inner.approvals.values().find(|approval| approval.kind == "write" && approval.session_id.as_deref() == Some(session_id) && approval.server_id.as_deref() == Some(server) && approval.status == "pending") {
+        if kind != "high_risk" && session.writes.contains(target_key) { return Ok(None); }
+        if let Some(approval) = inner.approvals.values().find(|approval| {
+            approval.kind == kind
+                && approval.session_id.as_deref() == Some(session_id)
+                && approval.server_id.as_deref() == Some(target_key)
+                && approval.fingerprint == fingerprint
+                && approval.status == "pending"
+        }) {
             return Ok(Some((approval.clone(), false)));
         }
         if inner.approvals.len() >= 64 { return Err(failure("invalid_request", "待处理授权过多")); }
-        let approval = Approval { request_id: Uuid::new_v4().to_string(), kind: "write".into(), agent_name: session.name.clone(), session_id: Some(session_id.into()), server_id: Some(server.into()), command: command.into(), status: "pending".into(), created: Some(Instant::now()), credential: None };
+        let approval = Approval { request_id: Uuid::new_v4().to_string(), kind: kind.into(), agent_name: session.name.clone(), session_id: Some(session_id.into()), server_id: Some(target_key.into()), target_name, fingerprint, command: command.into(), status: "pending".into(), created: Some(Instant::now()), credential: None };
         inner.approvals.insert(approval.request_id.clone(), approval.clone());
         Ok(Some((approval, true)))
     }
@@ -214,11 +238,16 @@ impl Gateway {
         Self::expire(&mut inner);
         if !inner.enabled { return Err(failure("orbit_unavailable", "Agent 网关未启用")); }
         if request.op == "ping" { return Ok(json!({"alive":true,"sessionExpired":false})); }
+        if request.op == "list_tools" {
+            drop(inner);
+            let value = self.core.plugin_agent_request("plugins.agent_mcp_tools", json!({})).unwrap_or_else(|_| json!({"tools":[]}));
+            return Ok(value);
+        }
         if request.op == "hello" {
             if inner.approvals.len() >= 64 { return Err(invalid("待处理授权过多")); }
             let name = request.args["clientName"].as_str().filter(|name| !name.trim().is_empty() && name.len() <= 128).ok_or_else(|| invalid("缺少客户端名称"))?;
             let id = Uuid::new_v4().to_string();
-            inner.approvals.insert(id.clone(), Approval { request_id: id.clone(), kind: "admission".into(), agent_name: name.into(), session_id: None, server_id: None, command: String::new(), status: "pending".into(), created: Some(Instant::now()), credential: None });
+            inner.approvals.insert(id.clone(), Approval { request_id: id.clone(), kind: "admission".into(), agent_name: name.into(), session_id: None, server_id: None, target_name: None, fingerprint: None, command: String::new(), status: "pending".into(), created: Some(Instant::now()), credential: None });
             drop(inner);
             self.changed();
             self.present_approval();
@@ -356,7 +385,57 @@ impl Gateway {
                     _ => { job.value.cancel(); Ok(json!({"cancelled":true})) }
                 }
             }
-            _ => Err(invalid("不支持的工具")),
+            _ => {
+                let tool_name = request.tool.as_deref().unwrap_or_default();
+                let args = request.args.clone();
+                let session_owned = session_id.to_string();
+                drop(inner);
+                let eval = self.core.plugin_agent_request("plugins.agent_evaluate_call", json!({"tool": tool_name, "args": args})).map_err(|error| invalid(&error.to_string()))?;
+                if eval["matched"].as_bool() != Some(true) {
+                    return Err(invalid("不支持的工具"));
+                }
+                if eval["allowed"].as_bool() != Some(true) {
+                    let code = eval["code"].as_str().unwrap_or("invalid_request");
+                    let message = eval["message"].as_str().unwrap_or("插件能力边界拒绝了该调用");
+                    let mut inner = self.inner.lock().map_err(|_| invalid("网关锁定失败"))?;
+                    self.record(&mut inner, json!({"timestamp":now(),"type":"agent.plugin.denied","sessionId":session_owned,"tool":tool_name,"command":format!("{code}: {message}"),"result":"denied"}));
+                    return Err(failure(code, message));
+                }
+                let detail = eval["evaluation"].clone();
+                let approval_mode = detail["approval"].as_str().unwrap_or("none");
+                let grant_key = detail["grantKey"].as_str().unwrap_or_default();
+                let target_name = detail["targetName"].as_str().unwrap_or_default();
+                let summary = detail["summary"].as_str().unwrap_or(tool_name);
+                let raw_fp = detail["fingerprint"].as_str().unwrap_or_default();
+                let scoped_fp = format!("{grant_key}:{raw_fp}");
+                {
+                    let mut inner = self.inner.lock().map_err(|_| invalid("网关锁定失败"))?;
+                    Self::expire(&mut inner);
+                    Self::authenticated(&mut inner, request)?;
+                    if approval_mode == "sessionWrite" {
+                        if let Some((approval, created)) = Self::upsert_scoped_approval(&mut inner, &session_owned, "plugin_write", grant_key, Some(target_name.into()), None, summary)? {
+                            return Err(json!({"pending":true,"requestId":approval.request_id,"created":created}));
+                        }
+                    } else if approval_mode == "perCallHighRisk" {
+                        let consumed = inner.sessions.get_mut(&session_owned).map(|s| s.high_risk_grants.remove(&scoped_fp)).unwrap_or(false);
+                        if !consumed {
+                            if let Some((approval, created)) = Self::upsert_scoped_approval(&mut inner, &session_owned, "high_risk", grant_key, Some(target_name.into()), Some(scoped_fp), summary)? {
+                                return Err(json!({"pending":true,"requestId":approval.request_id,"created":created}));
+                            }
+                        }
+                    }
+                }
+                let exec_res = self.core.plugin_agent_request("plugins.agent_execute_call", json!({"tool": tool_name, "args": args})).map_err(|error| invalid(&error.to_string()))?;
+                let mut inner = self.inner.lock().map_err(|_| invalid("网关锁定失败"))?;
+                Self::expire(&mut inner);
+                Self::authenticated(&mut inner, request)?;
+                let mut audit_entry = json!({"timestamp":now(),"type":"agent.plugin","sessionId":session_owned,"serverId":exec_res["targetId"],"tool":tool_name,"command":exec_res["summary"],"mode":exec_res["mode"],"result":"ok"});
+                if let Some(count) = exec_res["redactionCount"].as_u64() {
+                    if count > 0 { audit_entry["redactionCount"] = json!(count); }
+                }
+                self.record(&mut inner, audit_entry);
+                Ok(exec_res["result"].clone())
+            }
         }
     }
 }
@@ -373,8 +452,21 @@ pub fn gateway_approve(gateway: State<'_, Arc<Gateway>>, id: String, approved: b
     if approved {
         if approval.kind == "admission" {
             let session_id = Uuid::new_v4().to_string(); let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
-            inner.sessions.insert(session_id.clone(), Session { token: token.clone(), name: approval.agent_name.clone(), created: Instant::now(), touched: Instant::now(), created_at: now(), writes: HashSet::new(), jobs: HashMap::new(), idempotency: HashMap::new(), shells: HashMap::new() });
+            inner.sessions.insert(session_id.clone(), Session { token: token.clone(), name: approval.agent_name.clone(), created: Instant::now(), touched: Instant::now(), created_at: now(), writes: HashSet::new(), high_risk_grants: HashSet::new(), jobs: HashMap::new(), idempotency: HashMap::new(), shells: HashMap::new() });
             credential = Some(json!({"sessionId":session_id,"token":token}));
+        } else if approval.kind == "plugin_write" || approval.kind == "high_risk" {
+            let grant_key = approval.server_id.as_ref().ok_or("缺少目标标识")?;
+            let (plugin_id, target_id) = parse_plugin_grant_key(grant_key).ok_or("目标标识无效")?;
+            let status = gateway.core.plugin_agent_request("plugins.agent_is_target_exposed", json!({"pluginId": plugin_id, "targetId": target_id})).map_err(error)?;
+            if status["exposed"].as_bool() != Some(true) || status["allowWrite"].as_bool() != Some(true) {
+                return Err("目标策略已关闭或切换为只读".into());
+            }
+            let session = approval.session_id.as_ref().and_then(|id| inner.sessions.get_mut(id)).ok_or("会话已撤销")?;
+            if approval.kind == "plugin_write" {
+                session.writes.insert(grant_key.clone());
+            } else if let Some(fp) = approval.fingerprint.as_ref() {
+                session.high_risk_grants.insert(fp.clone());
+            }
         } else {
             let server = approval.server_id.as_ref().ok_or("缺少服务器")?;
             if !inner.exposed.contains(server) { return Err("服务器已停止向 Agent 开放".into()); }
@@ -404,6 +496,21 @@ pub fn gateway_expose(gateway: State<'_, Arc<Gateway>>, id: String, enabled: boo
 #[tauri::command]
 pub fn gateway_expose_batch(gateway: State<'_, Arc<Gateway>>, ids: Vec<String>, enabled: bool) -> Result<(), String> {
     gateway.expose_servers(&ids, enabled)
+}
+
+#[tauri::command]
+pub fn gateway_save_plugin_policy(gateway: State<'_, Arc<Gateway>>, policy: Value) -> Result<Value, String> {
+    let saved = gateway.core.plugin_agent_request("plugins.agent_save_policy", policy).map_err(error)?;
+    let plugin_id = saved["pluginId"].as_str().unwrap_or_default();
+    let target_id = saved["targetId"].as_str().unwrap_or_default();
+    let enabled = saved["enabled"].as_bool().unwrap_or(false);
+    let access_mode = saved["accessMode"].as_str().unwrap_or("read_only");
+    if !enabled || access_mode != "write_with_approval" {
+        let mut inner = gateway.inner.lock().map_err(error)?;
+        revoke_plugin_target_locked(&mut inner, plugin_id, target_id);
+    }
+    gateway.changed();
+    Ok(saved)
 }
 
 #[tauri::command]
@@ -466,13 +573,13 @@ mod tests {
     use super::*;
     #[test]
     fn uncertain_commands_require_explicit_write_grant() {
-        for command in ["rm -rf /tmp/test", "echo hi > file", "ls; touch file", "ls $(touch file)", "python3 script.py", "find . -delete", "git branch new", "docker run image"] { assert!(requires_write(command, "read"), "{command}"); }
+        for command in ["rm -rf /tmp/test", "echo hi > file", "ls; touch file", "ls $(touch file)", "python3 script.py", "find . -delete", "git branch new", "docker run image", "kubectl get secret foo", "kubectl apply -f a.yaml", "kubectl delete pod p"] { assert!(requires_write(command, "read"), "{command}"); }
         assert!(!requires_write("uname -a", "read")); assert!(requires_write("uname -a", "write"));
     }
     #[test]
     fn authentication_rejects_other_tokens_and_revoke_clears_grants() {
         let mut inner = Inner::default();
-        inner.sessions.insert("session".into(), Session { token: "secret".into(), name: "test".into(), created: Instant::now(), touched: Instant::now(), created_at: now(), writes: HashSet::from(["server".into()]), jobs: HashMap::new(), idempotency: HashMap::new(), shells: HashMap::new() });
+        inner.sessions.insert("session".into(), Session { token: "secret".into(), name: "test".into(), created: Instant::now(), touched: Instant::now(), created_at: now(), writes: HashSet::from(["server".into()]), high_risk_grants: HashSet::new(), jobs: HashMap::new(), idempotency: HashMap::new(), shells: HashMap::new() });
         let mut request = Request { id: "request".into(), op: "call".into(), session_id: Some("session".into()), token: Some("wrong!".into()), tool: None, args: Value::Null };
         assert!(Gateway::authenticated(&mut inner, &request).is_err());
         request.token = Some("secret".into()); assert!(Gateway::authenticated(&mut inner, &request).is_ok());
@@ -481,7 +588,7 @@ mod tests {
     #[test]
     fn write_approval_signals_creation_only_once_until_granted() {
         let mut inner = Inner::default();
-        inner.sessions.insert("s1".into(), Session { token: "t".into(), name: "agent".into(), created: Instant::now(), touched: Instant::now(), created_at: now(), writes: HashSet::new(), jobs: HashMap::new(), idempotency: HashMap::new(), shells: HashMap::new() });
+        inner.sessions.insert("s1".into(), Session { token: "t".into(), name: "agent".into(), created: Instant::now(), touched: Instant::now(), created_at: now(), writes: HashSet::new(), high_risk_grants: HashSet::new(), jobs: HashMap::new(), idempotency: HashMap::new(), shells: HashMap::new() });
         let (first, created_first) = Gateway::upsert_write_approval(&mut inner, "s1", "srv", "rm -rf /tmp/x").unwrap().unwrap();
         assert!(created_first);
         let (second, created_second) = Gateway::upsert_write_approval(&mut inner, "s1", "srv", "rm -rf /tmp/x").unwrap().unwrap();
@@ -493,9 +600,9 @@ mod tests {
     #[test]
     fn batch_expose_updates_exposure_and_revokes_matching_grants() {
         let mut inner = Inner::default();
-        inner.sessions.insert("s1".into(), Session { token: "t".into(), name: "agent".into(), created: Instant::now(), touched: Instant::now(), created_at: now(), writes: HashSet::from(["a".into(), "c".into()]), jobs: HashMap::new(), idempotency: HashMap::new(), shells: HashMap::new() });
-        inner.approvals.insert("p1".into(), Approval { request_id: "p1".into(), kind: "write".into(), agent_name: "agent".into(), session_id: Some("s1".into()), server_id: Some("a".into()), command: "ls".into(), status: "pending".into(), created: Some(Instant::now()), credential: None });
-        inner.approvals.insert("p2".into(), Approval { request_id: "p2".into(), kind: "write".into(), agent_name: "agent".into(), session_id: Some("s1".into()), server_id: Some("c".into()), command: "ls".into(), status: "pending".into(), created: Some(Instant::now()), credential: None });
+        inner.sessions.insert("s1".into(), Session { token: "t".into(), name: "agent".into(), created: Instant::now(), touched: Instant::now(), created_at: now(), writes: HashSet::from(["a".into(), "c".into()]), high_risk_grants: HashSet::new(), jobs: HashMap::new(), idempotency: HashMap::new(), shells: HashMap::new() });
+        inner.approvals.insert("p1".into(), Approval { request_id: "p1".into(), kind: "write".into(), agent_name: "agent".into(), session_id: Some("s1".into()), server_id: Some("a".into()), target_name: None, fingerprint: None, command: "ls".into(), status: "pending".into(), created: Some(Instant::now()), credential: None });
+        inner.approvals.insert("p2".into(), Approval { request_id: "p2".into(), kind: "write".into(), agent_name: "agent".into(), session_id: Some("s1".into()), server_id: Some("c".into()), target_name: None, fingerprint: None, command: "ls".into(), status: "pending".into(), created: Some(Instant::now()), credential: None });
         Gateway::apply_expose_locked(&mut inner, &["a".into(), "b".into()], true);
         assert!(inner.exposed.contains("a") && inner.exposed.contains("b"));
         Gateway::apply_expose_locked(&mut inner, &["a".into(), "b".into()], false);
@@ -504,5 +611,18 @@ mod tests {
         assert!(inner.sessions["s1"].writes.contains("c"));
         assert!(!inner.approvals.contains_key("p1"));
         assert!(inner.approvals.contains_key("p2"));
+    }
+    #[test]
+    fn revoking_plugin_target_clears_write_and_high_risk_grants() {
+        let mut inner = Inner::default();
+        let key = "plugin:com.orbit.k8s:cls-1";
+        let fp = format!("{key}:abc");
+        inner.sessions.insert("s1".into(), Session { token: "t".into(), name: "agent".into(), created: Instant::now(), touched: Instant::now(), created_at: now(), writes: HashSet::from([key.into(), "srv-1".into()]), high_risk_grants: HashSet::from([fp.clone()]), jobs: HashMap::new(), idempotency: HashMap::new(), shells: HashMap::new() });
+        inner.approvals.insert("h1".into(), Approval { request_id: "h1".into(), kind: "high_risk".into(), agent_name: "agent".into(), session_id: Some("s1".into()), server_id: Some(key.into()), target_name: Some("prod".into()), fingerprint: Some(fp), command: "delete".into(), status: "pending".into(), created: Some(Instant::now()), credential: None });
+        revoke_plugin_target_locked(&mut inner, "com.orbit.k8s", "cls-1");
+        assert!(!inner.sessions["s1"].writes.contains(key));
+        assert!(inner.sessions["s1"].writes.contains("srv-1"));
+        assert!(inner.sessions["s1"].high_risk_grants.is_empty());
+        assert!(inner.approvals.is_empty());
     }
 }

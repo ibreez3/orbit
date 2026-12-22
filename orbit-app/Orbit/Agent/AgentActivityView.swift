@@ -44,6 +44,10 @@ struct AgentPane: View {
     @State private var showDisableRedactionAlert = false
     @State private var sessions: [AgentActiveSession] = []
     @State private var auditEvents: [AgentAuditEvent] = []
+    @State private var pluginAgentItems: [PluginAgentOverviewItem] = []
+    @State private var pluginDrafts: [String: PluginPolicyDraft] = [:]
+    @State private var pluginPolicyMessage: String?
+    @State private var pluginPolicyLoading = false
     @State private var gatewayRunning = false
     @State private var errorMessage: String?
     @State private var revision = 0
@@ -220,6 +224,52 @@ struct AgentPane: View {
                     }
                 }
 
+                SettingsGroup("插件与 Kubernetes 能力边界") {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Text("为每个集群独立配置暴露开关、访问模式、Namespace 作用域、资源黑名单与 MCP 工具开关。SSH 借道模式无需在上方开放通用 SSH 服务器。")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Button("刷新目标") {
+                                Task { await loadPluginPolicies() }
+                            }
+                            .font(.system(size: 11))
+                            .disabled(pluginPolicyLoading)
+                        }
+                        if let pluginPolicyMessage {
+                            Text(pluginPolicyMessage)
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                        }
+                        if pluginAgentItems.isEmpty {
+                            Text("暂无已安装的 AI 插件（可在插件设置中安装 com.orbit.k8s）")
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                        } else {
+                            ForEach(pluginAgentItems) { item in
+                                VStack(alignment: .leading, spacing: 8) {
+                                    Text("\(item.pluginName) (\(item.pluginId))")
+                                        .font(.system(size: 12, weight: .semibold))
+                                    if let err = item.targetError {
+                                        Text("加载目标失败：\(err)")
+                                            .font(.system(size: 11))
+                                            .foregroundStyle(.red)
+                                    } else if item.targets.isEmpty {
+                                        Text("插件内尚未配置任何 \(item.aiPolicy?.targetLabel ?? "目标")")
+                                            .font(.system(size: 11))
+                                            .foregroundStyle(.secondary)
+                                    } else {
+                                        ForEach(item.targets) { targetOverview in
+                                            pluginTargetPolicyCard(item: item, targetOverview: targetOverview)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 SettingsGroup("活跃 AI 会话") {
                     if sessions.isEmpty {
                         Text("暂无活跃会话")
@@ -313,6 +363,7 @@ struct AgentPane: View {
                 startGateway()
             }
             refresh()
+            Task { await loadPluginPolicies() }
         }
         .alert("关闭敏感信息自动脱敏？", isPresented: $showDisableRedactionAlert) {
             Button("保持开启", role: .cancel) {}
@@ -426,5 +477,206 @@ struct AgentPane: View {
         sessions = AgentGateway.shared.activeSessions
         auditEvents = AgentAuditStore.shared.recent(limit: 20)
         _ = revision
+    }
+
+    private struct PluginPolicyDraft: Equatable {
+        var enabled: Bool
+        var accessMode: String
+        var allowedScopesText: String
+        var deniedScopesText: String
+        var denySecretRead: Bool
+        var enabledTools: Set<String>
+        var deniedReadResources: [String]
+        var deniedWriteResources: [String]
+    }
+
+    private func draftKey(_ pluginId: String, _ targetId: String) -> String {
+        "\(pluginId)::\(targetId)"
+    }
+
+    private func makeDraft(from policy: EffectivePluginPolicy) -> PluginPolicyDraft {
+        PluginPolicyDraft(
+            enabled: policy.enabled,
+            accessMode: policy.accessMode,
+            allowedScopesText: policy.allowedScopes.joined(separator: ", "),
+            deniedScopesText: policy.deniedScopes.joined(separator: ", "),
+            denySecretRead: policy.deniedReadResources.contains("secret"),
+            enabledTools: Set(policy.effectiveEnabledTools),
+            deniedReadResources: policy.deniedReadResources,
+            deniedWriteResources: policy.deniedWriteResources
+        )
+    }
+
+    private func loadPluginPolicies() async {
+        pluginPolicyLoading = true
+        defer { pluginPolicyLoading = false }
+        do {
+            let response = try await OrbitBridge.shared.pluginAgentRequestAsync(
+                "plugins.agent_overview",
+                arguments: [:],
+                as: PluginAgentOverviewResponse.self
+            )
+            pluginAgentItems = response.plugins
+            var nextDrafts = pluginDrafts
+            for item in response.plugins {
+                for target in item.targets {
+                    nextDrafts[draftKey(item.pluginId, target.target.id)] = makeDraft(from: target.policy)
+                }
+            }
+            pluginDrafts = nextDrafts
+            pluginPolicyMessage = nil
+        } catch {
+            pluginPolicyMessage = "加载插件策略失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func savePluginPolicy(pluginId: String, targetId: String) async {
+        guard let draft = pluginDrafts[draftKey(pluginId, targetId)] else { return }
+        let splitList: (String) -> [String] = { text in
+            text.split(separator: ",")
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+        }
+        var deniedRead = draft.deniedReadResources.filter { $0 != "secret" }
+        if draft.denySecretRead {
+            deniedRead.append("secret")
+        }
+        do {
+            let saved = try await OrbitBridge.shared.pluginAgentRequestAsync(
+                "plugins.agent_save_policy",
+                arguments: [
+                    "pluginId": pluginId,
+                    "targetId": targetId,
+                    "enabled": draft.enabled,
+                    "accessMode": draft.accessMode,
+                    "allowedScopes": splitList(draft.allowedScopesText),
+                    "deniedScopes": splitList(draft.deniedScopesText),
+                    "deniedReadResources": deniedRead,
+                    "deniedWriteResources": draft.deniedWriteResources,
+                    "enabledTools": Array(draft.enabledTools).sorted()
+                ],
+                as: EffectivePluginPolicy.self
+            )
+            pluginDrafts[draftKey(pluginId, targetId)] = makeDraft(from: saved)
+            AgentGateway.shared.applyPluginTargetPolicyChange(
+                pluginId: pluginId,
+                targetId: targetId,
+                allowWrite: saved.enabled && saved.accessMode == "write_with_approval"
+            )
+            pluginPolicyMessage = "已保存策略：\(targetId)"
+        } catch {
+            pluginPolicyMessage = "保存失败：\(error.localizedDescription)"
+        }
+    }
+
+    @ViewBuilder
+    private func pluginTargetPolicyCard(
+        item: PluginAgentOverviewItem,
+        targetOverview: PluginAgentTargetOverview
+    ) -> some View {
+        let key = draftKey(item.pluginId, targetOverview.target.id)
+        let draftBinding = Binding<PluginPolicyDraft>(
+            get: { pluginDrafts[key] ?? makeDraft(from: targetOverview.policy) },
+            set: { pluginDrafts[key] = $0 }
+        )
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(targetOverview.target.name)
+                        .font(.system(size: 12, weight: .medium))
+                    if let subtitle = targetOverview.target.subtitle, !subtitle.isEmpty {
+                        Text(subtitle)
+                            .font(.system(size: 10, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Spacer()
+                Toggle("开放给 AI", isOn: draftBinding.enabled)
+                    .toggleStyle(.switch)
+            }
+            Picker("访问模式", selection: draftBinding.accessMode) {
+                Text("仅只读").tag("read_only")
+                Text("读写（写会话审批 / 高危逐次审批）").tag("write_with_approval")
+            }
+            .pickerStyle(.segmented)
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("允许的 \(item.aiPolicy?.scopeLabel ?? "Namespace")（逗号分隔，支持 prefix* 或 *）")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                    TextField("default, app-*", text: draftBinding.allowedScopesText)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 11, design: .monospaced))
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("禁止的 \(item.aiPolicy?.scopeLabel ?? "Namespace")")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                    TextField("kube-system, kube-node-lease", text: draftBinding.deniedScopesText)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 11, design: .monospaced))
+                }
+            }
+            if !targetOverview.target.knownScopes.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 4) {
+                        ForEach(targetOverview.target.knownScopes, id: \.self) { scope in
+                            Button(scope) {
+                                var current = draftBinding.wrappedValue.allowedScopesText
+                                    .split(separator: ",")
+                                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                                    .filter { !$0.isEmpty }
+                                if let idx = current.firstIndex(of: scope) {
+                                    current.remove(at: idx)
+                                } else {
+                                    current.append(scope)
+                                }
+                                var next = draftBinding.wrappedValue
+                                next.allowedScopesText = current.joined(separator: ", ")
+                                draftBinding.wrappedValue = next
+                            }
+                            .font(.system(size: 10))
+                            .buttonStyle(.bordered)
+                        }
+                    }
+                }
+            }
+            Toggle("禁止读取 Secret（推荐保持开启）", isOn: draftBinding.denySecretRead)
+                .toggleStyle(.switch)
+                .font(.system(size: 11))
+            VStack(alignment: .leading, spacing: 4) {
+                Text("允许暴露的 MCP 工具")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+                ForEach(item.tools.filter { !$0.isListTargets }) { tool in
+                    let isOn = Binding<Bool>(
+                        get: { draftBinding.wrappedValue.enabledTools.contains(tool.mcpName) },
+                        set: { value in
+                            var next = draftBinding.wrappedValue
+                            if value {
+                                next.enabledTools.insert(tool.mcpName)
+                            } else {
+                                next.enabledTools.remove(tool.mcpName)
+                            }
+                            draftBinding.wrappedValue = next
+                        }
+                    )
+                    let badge = tool.mode == "high_risk" ? "高危·逐次" : (tool.mode == "write" ? "写审批" : "只读")
+                    Toggle("[\(badge)] \(tool.title) (\(tool.mcpName))", isOn: isOn)
+                        .font(.system(size: 11))
+                }
+            }
+            HStack {
+                Spacer()
+                Button("保存策略") {
+                    Task { await savePluginPolicy(pluginId: item.pluginId, targetId: targetOverview.target.id) }
+                }
+                .buttonStyle(.borderedProminent)
+                .font(.system(size: 11))
+            }
+        }
+        .padding(10)
+        .background(Color(nsColor: .controlBackgroundColor))
+        .clipShape(RoundedRectangle(cornerRadius: 6))
     }
 }

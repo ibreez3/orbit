@@ -147,9 +147,23 @@ struct PluginContributes: Codable, Equatable {
     let panels: [PluginPanelContribution]
     let commands: [PluginCommandContribution]
     let sftpActions: [PluginSftpActionContribution]
+    let aiPolicy: PluginAIPolicySpec?
     let aiTools: [PluginAIToolContribution]
     let highlights: [PluginHighlightRule]
     let snippets: [PluginSnippetItem]
+}
+
+struct PluginAIPolicySpec: Codable, Equatable {
+    let targetLabel: String
+    let scopeLabel: String
+    let supportsTargets: Bool
+    let supportsScopeAllowlist: Bool
+    let supportsResourceDenylist: Bool
+    let defaultAllowedScopes: [String]
+    let defaultDeniedScopes: [String]
+    let defaultDeniedReadResources: [String]
+    let defaultDeniedWriteResources: [String]
+    let defaultDisabledTools: [String]
 }
 
 struct PluginInventoryProvider: Codable, Equatable {
@@ -182,8 +196,112 @@ struct PluginSftpActionContribution: Codable, Identifiable, Equatable {
 
 struct PluginAIToolContribution: Codable, Identifiable, Equatable {
     let id: String
+    let mcpName: String?
+    let title: String?
     let description: String
     let mode: String
+    let defaultEnabled: Bool?
+}
+
+struct PluginAgentTarget: Codable, Identifiable, Equatable {
+    let id: String
+    let name: String
+    let mode: String?
+    let subtitle: String?
+    let serverId: String?
+    let knownScopes: [String]
+}
+
+struct EffectivePluginPolicy: Codable, Equatable {
+    let pluginId: String
+    let targetId: String
+    let enabled: Bool
+    let accessMode: String
+    let allowedScopes: [String]
+    let deniedScopes: [String]
+    let disabledTools: [String]
+    let enabledTools: [String]
+    let deniedReadResources: [String]
+    let deniedWriteResources: [String]
+    let effectiveEnabledTools: [String]
+    let updatedAt: String
+}
+
+struct PluginAgentToolSummary: Codable, Identifiable, Equatable {
+    let id: String
+    let mcpName: String
+    let title: String
+    let description: String
+    let mode: String
+    let defaultEnabled: Bool
+    let isListTargets: Bool
+}
+
+struct PluginAgentTargetOverview: Codable, Identifiable, Equatable {
+    let target: PluginAgentTarget
+    let policy: EffectivePluginPolicy
+
+    var id: String { target.id }
+}
+
+struct PluginAgentOverviewItem: Codable, Identifiable, Equatable {
+    let pluginId: String
+    let pluginName: String
+    let enabled: Bool
+    let aiPolicy: PluginAIPolicySpec?
+    let tools: [PluginAgentToolSummary]
+    let targets: [PluginAgentTargetOverview]
+    let targetError: String?
+
+    var id: String { pluginId }
+}
+
+struct PluginAgentOverviewResponse: Codable, Equatable {
+    let plugins: [PluginAgentOverviewItem]
+}
+
+struct PluginAgentMcpToolsResponse: Codable, Equatable {
+    struct ToolItem: Codable, Equatable {
+        let name: String
+        let description: String
+        let inputSchema: JSONValue
+    }
+    let tools: [ToolItem]
+}
+
+struct PluginAgentEvaluationDetail: Codable, Equatable {
+    let pluginId: String
+    let toolId: String
+    let mcpName: String
+    let mode: String
+    let approval: String
+    let grantKey: String
+    let fingerprint: String
+    let targetId: String
+    let targetName: String
+    let summary: String
+}
+
+struct PluginAgentEvaluationResponse: Codable, Equatable {
+    let matched: Bool
+    let allowed: Bool?
+    let code: String?
+    let message: String?
+    let evaluation: PluginAgentEvaluationDetail?
+}
+
+struct PluginAgentExposureStatus: Codable, Equatable {
+    let exposed: Bool
+    let allowWrite: Bool
+}
+
+struct PluginAgentExecutionResponse: Codable, Equatable {
+    let result: JSONValue
+    let redactionCount: Int?
+    let targetId: String?
+    let targetName: String?
+    let mode: String?
+    let summary: String?
 }
 
 struct PluginHighlightRule: Codable, Identifiable, Equatable {
