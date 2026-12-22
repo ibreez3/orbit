@@ -30,19 +30,30 @@ export function ContextMenu({
     setPos({ top, left });
   }, [state]);
 
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
   useEffect(() => {
     if (!state) return;
+    const close = () => onCloseRef.current();
     const dismiss = (event: PointerEvent) => {
       const target = event.target as Element | null;
-      if (!target?.closest('.asset-menu')) onClose();
+      if (!target?.closest('.asset-menu')) close();
     };
     const escape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose();
+      if (event.key === 'Escape') close();
     };
-    const onResize = () => onClose();
+    const onResize = () => close();
     const onScroll = (event: Event) => {
-      if ((event.target as Element | null)?.closest?.('.asset-menu')) return;
-      onClose();
+      const target = event.target instanceof HTMLElement ? event.target : null;
+      if (!target) {
+        close();
+        return;
+      }
+      if (target.closest('.asset-menu, .xterm')) return;
+      const style = window.getComputedStyle(target);
+      if (!/(auto|scroll|overlay)/.test(`${style.overflowX} ${style.overflowY}`)) return;
+      close();
     };
     window.addEventListener('pointerdown', dismiss);
     window.addEventListener('keydown', escape);
@@ -54,7 +65,7 @@ export function ContextMenu({
       window.removeEventListener('resize', onResize);
       window.removeEventListener('scroll', onScroll, true);
     };
-  }, [state, onClose]);
+  }, [state]);
 
   if (!state) return null;
 
