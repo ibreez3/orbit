@@ -380,38 +380,147 @@ def decode_b64_utf8(raw):
         return ""
 
 
-def parse_simple_kubeconfig(raw, base_dir=None):
-    server = ""
-    token = ""
-    ca_data = ""
-    ca_file = ""
-    client_cert_data = ""
-    client_cert_file = ""
-    client_key_data = ""
-    client_key_file = ""
-    insecure = False
+def clean_yaml_scalar(raw):
+    text = (raw or "").strip()
+    if len(text) >= 2 and text[0] == text[-1] and text[0] in ('"', "'"):
+        return text[1:-1].strip()
+    return text
+
+
+def parse_simple_kubeconfig(raw, base_dir=None, context_name=""):
+    current_context = ""
+    clusters = []
+    contexts = []
+    users = []
+    section = ""
+    cur_item = None
+    cur_sub = ""
+    item_indent = None
+    sub_indent = None
+
     for line in (raw or "").splitlines():
-        s = line.strip()
-        if s.startswith("server:"):
-            server = s.split(":", 1)[1].strip().strip('"').strip("'")
-        elif s.startswith("token:"):
-            token = s.split(":", 1)[1].strip().strip('"').strip("'")
-        elif s.startswith("certificate-authority-data:"):
-            ca_data = s.split(":", 1)[1].strip().strip('"').strip("'")
-        elif s.startswith("certificate-authority:"):
-            ca_file = s.split(":", 1)[1].strip().strip('"').strip("'")
-        elif s.startswith("client-certificate-data:"):
-            client_cert_data = s.split(":", 1)[1].strip().strip('"').strip("'")
-        elif s.startswith("client-certificate:"):
-            client_cert_file = s.split(":", 1)[1].strip().strip('"').strip("'")
-        elif s.startswith("client-key-data:"):
-            client_key_data = s.split(":", 1)[1].strip().strip('"').strip("'")
-        elif s.startswith("client-key:"):
-            client_key_file = s.split(":", 1)[1].strip().strip('"').strip("'")
-        elif s.startswith("insecure-skip-tls-verify:"):
-            insecure = s.split(":", 1)[1].strip().lower() == "true"
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        indent = len(line) - len(line.lstrip(" "))
+        if indent == 0 and not stripped.startswith("-"):
+            if ":" in stripped:
+                k, v = stripped.split(":", 1)
+                key = k.strip()
+                if key == "current-context":
+                    current_context = clean_yaml_scalar(v)
+                    section = ""
+                    cur_item = None
+                    cur_sub = ""
+                    item_indent = None
+                    sub_indent = None
+                elif key in ("clusters", "contexts", "users"):
+                    section = key
+                    cur_item = None
+                    cur_sub = ""
+                    item_indent = None
+                    sub_indent = None
+                else:
+                    section = ""
+                    cur_item = None
+                    cur_sub = ""
+                    item_indent = None
+                    sub_indent = None
+            continue
+
+        if section not in ("clusters", "contexts", "users"):
+            continue
+
+        is_dash = stripped == "-" or stripped.startswith("- ")
+        if is_dash and (item_indent is None or indent <= item_indent):
+            item_indent = indent
+            cur_item = {}
+            cur_sub = ""
+            sub_indent = None
+            if section == "clusters":
+                clusters.append(cur_item)
+            elif section == "contexts":
+                contexts.append(cur_item)
+            else:
+                users.append(cur_item)
+            after_dash = stripped[1:].strip()
+            if after_dash and ":" in after_dash:
+                k, v = after_dash.split(":", 1)
+                key = k.strip()
+                val = clean_yaml_scalar(v)
+                if key == "name":
+                    cur_item["name"] = val
+                elif key in ("cluster", "context", "user") and not val:
+                    cur_sub = key
+            continue
+
+        if cur_item is None or item_indent is None:
+            continue
+
+        if ":" not in stripped:
+            continue
+        k, v = stripped.split(":", 1)
+        key = k.strip()
+        val = clean_yaml_scalar(v)
+        if indent == item_indent + 2:
+            sub_indent = None
+            if key == "name":
+                cur_item["name"] = val
+                cur_sub = ""
+            elif key in ("cluster", "context", "user") and not val:
+                cur_sub = key
+            else:
+                cur_sub = ""
+        elif cur_sub and indent > item_indent + 2 and not is_dash:
+            if sub_indent is None:
+                sub_indent = indent
+            if indent == sub_indent:
+                cur_item.setdefault(cur_sub, {})[key] = val
+
+    available_contexts = [c.get("name", "") for c in contexts if c.get("name")]
+    requested_ctx = (context_name or "").strip()
+    selected_ctx = None
+    if requested_ctx:
+        selected_ctx = next((c for c in contexts if c.get("name") == requested_ctx), None)
+        if contexts and selected_ctx is None:
+            raise ValueError(f"Kubeconfig 中未找到 Context: {requested_ctx}")
+    elif current_context:
+        selected_ctx = next((c for c in contexts if c.get("name") == current_context), None)
+    if selected_ctx is None and contexts:
+        selected_ctx = contexts[0]
+
+    ctx_info = (selected_ctx or {}).get("context") or {}
+    target_cluster_name = ctx_info.get("cluster") or ""
+    target_user_name = ctx_info.get("user") or ""
+    default_ns = ctx_info.get("namespace") or ""
+
+    selected_cluster = next((c for c in clusters if c.get("name") == target_cluster_name), None) if target_cluster_name else None
+    if selected_cluster is None and not contexts and clusters:
+        selected_cluster = clusters[0]
+
+    selected_user = next((u for u in users if u.get("name") == target_user_name), None) if target_user_name else None
+    if selected_user is None and not contexts and users:
+        selected_user = users[0]
+
+    c_data = (selected_cluster or {}).get("cluster") or {}
+    u_data = (selected_user or {}).get("user") or {}
+
+    server = c_data.get("server") or ""
     if not server:
         return None
+    ca_data = c_data.get("certificate-authority-data") or ""
+    ca_file = c_data.get("certificate-authority") or ""
+    insecure = str(c_data.get("insecure-skip-tls-verify") or "").lower() == "true"
+
+    token = u_data.get("token") or ""
+    token_file = u_data.get("tokenFile") or ""
+    if not token and token_file:
+        token = read_pem_file(token_file, base_dir).strip()
+    client_cert_data = u_data.get("client-certificate-data") or ""
+    client_cert_file = u_data.get("client-certificate") or ""
+    client_key_data = u_data.get("client-key-data") or ""
+    client_key_file = u_data.get("client-key") or ""
+
     ca_pem = decode_b64_utf8(ca_data) if ca_data else read_pem_file(ca_file, base_dir)
     client_cert_pem = decode_b64_utf8(client_cert_data) if client_cert_data else read_pem_file(client_cert_file, base_dir)
     client_key_pem = decode_b64_utf8(client_key_data) if client_key_data else read_pem_file(client_key_file, base_dir)
@@ -422,36 +531,106 @@ def parse_simple_kubeconfig(raw, base_dir=None):
         "clientCert": client_cert_pem,
         "clientKey": client_key_pem,
         "insecureSkipTlsVerify": insecure,
+        "resolvedContext": (selected_ctx or {}).get("name") or requested_ctx or current_context,
+        "defaultNamespace": default_ns,
+        "availableContexts": available_contexts,
     }
 
 
 def load_local_auth(cluster):
     local_mode = cluster.get("localAuthMode") or "kubeconfig_path"
+    context_name = (cluster.get("context") or "").strip()
+    force_insecure = bool(cluster.get("insecureSkipTlsVerify"))
     raw_secret = secret_get(cluster_secret_key(cluster["id"])) or ""
     if local_mode == "token":
         return {
             "apiServer": (cluster.get("apiServer") or "").strip().rstrip("/"),
             "bearerToken": raw_secret.strip(),
             "caCert": (cluster.get("caCert") or "").strip(),
-            "insecureSkipTlsVerify": bool(cluster.get("insecureSkipTlsVerify")),
+            "insecureSkipTlsVerify": force_insecure,
         }
     if local_mode == "inline_kubeconfig":
-        parsed = parse_simple_kubeconfig(raw_secret)
+        parsed = parse_simple_kubeconfig(raw_secret, context_name=context_name)
         if parsed:
+            if force_insecure:
+                parsed["insecureSkipTlsVerify"] = True
             parsed["inlineKubeconfig"] = raw_secret
             return parsed
-        return {"inlineKubeconfig": raw_secret}
-    path = os.path.expanduser(cluster.get("kubeconfigPath") or "~/.kube/config")
+        return {"inlineKubeconfig": raw_secret, "insecureSkipTlsVerify": force_insecure}
+    raw_path = (cluster.get("kubeconfigPath") or "").strip()
+    path = os.path.expanduser(raw_path or "~/.kube/config")
     if os.path.isfile(path):
         try:
             with open(path, "r", encoding="utf-8") as fh:
-                parsed = parse_simple_kubeconfig(fh.read(), base_dir=os.path.dirname(path))
+                parsed = parse_simple_kubeconfig(
+                    fh.read(),
+                    base_dir=os.path.dirname(path),
+                    context_name=context_name,
+                )
                 if parsed:
+                    if force_insecure:
+                        parsed["insecureSkipTlsVerify"] = True
                     parsed["kubeconfigPath"] = path
                     return parsed
+        except ValueError:
+            raise
         except Exception:
             pass
-    return {"kubeconfigPath": path}
+    return {"kubeconfigPath": path, "insecureSkipTlsVerify": force_insecure}
+
+
+def resolve_kubectl_bin(cluster):
+    explicit = (cluster.get("kubectlBin") or "").strip()
+    if explicit:
+        found = shutil.which(explicit)
+        if found:
+            return found
+        exp = os.path.expanduser(explicit)
+        if os.path.isfile(exp) and os.access(exp, os.X_OK):
+            return exp
+        return None
+    found = shutil.which("kubectl")
+    if found:
+        return found
+    if os.name == "nt":
+        candidates = [
+            os.path.join(os.environ.get("ProgramFiles", ""), "Docker", "Docker", "resources", "bin", "kubectl.exe"),
+            os.path.join(os.environ.get("LOCALAPPDATA", ""), "Microsoft", "WinGet", "Links", "kubectl.exe"),
+            os.path.join(os.environ.get("USERPROFILE", ""), "scoop", "shims", "kubectl.exe"),
+            os.path.join(os.environ.get("USERPROFILE", ""), ".kube", "kubectl.exe"),
+        ]
+    else:
+        candidates = [
+            "/opt/homebrew/bin/kubectl",
+            "/usr/local/bin/kubectl",
+            "/usr/bin/kubectl",
+            os.path.expanduser("~/.rd/bin/kubectl"),
+            os.path.expanduser("~/.local/bin/kubectl"),
+            os.path.expanduser("~/bin/kubectl"),
+            "/Applications/OrbStack.app/Contents/MacOS/xbin/kubectl",
+            "/Applications/Docker.app/Contents/Resources/bin/kubectl",
+            "/snap/bin/kubectl",
+        ]
+    for path in candidates:
+        if path and os.path.isfile(path) and (os.name == "nt" or os.access(path, os.X_OK)):
+            return path
+    return None
+
+
+def is_private_or_loopback_host(host):
+    h = (host or "").strip().lower()
+    if not h:
+        return False
+    if h == "localhost" or h == "::1" or h.endswith(".local"):
+        return True
+    parts = h.split(".")
+    if len(parts) == 4:
+        try:
+            a, b, _, _ = (int(p) for p in parts)
+            return a == 127 or a == 10 or (a == 192 and b == 168) or (a == 172 and 16 <= b <= 31)
+        except ValueError:
+            return False
+    return False
 
 
 def write_temp_kubeconfig(cluster, auth):
@@ -465,6 +644,8 @@ def write_temp_kubeconfig(cluster, auth):
             api = auth.get("apiServer") or ""
             token = auth.get("bearerToken") or ""
             ca = auth.get("caCert") or ""
+            client_cert = auth.get("clientCert") or ""
+            client_key = auth.get("clientKey") or ""
             insecure = bool(auth.get("insecureSkipTlsVerify"))
             ca_line = ""
             if ca:
@@ -472,11 +653,20 @@ def write_temp_kubeconfig(cluster, auth):
                 ca_line = f"\n    certificate-authority-data: {ca_b64}"
             elif insecure:
                 ca_line = "\n    insecure-skip-tls-verify: true"
+            user_lines = []
+            if client_cert and client_key:
+                cc_b64 = base64.b64encode(client_cert.encode("utf-8")).decode("ascii")
+                ck_b64 = base64.b64encode(client_key.encode("utf-8")).decode("ascii")
+                user_lines.append(f"    client-certificate-data: {cc_b64}")
+                user_lines.append(f"    client-key-data: {ck_b64}")
+            if token:
+                user_lines.append(f"    token: {token}")
+            user_block = "\n".join(user_lines) if user_lines else "    token: \"\""
             content = (
                 "apiVersion: v1\nkind: Config\nclusters:\n- name: orbit\n  cluster:\n"
                 f"    server: {api}{ca_line}\n"
                 "users:\n- name: orbit\n  user:\n"
-                f"    token: {token}\n"
+                f"{user_block}\n"
                 "contexts:\n- name: orbit\n  context:\n    cluster: orbit\n    user: orbit\n"
                 "current-context: orbit\n"
             )
@@ -543,17 +733,44 @@ def rest_request(auth, method, path, body=None, content_type="application/json",
                     pass
 
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
-    try:
-        with urllib.request.urlopen(req, context=ctx, timeout=timeout) as resp:
-            raw = resp.read().decode("utf-8", errors="replace")
-            return resp.status, raw
-    except urllib.error.HTTPError as err:
-        detail = err.read().decode("utf-8", errors="replace")
+    if getattr(urllib.request.urlopen, "__module__", "") != "urllib.request":
         try:
-            msg = json.loads(detail).get("message", detail)
-        except Exception:
-            msg = detail
-        raise RuntimeError(f"K8s API HTTP {err.code}: {msg}")
+            with urllib.request.urlopen(req, context=ctx, timeout=timeout) as resp:
+                raw = resp.read().decode("utf-8", errors="replace")
+                return resp.status, raw
+        except urllib.error.HTTPError as err:
+            detail = err.read().decode("utf-8", errors="replace")
+            try:
+                msg = json.loads(detail).get("message", detail)
+            except Exception:
+                msg = detail
+            raise RuntimeError(f"K8s API HTTP {err.code}: {msg}")
+
+    hostname = urllib.parse.urlparse(url).hostname or ""
+    direct_handlers = [urllib.request.ProxyHandler({})]
+    default_handlers = []
+    if ctx is not None:
+        direct_handlers.append(urllib.request.HTTPSHandler(context=ctx))
+        default_handlers.append(urllib.request.HTTPSHandler(context=ctx))
+    direct_opener = urllib.request.build_opener(*direct_handlers)
+    default_opener = urllib.request.build_opener(*default_handlers)
+    openers = [direct_opener, default_opener] if is_private_or_loopback_host(hostname) else [default_opener, direct_opener]
+    last_err = None
+    for opener in openers:
+        try:
+            with opener.open(req, timeout=timeout) as resp:
+                raw = resp.read().decode("utf-8", errors="replace")
+                return resp.status, raw
+        except urllib.error.HTTPError as err:
+            detail = err.read().decode("utf-8", errors="replace")
+            try:
+                msg = json.loads(detail).get("message", detail)
+            except Exception:
+                msg = detail
+            raise RuntimeError(f"K8s API HTTP {err.code}: {msg}")
+        except urllib.error.URLError as err:
+            last_err = err
+    raise last_err
 
 
 def run_kubectl(cluster, args, stdin_bytes=None, timeout=25):
@@ -574,13 +791,19 @@ def run_kubectl(cluster, args, stdin_bytes=None, timeout=25):
             raise RuntimeError(stderr.strip() or stdout.strip() or f"kubectl 退出码 {exit_code}")
         return stdout
 
-    kbin = shutil.which(cluster.get("kubectlBin") or "kubectl")
+    auth = load_local_auth(cluster)
+    local_mode = cluster.get("localAuthMode") or "kubeconfig_path"
+    if local_mode == "kubeconfig_path":
+        kc = auth.get("kubeconfigPath") or ""
+        if not kc or not os.path.isfile(kc):
+            raise RuntimeError(f"未找到本机 Kubeconfig 文件: {kc or '~/.kube/config'}")
+
+    kbin = resolve_kubectl_bin(cluster)
     if kbin:
-        auth = load_local_auth(cluster)
         temp_path = None
         try:
             cmd = [kbin]
-            if auth.get("inlineKubeconfig") or cluster.get("localAuthMode") == "token":
+            if auth.get("inlineKubeconfig") or local_mode == "token":
                 temp_path = write_temp_kubeconfig(cluster, auth)
                 cmd.extend(["--kubeconfig", temp_path])
             else:
@@ -590,12 +813,20 @@ def run_kubectl(cluster, args, stdin_bytes=None, timeout=25):
             ctx = validate_opt_value(cluster.get("context") or "", "context")
             if ctx:
                 cmd.extend(["--context", ctx])
+            if bool(cluster.get("insecureSkipTlsVerify")) and not auth.get("caCert"):
+                cmd.append("--insecure-skip-tls-verify=true")
             cmd.extend(args)
+            env = os.environ.copy()
+            bypass = "localhost,127.0.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
+            for key in ("NO_PROXY", "no_proxy"):
+                cur = (env.get(key) or "").strip()
+                env[key] = f"{cur},{bypass}" if cur else bypass
             proc = subprocess.run(
                 cmd,
                 input=stdin_bytes,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
+                env=env,
                 shell=False,
                 timeout=timeout,
             )
@@ -1145,7 +1376,12 @@ def tab_bar(active_tab):
     }
 
 
-def render_clusters_blocks(clusters, active_id):
+def default_add_mode():
+    return "local_kubeconfig" if os.path.isfile(os.path.expanduser("~/.kube/config")) else "ssh_kubectl"
+
+
+def render_clusters_blocks(clusters, active_id, add_mode=None):
+    selected_mode = add_mode or default_add_mode()
     servers = []
     try:
         servers = call_host("host.servers.list", {}).get("servers") or []
@@ -1156,8 +1392,34 @@ def render_clusters_blocks(clusters, active_id):
     for c in clusters:
         cid = c["id"]
         is_active = cid == active_id
-        mode_text = "SSH 远端" if (c.get("mode") or "ssh_kubectl") == "ssh_kubectl" else "本机直连"
-        target_text = c.get("serverName") or c.get("serverId") or c.get("apiServer") or c.get("kubeconfigPath") or "~/.kube/config"
+        mode = c.get("mode") or "ssh_kubectl"
+        if mode == "ssh_kubectl":
+            mode_text = "SSH 远端"
+            target_text = c.get("serverName") or c.get("serverId") or "-"
+            ctx_text = c.get("context") or "-"
+        else:
+            local_mode = c.get("localAuthMode") or "kubeconfig_path"
+            if local_mode == "kubeconfig_path":
+                kc_disp = c.get("kubeconfigPath") or "~/.kube/config"
+                resolved_srv = ""
+                resolved_ctx = ""
+                try:
+                    auth = load_local_auth(c)
+                    resolved_srv = auth.get("apiServer") or ""
+                    resolved_ctx = auth.get("resolvedContext") or ""
+                except Exception:
+                    pass
+                mode_text = "本机 Kubeconfig"
+                target_text = f"{kc_disp} ({resolved_srv})" if resolved_srv else kc_disp
+                ctx_text = c.get("context") or resolved_ctx or "-"
+            elif local_mode == "inline_kubeconfig":
+                mode_text = "Vault Kubeconfig"
+                target_text = c.get("resolvedApiServer") or c.get("apiServer") or "Vault 加密配置"
+                ctx_text = c.get("context") or c.get("resolvedContext") or "-"
+            else:
+                mode_text = "Vault Token"
+                target_text = c.get("apiServer") or "-"
+                ctx_text = "-"
         ns_count = len(c.get("knownNamespaces") or [])
         rows.append(
             {
@@ -1166,7 +1428,7 @@ def render_clusters_blocks(clusters, active_id):
                     "name": f"● {c['name']}" if is_active else c["name"],
                     "mode": mode_text,
                     "target": target_text,
-                    "context": c.get("context") or "-",
+                    "context": ctx_text,
                     "ns": str(ns_count) if ns_count else "-",
                 },
                 "rowActions": [
@@ -1208,39 +1470,75 @@ def render_clusters_blocks(clusters, active_id):
             }
         )
 
+    mode_buttons = [
+        ("local_kubeconfig", "本机 Kubeconfig"),
+        ("ssh_kubectl", "SSH 远端 kubectl"),
+        ("local_inline", "加密内联 Kubeconfig"),
+        ("local_token", "API Server + Token"),
+    ]
+    blocks.append(
+        {
+            "type": "action_bar",
+            "actions": [
+                {
+                    "id": "switch_add_mode",
+                    "label": label,
+                    "style": "primary" if mode_id == selected_mode else "secondary",
+                    "payload": {"mode": mode_id},
+                }
+                for mode_id, label in mode_buttons
+            ],
+        }
+    )
+
+    if selected_mode == "local_kubeconfig":
+        fields = [
+            {"key": "name", "label": "集群名称", "type": "text", "placeholder": "如：高新区测试集群"},
+            {"key": "kubeconfigFile", "label": "选择本机 Kubeconfig 文件（可选）", "type": "file", "placeholder": "未选择则默认读取 ~/.kube/config"},
+            {"key": "remoteKubeconfig", "label": "或手动填写 Kubeconfig 路径（可选）", "type": "text", "placeholder": "默认 ~/.kube/config"},
+            {"key": "context", "label": "Kubeconfig Context（可选）", "type": "text", "placeholder": "留空使用 current-context"},
+            {"key": "insecureSkipTlsVerify", "label": "跳过 TLS 证书校验（仅限无 CA 内网自签）", "type": "boolean", "default": "false"},
+        ]
+        form_title = "添加 K8s 集群 · 本机 Kubeconfig"
+    elif selected_mode == "ssh_kubectl":
+        fields = [
+            {"key": "name", "label": "集群名称", "type": "text", "placeholder": "如：生产集群 ACK"},
+            {
+                "key": "serverId",
+                "label": "SSH 节点（SSH 模式）",
+                "type": "select",
+                "default": server_opts[0]["value"] if server_opts else "",
+                "options": server_opts or [{"label": "暂无已保存 SSH 服务器", "value": ""}],
+            },
+            {"key": "remoteKubeconfig", "label": "远端 kubeconfig 路径（可选）", "type": "text", "placeholder": "留空使用远端默认 ~/.kube/config"},
+            {"key": "context", "label": "Kubeconfig Context（可选）", "type": "text", "placeholder": "留空使用 current-context"},
+        ]
+        form_title = "添加 K8s 集群 · SSH 远端 kubectl"
+    elif selected_mode == "local_inline":
+        fields = [
+            {"key": "name", "label": "集群名称", "type": "text", "placeholder": "如：测试集群（加密导入）"},
+            {"key": "kubeconfigFile", "label": "从文件导入 Kubeconfig 到加密保险箱（推荐）", "type": "file", "placeholder": "选择本机 config.yaml 自动加密存入 Vault"},
+            {"key": "bearerToken", "label": "或直接粘贴 Kubeconfig YAML（加密存储）", "type": "textarea", "placeholder": "粘贴完整 kubeconfig YAML，保存至 Orbit 加密保险箱"},
+            {"key": "context", "label": "Kubeconfig Context（可选）", "type": "text", "placeholder": "留空使用 current-context"},
+            {"key": "insecureSkipTlsVerify", "label": "跳过 TLS 证书校验（仅限无 CA 内网自签）", "type": "boolean", "default": "false"},
+        ]
+        form_title = "添加 K8s 集群 · 加密内联 Kubeconfig"
+    else:
+        fields = [
+            {"key": "name", "label": "集群名称", "type": "text", "placeholder": "如：测试集群（Token）"},
+            {"key": "apiServer", "label": "API Server 地址", "type": "text", "placeholder": "https://10.1.101.85:6443"},
+            {"key": "bearerToken", "label": "Bearer Token（加密存储）", "type": "textarea", "placeholder": "填写 ServiceAccount Token，保存至 Orbit 加密保险箱"},
+            {"key": "insecureSkipTlsVerify", "label": "跳过 TLS 证书校验（仅限内网自签）", "type": "boolean", "default": "false"},
+        ]
+        form_title = "添加 K8s 集群 · API Server + Token"
+
     blocks.append(
         {
             "type": "form",
-            "title": "添加 K8s 集群",
+            "title": form_title,
             "submitAction": "save_cluster",
             "submitLabel": "保存并测试连接",
-            "fields": [
-                {"key": "name", "label": "集群名称", "type": "text", "placeholder": "如：生产集群 ACK"},
-                {
-                    "key": "mode",
-                    "label": "接入模式",
-                    "type": "select",
-                    "default": "ssh_kubectl",
-                    "options": [
-                        {"label": "SSH 远端 kubectl（无需暴露 SSH Shell 给 AI）", "value": "ssh_kubectl"},
-                        {"label": "本机 ~/.kube/config 直连", "value": "local_kubeconfig"},
-                        {"label": "Vault 加密内联 Kubeconfig", "value": "local_inline"},
-                        {"label": "Vault 加密 API Server + Bearer Token", "value": "local_token"},
-                    ],
-                },
-                {
-                    "key": "serverId",
-                    "label": "SSH 节点（SSH 模式）",
-                    "type": "select",
-                    "default": server_opts[0]["value"] if server_opts else "",
-                    "options": server_opts or [{"label": "暂无已保存 SSH 服务器", "value": ""}],
-                },
-                {"key": "remoteKubeconfig", "label": "远端/本机 kubeconfig 路径（可选）", "type": "text", "placeholder": "默认使用远端默认或 ~/.kube/config"},
-                {"key": "context", "label": "Kubeconfig Context（可选）", "type": "text", "placeholder": "留空使用 current-context"},
-                {"key": "apiServer", "label": "API Server 地址（Token 模式）", "type": "text", "placeholder": "https://10.0.0.10:6443"},
-                {"key": "bearerToken", "label": "Bearer Token / 内联 Kubeconfig（加密存储）", "type": "textarea", "placeholder": "仅 Vault 模式填写，保存至 Orbit 加密保险箱"},
-                {"key": "insecureSkipTlsVerify", "label": "跳过 TLS 证书校验（仅限内网自签）", "type": "boolean", "default": "false"},
-            ],
+            "fields": fields,
         }
     )
     return blocks
@@ -1254,10 +1552,11 @@ def render_panel(params):
     active_ns = state.get("namespace") or "default"
     detail_title = state.get("detailTitle") or ""
     detail_text = state.get("detailText") or ""
+    add_mode = state.get("addMode") or default_add_mode()
 
     blocks = [tab_bar(active_tab)]
     if active_tab == "clusters" or not clusters:
-        blocks.extend(render_clusters_blocks(clusters, active_id))
+        blocks.extend(render_clusters_blocks(clusters, active_id, add_mode=add_mode))
         return {"title": "Kubernetes", "subtitle": "双模式集群接入与 AI 能力边界底座", "refreshAction": "refresh", "blocks": blocks}
 
     cluster = next((c for c in clusters if c["id"] == active_id), clusters[0])
@@ -1526,6 +1825,14 @@ def handle_panel_action(params):
         set_ui_state(state)
         return {"panel": render_panel(params)}
 
+    if action_id == "switch_add_mode":
+        mode_val = payload.get("mode") or "local_kubeconfig"
+        if mode_val not in ("local_kubeconfig", "ssh_kubectl", "local_inline", "local_token"):
+            mode_val = "local_kubeconfig"
+        state["addMode"] = mode_val
+        set_ui_state(state)
+        return {"panel": render_panel(params)}
+
     if action_id == "switch_context":
         state["clusterId"] = payload.get("clusterId") or state.get("clusterId")
         state["namespace"] = payload.get("namespace") or "default"
@@ -1543,7 +1850,7 @@ def handle_panel_action(params):
         name = (payload.get("name") or "").strip()
         if not name:
             return {"toast": {"level": "error", "message": "请填写集群名称"}, "panel": render_panel(params)}
-        form_mode = payload.get("mode") or "ssh_kubectl"
+        form_mode = payload.get("mode") or state.get("addMode") or default_add_mode()
         cid = f"cls-{uuid.uuid4().hex[:8]}"
         entry = {
             "id": cid,
@@ -1551,7 +1858,11 @@ def handle_panel_action(params):
             "context": (payload.get("context") or "").strip(),
             "knownNamespaces": ["default"],
         }
+        raw_picked = (payload.get("kubeconfigFile") or "").strip()
+        picked_file = raw_picked.splitlines()[0].strip() if raw_picked else ""
         secret_payload = (payload.get("bearerToken") or "").strip()
+        default_ns = ""
+
         if form_mode == "ssh_kubectl":
             sid = (payload.get("serverId") or "").strip()
             if not sid:
@@ -1572,23 +1883,72 @@ def handle_panel_action(params):
                     "remoteKubeconfig": (payload.get("remoteKubeconfig") or "").strip(),
                 }
             )
-        else:
-            auth_mode_map = {
-                "local_kubeconfig": "kubeconfig_path",
-                "local_inline": "inline_kubeconfig",
-                "local_token": "token",
-            }
+        elif form_mode == "local_kubeconfig":
+            raw_kc = picked_file or (payload.get("remoteKubeconfig") or "").strip()
+            expanded = os.path.expanduser(raw_kc or "~/.kube/config")
+            if not os.path.isfile(expanded):
+                return {"toast": {"level": "error", "message": f"未找到本机 Kubeconfig 文件：{expanded}"}, "panel": render_panel(params)}
+            try:
+                with open(expanded, "r", encoding="utf-8") as fh:
+                    parsed = parse_simple_kubeconfig(
+                        fh.read(),
+                        base_dir=os.path.dirname(expanded),
+                        context_name=entry["context"],
+                    )
+                if parsed:
+                    default_ns = parsed.get("defaultNamespace") or ""
+            except Exception as err:
+                return {"toast": {"level": "error", "message": f"解析 Kubeconfig 失败：{err}"}, "panel": render_panel(params)}
             entry.update(
                 {
                     "mode": "local_kube",
-                    "localAuthMode": auth_mode_map.get(form_mode, "kubeconfig_path"),
-                    "kubeconfigPath": (payload.get("remoteKubeconfig") or "").strip(),
-                    "apiServer": (payload.get("apiServer") or "").strip(),
+                    "localAuthMode": "kubeconfig_path",
+                    "kubeconfigPath": raw_kc,
                     "insecureSkipTlsVerify": str(payload.get("insecureSkipTlsVerify")).lower() == "true",
                 }
             )
-            if secret_payload:
-                secret_set(cluster_secret_key(cid), secret_payload)
+        elif form_mode == "local_inline":
+            if picked_file:
+                exp_file = os.path.expanduser(picked_file)
+                try:
+                    with open(exp_file, "r", encoding="utf-8") as fh:
+                        secret_payload = fh.read().strip()
+                except Exception as err:
+                    return {"toast": {"level": "error", "message": f"读取 Kubeconfig 文件失败：{err}"}, "panel": render_panel(params)}
+            if not secret_payload:
+                return {"toast": {"level": "error", "message": "请选择 Kubeconfig 文件或粘贴 YAML 内容"}, "panel": render_panel(params)}
+            try:
+                parsed = parse_simple_kubeconfig(secret_payload, context_name=entry["context"])
+                if not parsed:
+                    return {"toast": {"level": "error", "message": "无法解析 Kubeconfig 中的 server 地址"}, "panel": render_panel(params)}
+                default_ns = parsed.get("defaultNamespace") or ""
+            except Exception as err:
+                return {"toast": {"level": "error", "message": f"解析 Kubeconfig 失败：{err}"}, "panel": render_panel(params)}
+            entry.update(
+                {
+                    "mode": "local_kube",
+                    "localAuthMode": "inline_kubeconfig",
+                    "resolvedApiServer": parsed.get("apiServer") or "",
+                    "resolvedContext": parsed.get("resolvedContext") or "",
+                    "insecureSkipTlsVerify": str(payload.get("insecureSkipTlsVerify")).lower() == "true",
+                }
+            )
+            secret_set(cluster_secret_key(cid), secret_payload)
+        else:
+            api_srv = (payload.get("apiServer") or "").strip().rstrip("/")
+            if not (api_srv.startswith("https://") or api_srv.startswith("http://")):
+                return {"toast": {"level": "error", "message": "请填写有效的 API Server 地址（https:// 或 http://）"}, "panel": render_panel(params)}
+            if not secret_payload:
+                return {"toast": {"level": "error", "message": "请填写 Bearer Token"}, "panel": render_panel(params)}
+            entry.update(
+                {
+                    "mode": "local_kube",
+                    "localAuthMode": "token",
+                    "apiServer": api_srv,
+                    "insecureSkipTlsVerify": str(payload.get("insecureSkipTlsVerify")).lower() == "true",
+                }
+            )
+            secret_set(cluster_secret_key(cid), secret_payload)
 
         toast = {"level": "success", "message": f"已保存集群「{name}」"}
         try:
@@ -1603,7 +1963,7 @@ def handle_panel_action(params):
         clusters.append(entry)
         save_clusters(clusters)
         state["clusterId"] = cid
-        state["namespace"] = entry["knownNamespaces"][0]
+        state["namespace"] = default_ns if default_ns and default_ns in entry["knownNamespaces"] else entry["knownNamespaces"][0]
         set_ui_state(state)
         return {"toast": toast, "panel": render_panel(params)}
 
