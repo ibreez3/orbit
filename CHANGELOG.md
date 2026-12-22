@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [v0.1.17] - 2026-12-22
+
+### Changed
+- **Hierarchical AI Agent Settings Subpages (macOS & Windows)**: Refactored the AI Agent settings panel into a macOS System Settings–style 3-level drill-down layout (Level 1 Overview with compact gateway/security controls and live summary rows → Level 2 Servers Exposure, Read-Only Databases, Plugin Capability Boundaries, Active Sessions & Audit, and MCP/CLI Setup with copy buttons → Level 3 per-target plugin policy editor with sticky save footer), plus capability-driven `supportsScopeAllowlist` / `supportsResourceDenylist` UI gating that hides Kubernetes Namespace and Secret controls for non-K8s plugins such as Docker.
+
+### Fixed
+- **Kubernetes Local Kubeconfig & GUI `kubectl` Resolution**: Resolved multi-context kubeconfig handling, GUI `kubectl` PATH lookup, and cluster configuration form modes (`6f56bc4`).
+
 ## [v0.1.16] - 2026-12-22
 
 ### Added
