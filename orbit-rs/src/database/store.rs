@@ -35,6 +35,24 @@ impl DatabaseStore {
         Ok(connections)
     }
 
+    pub fn transient_connection(
+        db: &Database,
+        id: Option<&str>,
+        input: &DatabaseConnectionInput,
+    ) -> Result<DatabaseConnection> {
+        if let Some(id) = id.filter(|value| !value.trim().is_empty()) {
+            let existing = Self::get_connection(db, id)?;
+            Ok(Self::connection_from_update(existing, String::new(), input))
+        } else {
+            Ok(Self::connection_from_input(
+                String::new(),
+                String::new(),
+                String::new(),
+                input,
+            ))
+        }
+    }
+
     pub fn get_connection(db: &Database, id: &str) -> Result<DatabaseConnection> {
         let conn = db.conn.lock().unwrap();
         let connection = conn.query_row(
@@ -409,5 +427,73 @@ mod tests {
         assert_eq!(updated.password, "secret");
         assert_eq!(updated.sqlite_path, "/tmp/prod.sqlite");
         assert_eq!(updated.ssl_mode, "prefer");
+    }
+
+    #[test]
+    fn transient_connection_merges_existing_password_and_creates_fresh() {
+        let db = test_db();
+        let saved = DatabaseStore::add_connection(
+            &db,
+            &DatabaseConnectionInput {
+                name: "prod mysql".into(),
+                group_name: Some("prod".into()),
+                engine: "mysql".into(),
+                ssh_server_id: None,
+                use_ssh_tunnel: Some(false),
+                host: Some("mysql.internal".into()),
+                port: Some(3306),
+                database_name: Some("app".into()),
+                username: Some("app_user".into()),
+                password: Some("secret".into()),
+                sqlite_path: None,
+                ssl_mode: Some("prefer".into()),
+            },
+        )
+        .expect("add");
+
+        let merged = DatabaseStore::transient_connection(
+            &db,
+            Some(&saved.id),
+            &DatabaseConnectionInput {
+                name: "edited".into(),
+                group_name: None,
+                engine: "mysql".into(),
+                ssh_server_id: None,
+                use_ssh_tunnel: None,
+                host: Some("mysql2.internal".into()),
+                port: Some(3307),
+                database_name: None,
+                username: Some("app_user".into()),
+                password: None,
+                sqlite_path: None,
+                ssl_mode: None,
+            },
+        )
+        .expect("merged");
+        assert_eq!(merged.password, "secret");
+        assert_eq!(merged.host, "mysql2.internal");
+        assert_eq!(merged.port, 3307);
+
+        let fresh = DatabaseStore::transient_connection(
+            &db,
+            None,
+            &DatabaseConnectionInput {
+                name: "new".into(),
+                group_name: None,
+                engine: "postgres".into(),
+                ssh_server_id: None,
+                use_ssh_tunnel: Some(false),
+                host: Some("pg.internal".into()),
+                port: Some(5432),
+                database_name: Some("main".into()),
+                username: Some("pg".into()),
+                password: Some("pg-pass".into()),
+                sqlite_path: None,
+                ssl_mode: Some("prefer".into()),
+            },
+        )
+        .expect("fresh");
+        assert_eq!(fresh.password, "pg-pass");
+        assert_eq!(fresh.engine, "postgres");
     }
 }

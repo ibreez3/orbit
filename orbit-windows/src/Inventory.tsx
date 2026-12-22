@@ -76,6 +76,8 @@ export function ServerDialog({ servers, server, credential, credentialsOnly = fa
   const [org, setOrg] = useState<Organization>({ folders: [], tags: [], tag_links: [] });
   const [selectedTagIds, setSelectedTagIds] = useState<string[]>([]);
   const [newTagName, setNewTagName] = useState('');
+  const [aiExposed, setAiExposed] = useState(false);
+  const [aiBusy, setAiBusy] = useState(false);
   const tagsInitialized = useRef(false);
 
   useEffect(() => {
@@ -89,7 +91,26 @@ export function ServerDialog({ servers, server, credential, credentialsOnly = fa
         setSelectedTagIds(value.tag_links.filter(link => link.server_id === server.id).map(link => link.tag_id));
       }
     }).catch(() => {});
-  }, [credentialsOnly, server]);
+    if (server && !temporary) {
+      void invoke<{ exposed: string[] }>('gateway_snapshot').then(snap => {
+        if (snap?.exposed) setAiExposed(snap.exposed.includes(server.id));
+      }).catch(() => {});
+    }
+  }, [credentialsOnly, server, temporary]);
+
+  async function toggleAiExposure(next: boolean) {
+    if (!server) return;
+    setAiBusy(true);
+    setError('');
+    try {
+      await invoke('gateway_expose', { id: server.id, enabled: next });
+      setAiExposed(next);
+    } catch (err) {
+      setError(message(err));
+    } finally {
+      setAiBusy(false);
+    }
+  }
 
   async function createTag() {
     const trimmed = newTagName.trim();
@@ -175,7 +196,7 @@ export function ServerDialog({ servers, server, credential, credentialsOnly = fa
     setTestBanner(null);
     try {
       const input = buildInput(form);
-      await request('server.test_input', { input });
+      await request('server.test_input', { id: server?.id, input });
       setTestBanner({ ok: true, text: '连接成功' });
     } catch (err) {
       setTestBanner({ ok: false, text: `连接失败：${message(err)}` });
@@ -251,6 +272,15 @@ export function ServerDialog({ servers, server, credential, credentialsOnly = fa
                     </div>
                   </div>
                 </div>
+                {server && !temporary && (
+                  <div className="form-row">
+                    <label htmlFor="srv-ai-exposure">AI 访问</label>
+                    <label className="check" style={{ flex: 1 }}>
+                      <input id="srv-ai-exposure" type="checkbox" disabled={aiBusy} checked={aiExposed} onChange={e => void toggleAiExposure(e.target.checked)} />
+                      允许 AI Agent 使用此服务器
+                    </label>
+                  </div>
+                )}
               </>
             )}
           </div>
@@ -367,6 +397,29 @@ export function ServerDialog({ servers, server, credential, credentialsOnly = fa
           {!credentialsOnly && (
             <button type="button" className="test-conn-btn" disabled={busy || testing} onClick={event => void handleTest(event)}>
               {testing ? '测试中…' : '测试连接'}
+            </button>
+          )}
+          {!credentialsOnly && server && !temporary && (
+            <button
+              type="button"
+              className="danger-btn"
+              disabled={busy || testing}
+              onClick={async () => {
+                if (!window.confirm(`删除服务器“${server.name}”？`)) return;
+                setBusy(true);
+                setError('');
+                try {
+                  await invoke('delete_server', { id: server.id });
+                  created();
+                  close();
+                } catch (err) {
+                  setError(message(err));
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            >
+              删除
             </button>
           )}
           <span className="spacer" />
