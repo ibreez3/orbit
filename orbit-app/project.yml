@@ -116,8 +116,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.orbit.terminal
-        MARKETING_VERSION: "0.1.17"
-        CURRENT_PROJECT_VERSION: "33"
+        MARKETING_VERSION: "0.2.0"
+        CURRENT_PROJECT_VERSION: "34"
         INFOPLIST_FILE: Orbit/Info.plist
         PRODUCT_NAME: Hostwren
         PRODUCT_MODULE_NAME: Orbit

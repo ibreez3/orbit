@@ -2,6 +2,22 @@
 
 ## [Unreleased]
 
+## [v0.2.0] - 2026-12-29
+
+### Added
+- **Testing Workbench Plugin (`com.orbit.testing` v0.1.0) & OPP v1.1 (`daemon` + `webview`)**: Added cross-platform API debugging and infinite-canvas DAG functional testing workbench (`plugins/com.orbit.testing`, Rust `orbit-testing-engine` + React/ReactFlow Web UI) backed by native `PluginWorkspaceTabView` on macOS and Tauri `orbit-plugin:` WebView protocol on Windows.
+- **Seven-Layer Correctness Assurance System (L1–L7)**: Added read-only static contract checker (`scripts/check_contracts.py`), unified fast/full runner (`scripts/check.py`, `Makefile` `check-fast`/`check`/`install-hooks`, optional `.githooks/pre-push`), zero-dependency L4 invariant/property test suite (`orbit-rs/tests/model_invariants_tests.rs`), expanded CI (`clippy::correctness`, `ORBIT_CHECK_CBINDGEN=1`, `--tests`, Windows `--bins`, conditional `Testing Plugin Checks`), and single-source rule index (`.agents/references/quality-rules.md`).
+- **Unified Release Pipeline & Website Assets**: Consolidated release workflows into `.github/workflows/release.yml` with `scripts/release_preflight.py` and added `website/` assets.
+
+### Changed
+- **Hostwren Product Branding**: Unified macOS, Windows, docs, and official plugins under the **Hostwren** brand while keeping historical Bundle IDs (`com.orbit.terminal` / `com.orbit.terminal.windows`), CLI/MCP binaries, local data paths, and release artifact naming for upgrade compatibility.
+- **Default Secret-Stripped Config Export on macOS**: Aligned macOS config export with Windows to exclude credentials by default with an opt-in checkbox (`orbit_export_config_with_options`).
+
+### Fixed
+- **Credential Redaction & Vault Integrity**: Centralized secret stripping in `redact::CREDENTIAL_JSON_FIELDS` / `strip_secret_fields` (closing `proxy_password` export leak), expanded `has_encrypted_vault_data` to scan `proxy_password` and `plugin_secrets`, and switched `:memory:` databases to ephemeral in-memory keys.
+- **Plugin Security Boundaries**: Replaced line-scanning manifest checks in `plugins/policy.rs` with strict multi-document YAML & duplicate-key-rejecting JSON parsing (blocking flow/escape/CR/tab/case-shadow bypasses), blocked Hostwren data directories and sensitive key paths (including symlinks) in `host.sftp.upload`, and sandboxed Windows `open_local_path` to `plugins/.data` with `\\?\` prefix stripping for `explorer.exe`.
+- **Shutdown, Migrations & Sync Convergence**: Moved `SshManager` shutdown and `port_forwards` cleanup outside mutex locks, made SQLite `ALTER TABLE` migrations fail-closed on non-duplicate errors, and added `server_tag_links` tombstones with RFC3339 UTC timestamp normalization in `sync/merge.rs`.
+
 ## [v0.1.17] - 2026-12-22
 
 ### Changed

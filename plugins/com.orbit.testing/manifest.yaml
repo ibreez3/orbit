@@ -2,7 +2,7 @@ apiVersion: orbit.plugin/v1.1
 id: com.orbit.testing
 name: 接口与功能测试工作台
 version: 0.1.0
-minOrbitVersion: 0.1.17
+minOrbitVersion: 0.2.0
 author: Hostwren Official
 description: 支持 SSH 隧道内网直达的原子 API 调试与无限画布功能编排工作台（并行准备容器、全局上下文跨级取值、条件门禁、原生定时轮询与断点续跑）
 homepage: https://github.com/ibreez3/orbit
