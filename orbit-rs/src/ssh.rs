@@ -201,6 +201,26 @@ impl DisconnectWork {
     }
 }
 
+pub struct ShutdownWork {
+    reader_handles: Vec<std::thread::JoinHandle<()>>,
+    close_guards: Vec<transport::SessionGuard>,
+    evicted_idle: Vec<IdleSession>,
+}
+
+impl ShutdownWork {
+    pub fn finish(mut self) {
+        for handle in self.reader_handles.drain(..) {
+            let _ = handle.join();
+        }
+        for guard in self.close_guards.drain(..) {
+            guard.session.set_blocking(true);
+            let _ = guard.session.disconnect(None, "bye", None);
+        }
+        close_idle_sessions(self.evicted_idle);
+        info!("SSH 连接池已关闭");
+    }
+}
+
 pub(crate) struct IdleSession {
     guard: transport::SessionGuard,
     session_lock: Arc<Mutex<()>>,
@@ -686,24 +706,36 @@ impl SshManager {
         Ok(())
     }
 
-    pub fn shutdown(&mut self) {
-        for (_, sessions) in self.idle_pool.drain() {
-            for idle in sessions {
-                let _ = idle.guard.session.set_blocking(true);
-                let _ = idle.guard.session.disconnect(None, "bye", None);
-            }
+    pub fn take_shutdown_work(&mut self) -> ShutdownWork {
+        for (_, running) in self.port_forwards.drain() {
+            running.store(false, Ordering::SeqCst);
         }
+        self.channel_to_session.clear();
+        let evicted_idle: Vec<IdleSession> = self
+            .idle_pool
+            .drain()
+            .flat_map(|(_, sessions)| sessions)
+            .collect();
+        let mut reader_handles = Vec::new();
+        let mut close_guards = Vec::new();
         for (_, mut shared) in self.sessions.drain() {
             for (_, mut ch) in shared.channels.drain() {
-                ch.running.store(false, Ordering::Relaxed);
+                ch.running.store(false, Ordering::Release);
                 if let Some(h) = ch.reader_handle.take() {
-                    let _ = h.join();
+                    reader_handles.push(h);
                 }
             }
-            let _ = shared.guard.session.set_blocking(true);
-            let _ = shared.guard.session.disconnect(None, "bye", None);
+            close_guards.push(shared.guard);
         }
-        info!("SSH 连接池已关闭");
+        ShutdownWork {
+            reader_handles,
+            close_guards,
+            evicted_idle,
+        }
+    }
+
+    pub fn shutdown(&mut self) {
+        self.take_shutdown_work().finish();
     }
 
     pub fn exec_command(
@@ -919,5 +951,37 @@ mod tests {
         assert_eq!(buckets.get("srv-a").map(Vec::len), Some(1));
         assert_eq!(buckets.get("srv-b").map(Vec::len), Some(1));
         assert_eq!(buckets.get("srv-c").map(Vec::len), Some(1));
+    }
+
+    #[test]
+    fn take_shutdown_work_stops_port_forwards_clears_index_and_joins_outside_manager_lock() {
+        let mgr = Arc::new(Mutex::new(SshManager::new()));
+        let pf_flag = Arc::new(AtomicBool::new(true));
+        {
+            let mut guard = mgr.lock().unwrap();
+            guard.register_port_forward("pf-1", pf_flag.clone());
+            guard
+                .channel_to_session
+                .insert("orphan-ch".into(), "orphan-sess".into());
+        }
+
+        // Simulate a reader thread that needs to touch SshManager mutex on shutdown;
+        // joining outside the manager lock avoids ABBA deadlock.
+        let mgr_for_worker = mgr.clone();
+        let worker_done = Arc::new(AtomicBool::new(false));
+        let worker_done_clone = worker_done.clone();
+        let handle = std::thread::spawn(move || {
+            let _guard = mgr_for_worker.lock().unwrap();
+            worker_done_clone.store(true, Ordering::Release);
+        });
+
+        let mut work = mgr.lock().unwrap().take_shutdown_work();
+        work.reader_handles.push(handle);
+        assert!(!pf_flag.load(Ordering::SeqCst));
+        assert!(mgr.lock().unwrap().channel_to_session.is_empty());
+        assert!(mgr.lock().unwrap().port_forwards.is_empty());
+
+        work.finish();
+        assert!(worker_done.load(Ordering::Acquire));
     }
 }

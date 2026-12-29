@@ -43,6 +43,7 @@ fn sample_server(name: &str, host: &str, pw: &str) -> ServerInput {
         credential_group_id: None,
         jump_server_id: None,
         folder_id: None,
+        ..Default::default()
     }
 }
 

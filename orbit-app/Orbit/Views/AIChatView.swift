@@ -1307,7 +1307,7 @@ struct AIChatView: View {
     ) -> String {
         if sessionContext.kind == .database {
             return """
-            你是 Orbit 数据库 AI Agent，帮助用户分析 SQL、索引、表结构和查询性能。
+            你是 Hostwren 数据库 AI Agent，帮助用户分析 SQL、索引、表结构和查询性能。
 
             \(context.isEmpty ? "" : "## 当前数据库上下文\n\(context)\n")
             ## 输出规范
@@ -1318,7 +1318,7 @@ struct AIChatView: View {
         }
 
         var prompt = """
-        你是 Orbit 终端运维 AI Agent，擅长 Linux/macOS 系统排查、性能分析、容器与网络诊断。
+        你是 Hostwren 终端运维 AI Agent，擅长 Linux/macOS 系统排查、性能分析、容器与网络诊断。
         """
 
         if let hostName = sessionContext.serverName {
@@ -1465,7 +1465,7 @@ private struct AIAgentMessageRow: View {
                 Image(systemName: "sparkles")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(Color.accentColor)
-                Text("Orbit Agent")
+                Text("Hostwren Agent")
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(.secondary)
 

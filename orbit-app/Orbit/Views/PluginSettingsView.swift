@@ -238,7 +238,7 @@ struct PluginSettingsPane: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text("从本地目录或压缩包导入（开发调试）")
                     .font(.system(size: 13, weight: .semibold))
-                Text("选择包含 manifest.yaml 的本地插件文件夹，或已打包的 .tar.gz / .zip 插件包，直接导入到 Orbit 插件目录。")
+                Text("选择包含 manifest.yaml 的本地插件文件夹，或已打包的 .tar.gz / .zip 插件包，直接导入到 Hostwren 插件目录。")
                     .font(.system(size: 11.5))
                     .foregroundStyle(.secondary)
                 HStack(spacing: 8) {

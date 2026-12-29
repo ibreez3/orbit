@@ -23,6 +23,57 @@ final class AgentGatewayTests: XCTestCase {
         XCTAssertFalse(gateway.isRunning)
     }
 
+    func testRestartRebindsSocketAndRevokesSessions() async throws {
+        let socketPath = "/tmp/hw-gw-\(UUID().uuidString.prefix(8)).sock"
+        let gateway = AgentGateway(
+            execService: FakeExecService(servers: []),
+            approval: FakeApprover(result: true),
+            sessions: AgentSessionStore(),
+            audit: FakeAudit(),
+            approvalWait: 5,
+            socketPath: socketPath,
+            shellManager: FakeShellManager()
+        )
+        try gateway.start()
+        defer { gateway.stop() }
+        _ = try await approveSession(gateway)
+        XCTAssertFalse(gateway.activeSessions.isEmpty)
+
+        try gateway.restart()
+        XCTAssertTrue(gateway.isRunning)
+        XCTAssertTrue(gateway.isSocketHealthy)
+        XCTAssertTrue(gateway.activeSessions.isEmpty)
+
+        let client = AgentSocketClient(socketPath: socketPath)
+        try client.connect(timeout: 2)
+        defer { client.close() }
+        let response = try client.send(AgentRequest(id: "gw-ping", op: .ping), timeout: 2)
+        XCTAssertTrue(response.ok)
+    }
+
+    func testShouldAutoStartSkipsUnitTestHostWithoutSupportDirOverride() {
+        XCTAssertFalse(AgentGateway.shouldAutoStart(environment: [:], enabled: false))
+        XCTAssertTrue(AgentGateway.shouldAutoStart(environment: [:], enabled: true))
+        XCTAssertFalse(AgentGateway.shouldAutoStart(
+            environment: ["XCTestConfigurationFilePath": "/tmp/test.xctestconfiguration"],
+            enabled: true
+        ))
+        XCTAssertTrue(AgentGateway.shouldAutoStart(
+            environment: [
+                "XCTestConfigurationFilePath": "/tmp/test.xctestconfiguration",
+                "HOSTWREN_AGENT_SUPPORT_DIR": "/tmp/hw-agent-test"
+            ],
+            enabled: true
+        ))
+        XCTAssertTrue(AgentGateway.shouldAutoStart(
+            environment: [
+                "XCTestConfigurationFilePath": "/tmp/test.xctestconfiguration",
+                "ORBIT_AGENT_SUPPORT_DIR": "/tmp/orbit-agent-test"
+            ],
+            enabled: true
+        ))
+    }
+
     func testDatabaseGrantIsIndependentAndRevocationAppliesToAdmittedSession() async throws {
         let gateway = makeGateway(approver: FakeApprover(result: true))
         let session = try await approveSession(gateway)

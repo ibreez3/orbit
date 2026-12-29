@@ -255,6 +255,26 @@ export function Agent({ servers, visible, close }: { servers: Server[]; visible:
   };
 
   const run = async (command: string, args: Record<string, unknown>) => { setBusy(true); setError(''); try { await invoke(command, args); await refresh(); } catch (error) { setError(message(error)); } finally { setBusy(false); } };
+  const restartGateway = async () => {
+    if (snapshot.sessions.length > 0 && !window.confirm(`重启会重新绑定本机 Agent 管道，并断开当前 ${snapshot.sessions.length} 个已授权 AI 会话与进行中的作业（不会影响已打开的终端标签页）。确认重启？`)) {
+      return;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      await invoke('gateway_enable', { enabled: false });
+      await invoke('gateway_enable', { enabled: true });
+    } catch (err) {
+      setError(message(err));
+    } finally {
+      try {
+        await refresh();
+      } catch (err) {
+        setError(prev => prev || message(err));
+      }
+      setBusy(false);
+    }
+  };
   const approval = snapshot.approvals[0];
   const approvalTitle = approval?.kind === 'admission'
     ? '允许客户端连接？'
@@ -298,10 +318,13 @@ export function Agent({ servers, visible, close }: { servers: Server[]; visible:
 
             <div className="agent-status-card">
               <div className="toolbar agent-status-head">
-                <span className={`agent-pill ${snapshot.enabled ? 'is-ok' : 'is-muted'}`}>
-                  {snapshot.enabled ? '运行中' : '已停止'}
-                </span>
-                <small className="muted">Windows 本机命名管道 · 凭据仅保留在 Hostwren</small>
+                <div className="toolbar">
+                  <span className={`agent-pill ${snapshot.enabled ? 'is-ok' : 'is-muted'}`}>
+                    {snapshot.enabled ? '运行中' : '已停止'}
+                  </span>
+                  <small className="muted">Windows 本机命名管道 · 凭据仅保留在 Hostwren</small>
+                </div>
+                <button type="button" disabled={busy || !snapshot.enabled} onClick={() => void restartGateway()}>重启网关</button>
               </div>
               <label className="toolbar">
                 <input type="checkbox" disabled={busy} checked={snapshot.enabled} onChange={event => void run('gateway_enable', { enabled: event.target.checked })} />

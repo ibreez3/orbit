@@ -114,6 +114,7 @@ struct PluginRuntimeSpec: Codable, Equatable {
     let command: String?
     let args: [String]
     let timeoutMs: UInt64
+    let lifecycle: String?
 }
 
 struct PluginConfigOption: Codable, Equatable, Hashable {
@@ -179,6 +180,11 @@ struct PluginPanelContribution: Codable, Identifiable, Equatable {
     let icon: String
     let location: String
     let scope: String
+    let renderer: String?
+    let entry: String?
+
+    var isWorkspaceTab: Bool { location == "workspace_tab" }
+    var isWebView: Bool { renderer == "webview" }
 }
 
 struct PluginCommandContribution: Codable, Identifiable, Equatable {

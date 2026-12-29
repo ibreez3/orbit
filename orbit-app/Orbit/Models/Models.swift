@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import AppKit
 
 struct Server: Codable, Identifiable {
     let id: String
@@ -324,6 +325,7 @@ enum TabType: String, CaseIterable {
     case sftp
     case monitor
     case database
+    case plugin
 }
 
 // MARK: - Database
@@ -586,6 +588,9 @@ struct TabItem: Identifiable {
     var focusedChannelId: String?
     var initialCommand: String?
     var sessionGeneration: Int
+    var pluginId: String?
+    var pluginPanelId: String?
+    var pluginIcon: String?
 
     init(
         id: String,
@@ -600,7 +605,10 @@ struct TabItem: Identifiable {
         paneTitles: [String: String] = [:],
         focusedChannelId: String? = nil,
         initialCommand: String? = nil,
-        sessionGeneration: Int = 0
+        sessionGeneration: Int = 0,
+        pluginId: String? = nil,
+        pluginPanelId: String? = nil,
+        pluginIcon: String? = nil
     ) {
         self.id = id
         self.type = type
@@ -613,6 +621,9 @@ struct TabItem: Identifiable {
         self.focusedChannelId = focusedChannelId
         self.initialCommand = initialCommand
         self.sessionGeneration = sessionGeneration
+        self.pluginId = pluginId
+        self.pluginPanelId = pluginPanelId
+        self.pluginIcon = pluginIcon
 
         if let connectionTarget {
             self.connectionTarget = connectionTarget
@@ -875,9 +886,8 @@ struct KeywordHighlight: Codable, Identifiable, Equatable {
     var colorHex: String
     var enabled: Bool
 
-    static func == (lhs: KeywordHighlight, rhs: KeywordHighlight) -> Bool {
-        lhs.id == rhs.id
-    }
+    static let pluginIDPrefix = "plugin:"
+    static let legacyDefaultIDs: Set<String> = ["err", "warn", "fail", "success", "fatal", "panic"]
 
     static let defaults: [KeywordHighlight] = [
         KeywordHighlight(id: "err", pattern: "ERROR", colorHex: "#FF4444", enabled: true),
@@ -886,7 +896,76 @@ struct KeywordHighlight: Codable, Identifiable, Equatable {
         KeywordHighlight(id: "success", pattern: "success(ful(ly)?)?", colorHex: "#44DD44", enabled: true),
         KeywordHighlight(id: "fatal", pattern: "FATAL", colorHex: "#FF0044", enabled: true),
         KeywordHighlight(id: "panic", pattern: "panic", colorHex: "#FF0044", enabled: true),
+        KeywordHighlight(id: "critical", pattern: #"\b(CRITICAL|EMERG|ALERT)\b"#, colorHex: "#FF0044", enabled: true),
+        KeywordHighlight(id: "exception", pattern: #"Exception\b|\bTraceback\b"#, colorHex: "#FF5555", enabled: true),
+        KeywordHighlight(id: "denied", pattern: #"\b(denied|refused|unauthorized|forbidden)\b"#, colorHex: "#FF6B6B", enabled: true),
+        KeywordHighlight(id: "timeout", pattern: #"\b(timeout|timed out|unreachable)\b"#, colorHex: "#FF9F0A", enabled: true),
+        KeywordHighlight(id: "notfound", pattern: #"\b(not found|no such file)\b"#, colorHex: "#FF9F0A", enabled: true),
+        KeywordHighlight(id: "info", pattern: #"\bINFO\b"#, colorHex: "#38BDF8", enabled: true),
+        KeywordHighlight(id: "debug", pattern: #"\b(DEBUG|TRACE)\b"#, colorHex: "#A78BFA", enabled: true),
+        KeywordHighlight(id: "ok", pattern: #"\b(OK|PASSED|CONNECTED|ONLINE)\b"#, colorHex: "#32D74B", enabled: true),
+        KeywordHighlight(id: "ipv4", pattern: #"\b(?:\d{1,3}\.){3}\d{1,3}\b"#, colorHex: "#22D3EE", enabled: true),
     ]
+
+    static let defaultIDs: Set<String> = Set(defaults.map(\.id))
+    static let presetColorHexes: [String] = [
+        "#FF4444", "#FF0044", "#FF9F0A", "#FFD60A",
+        "#32D74B", "#22D3EE", "#38BDF8", "#A78BFA",
+    ]
+
+    var isPluginRule: Bool { id.hasPrefix(Self.pluginIDPrefix) }
+    var isBuiltInRule: Bool { Self.defaultIDs.contains(id) }
+    var isCustomRule: Bool { !isPluginRule && !isBuiltInRule }
+
+    static func validatePattern(_ rawPattern: String) -> String? {
+        let trimmed = rawPattern.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return "请输入关键词或正则表达式"
+        }
+        guard let regex = try? NSRegularExpression(pattern: trimmed, options: [.caseInsensitive]) else {
+            return "正则表达式语法无效"
+        }
+        if regex.firstMatch(in: "", options: [], range: NSRange(location: 0, length: 0)) != nil {
+            return "正则表达式不能匹配空字符串（例如多余的 | 或 .*）"
+        }
+        return nil
+    }
+
+    static func normalizedHex(_ rawHex: String, fallback: String = "#FF4444") -> String {
+        var hex = rawHex.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
+        if hex.count == 3 {
+            hex = hex.map { "\($0)\($0)" }.joined()
+        }
+        guard hex.count == 6, UInt32(hex, radix: 16) != nil else {
+            return fallback
+        }
+        return "#\(hex.uppercased())"
+    }
+
+    static func mergeNewDefaults(
+        into saved: [KeywordHighlight],
+        seededIDs: Set<String>?
+    ) -> (highlights: [KeywordHighlight], seededIDs: Set<String>, didChangeHighlights: Bool) {
+        var knownSeeded = seededIDs ?? legacyDefaultIDs
+        let existingIDs = Set(saved.map(\.id))
+        let existingNonPluginPatterns = Set(saved.filter { !$0.isPluginRule }.map { $0.pattern.lowercased() })
+        let missing = defaults.filter {
+            !knownSeeded.contains($0.id)
+                && !existingIDs.contains($0.id)
+                && !existingNonPluginPatterns.contains($0.pattern.lowercased())
+        }
+        knownSeeded.formUnion(defaultIDs)
+        guard !missing.isEmpty else {
+            return (saved, knownSeeded, false)
+        }
+        var merged = saved
+        if let firstPluginIndex = merged.firstIndex(where: \.isPluginRule) {
+            merged.insert(contentsOf: missing, at: firstPluginIndex)
+        } else {
+            merged.append(contentsOf: missing)
+        }
+        return (merged, knownSeeded, true)
+    }
 }
 
 // MARK: - AI Configuration
@@ -1158,5 +1237,13 @@ extension Color {
             blue: Double(rgb & 0xFF) / 255.0,
             opacity: Double((rgb >> 24) & 0xFF) / 255.0
         )
+    }
+
+    var hexRGBString: String? {
+        guard let nsColor = NSColor(self).usingColorSpace(.sRGB) else { return nil }
+        let r = Int((min(1, max(0, nsColor.redComponent)) * 255).rounded())
+        let g = Int((min(1, max(0, nsColor.greenComponent)) * 255).rounded())
+        let b = Int((min(1, max(0, nsColor.blueComponent)) * 255).rounded())
+        return String(format: "#%02X%02X%02X", r, g, b)
     }
 }

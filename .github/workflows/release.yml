@@ -191,7 +191,7 @@ jobs:
             echo "::error::Create the GitHub release with notes before dispatching a stable release"
             exit 1
           else
-            printf 'Orbit macOS preview release.\n' > "$NOTES"
+            printf 'Hostwren macOS preview release.\n' > "$NOTES"
           fi
           if [ -z "$(tr -d '[:space:]' < "$NOTES")" ]; then
             echo "::error::Release notes are empty"
@@ -207,7 +207,7 @@ jobs:
         working-directory: orbit-app
         run: xcodegen generate
 
-      - name: Build Orbit.app
+      - name: Build Hostwren.app
         shell: bash
         working-directory: orbit-app
         run: |
@@ -227,17 +227,17 @@ jobs:
       # - name: Sign with Developer ID
       #   shell: bash
       #   run: |
-      #     APP_PATH="$DERIVED_DATA/Build/Products/Release/Orbit.app"
+      #     APP_PATH="$DERIVED_DATA/Build/Products/Release/Hostwren.app"
       #     codesign --deep --force --options runtime \
       #       --sign "Developer ID Application: Your Name (TEAMID)" \
       #       --entitlements orbit-app/Orbit/Orbit.entitlements \
       #       "$APP_PATH"
 
-      - name: Verify Orbit.app
+      - name: Verify Hostwren.app
         shell: bash
         run: |
           set -euo pipefail
-          APP_PATH="$DERIVED_DATA/Build/Products/Release/Orbit.app"
+          APP_PATH="$DERIVED_DATA/Build/Products/Release/Hostwren.app"
           bash ./scripts/verify-app.sh "$APP_PATH"
           /usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "$APP_PATH/Contents/Info.plist"
           /usr/libexec/PlistBuddy -c "Print CFBundleVersion" "$APP_PATH/Contents/Info.plist"
@@ -247,7 +247,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          APP_PATH="$DERIVED_DATA/Build/Products/Release/Orbit.app"
+          APP_PATH="$DERIVED_DATA/Build/Products/Release/Hostwren.app"
           DMG_PATH="$PWD/release/${{ needs.preflight.outputs.macos_asset }}"
           DMG_ROOT="$(mktemp -d /tmp/orbit-dmg-root.XXXXXX)"
           trap 'rm -rf "$DMG_ROOT"' EXIT
@@ -327,9 +327,9 @@ jobs:
             fi
             gh release create "$TAG" \
               --repo "$GITHUB_REPOSITORY" \
-              --title "Orbit $TAG" \
+              --title "Hostwren $TAG" \
               --latest \
-              --notes "Orbit macOS preview release."
+              --notes "Hostwren macOS preview release."
           fi
           gh release upload "$TAG" "${{ steps.dmg.outputs.path }}" --repo "$GITHUB_REPOSITORY" --clobber
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json tagName,isPrerelease,assets
@@ -343,7 +343,7 @@ jobs:
           VERSION="${{ needs.preflight.outputs.macos_version }}"
           ASSET="${{ needs.preflight.outputs.macos_asset }}"
           URL="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$ASSET"
-          APP_PATH="$DERIVED_DATA/Build/Products/Release/Orbit.app"
+          APP_PATH="$DERIVED_DATA/Build/Products/Release/Hostwren.app"
           BUILD_VERSION="$(/usr/libexec/PlistBuddy -c "Print CFBundleVersion" "$APP_PATH/Contents/Info.plist")"
           SIGN_UPDATE="${{ steps.sparkle.outputs.sign_update }}"
           SPARKLE_SIGNATURE="${{ steps.sparkle.outputs.signature }}"
@@ -392,7 +392,7 @@ jobs:
 
           TAG="${{ needs.preflight.outputs.macos_tag }}"
           VERSION="${{ needs.preflight.outputs.macos_version }}"
-          APP_PATH="$DERIVED_DATA/Build/Products/Release/Orbit.app"
+          APP_PATH="$DERIVED_DATA/Build/Products/Release/Hostwren.app"
           BUILD_VERSION="$(/usr/libexec/PlistBuddy -c "Print CFBundleVersion" "$APP_PATH/Contents/Info.plist")"
           python3 "$RUNNER_TEMP/orbit-appcast-tools/update-appcast.py" --verify "$APPCAST_PATH" \
             --tag "$TAG" --version "$VERSION" --build "$BUILD_VERSION" --require-signature $PREVIEW_FLAG
@@ -478,7 +478,7 @@ jobs:
             gh release view $env:RELEASE_TAG --repo $env:GITHUB_REPOSITORY --json body --jq .body | Set-Content release/notes.md -Encoding utf8
             if ($LASTEXITCODE -ne 0) {
               if ($env:STABLE -eq 'true') { throw 'Could not read release notes' }
-              Set-Content release/notes.md 'Orbit Windows preview release.' -Encoding utf8
+              Set-Content release/notes.md 'Hostwren Windows preview release.' -Encoding utf8
             }
           }
           python scripts/windows-update-manifest.py --version $env:RELEASE_VERSION --url "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$env:RELEASE_TAG/$name" --signature "release/$name.sig" --notes release/notes.md --output release/windows-update.json

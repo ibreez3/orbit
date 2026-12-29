@@ -16,7 +16,7 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "B87EF018B641D85E34ED2D32"
-               BuildableName = "Orbit.app"
+               BuildableName = "Hostwren.app"
                BlueprintName = "Orbit"
                ReferencedContainer = "container:Orbit.xcodeproj">
             </BuildableReference>
@@ -75,7 +75,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "B87EF018B641D85E34ED2D32"
-            BuildableName = "Orbit.app"
+            BuildableName = "Hostwren.app"
             BlueprintName = "Orbit"
             ReferencedContainer = "container:Orbit.xcodeproj">
          </BuildableReference>
@@ -111,7 +111,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "B87EF018B641D85E34ED2D32"
-            BuildableName = "Orbit.app"
+            BuildableName = "Hostwren.app"
             BlueprintName = "Orbit"
             ReferencedContainer = "container:Orbit.xcodeproj">
          </BuildableReference>
@@ -130,7 +130,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "B87EF018B641D85E34ED2D32"
-            BuildableName = "Orbit.app"
+            BuildableName = "Hostwren.app"
             BlueprintName = "Orbit"
             ReferencedContainer = "container:Orbit.xcodeproj">
          </BuildableReference>

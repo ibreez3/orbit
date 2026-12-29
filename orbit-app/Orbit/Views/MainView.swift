@@ -197,41 +197,28 @@ struct MainView: View {
     }
 
     private var unifiedTopBar: some View {
-        let leadingColumnWidth: CGFloat = uiState.assetTreeCollapsed
-            ? (isWindowFullScreen ? 44 : 114)
-            : (sidebarDisplayWidth + 6)
+        let showLeadingColumn = !uiState.assetTreeCollapsed || isWindowFullScreen
+        let leadingColumnWidth: CGFloat = uiState.assetTreeCollapsed ? 48 : sidebarDisplayWidth
 
         return HStack(spacing: 0) {
-            HStack(spacing: 0) {
+            if showLeadingColumn {
                 WindowDragArea()
-                    .frame(width: isWindowFullScreen ? 8 : 74)
-                WindowDragArea()
-                    .frame(maxWidth: .infinity)
-                Button {
-                    uiState.assetTreeCollapsed.toggle()
-                    appState.saveAssetTreePresentation()
-                } label: {
-                    Image(systemName: uiState.assetTreeCollapsed ? "sidebar.right" : "sidebar.left")
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 26, height: 26)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help(uiState.assetTreeCollapsed ? "展开资产栏" : "折叠资产栏")
-                .accessibilityLabel(uiState.assetTreeCollapsed ? "展开资产栏" : "折叠资产栏")
-                .padding(.trailing, 8)
-            }
-            .frame(width: leadingColumnWidth, height: 38)
-            .background(themeChrome.sidebarBg)
-            .overlay(alignment: .bottom) {
-                Divider()
-            }
+                    .frame(width: leadingColumnWidth, height: 38)
+                    .background(themeChrome.sidebarBg)
+                    .overlay(alignment: .bottom) {
+                        Divider()
+                    }
 
-            Divider()
-                .frame(height: 38)
+                Divider()
+                    .frame(height: 38)
+            }
 
             HStack(spacing: 6) {
+                if uiState.assetTreeCollapsed && !isWindowFullScreen {
+                    WindowDragArea()
+                        .frame(width: 78, height: 38)
+                }
+
                 TabBarView(appState: appState)
                     .layoutPriority(1)
 
@@ -275,14 +262,18 @@ struct MainView: View {
 
     private var workspaceLayout: some View {
         HStack(spacing: 0) {
-            AssetTreeView(appState: appState)
-                .frame(width: sidebarDisplayWidth)
+            HStack(spacing: 0) {
+                AssetTreeView(appState: appState)
+                    .frame(width: sidebarDisplayWidth)
+                    .clipped()
 
-            if !uiState.assetTreeCollapsed {
-                resizeHandle
+                Divider()
             }
-
-            Divider()
+            .overlay(alignment: .trailing) {
+                if !uiState.assetTreeCollapsed {
+                    resizeHandle
+                }
+            }
 
             VStack(spacing: 0) {
                 ZStack(alignment: .topTrailing) {
@@ -441,11 +432,23 @@ struct MainView: View {
                         .zIndex(isActive ? 1 : 0)
                 }
 
+                ForEach(tabState.tabs.filter { $0.type == .plugin }) { tab in
+                    let isActive = tab.id == tabState.activeTabId
+                    PluginWorkspaceTabView(tab: tab, isActive: isActive, appState: appState)
+                        .id(tab.id)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .opacity(isActive ? 1 : 0)
+                        .allowsHitTesting(isActive)
+                        .accessibilityHidden(!isActive)
+                        .zIndex(isActive ? 2 : 0)
+                }
+
                 if let activeTab = tabState.tabs.first(where: { $0.id == tabState.activeTabId }),
-                   activeTab.type != .terminal {
+                   activeTab.type != .terminal,
+                   activeTab.type != .plugin {
                     tabContent(activeTab)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .zIndex(2)
+                        .zIndex(3)
                 }
             }
             .background {
@@ -548,6 +551,9 @@ struct MainView: View {
                 .id(tab.id)
         case .database:
             DatabaseView(tab: tab, appState: appState)
+                .id(tab.id)
+        case .plugin:
+            PluginWorkspaceTabView(tab: tab, isActive: isActive, appState: appState)
                 .id(tab.id)
         }
     }
@@ -696,7 +702,7 @@ struct MainView: View {
             audit: AgentAuditStore.shared
         )
         let enabled = UserDefaults.standard.object(forKey: "agentGatewayEnabled") as? Bool ?? true
-        if enabled {
+        if AgentGateway.shouldAutoStart(enabled: enabled) {
             do {
                 try AgentGateway.shared.start()
             } catch {

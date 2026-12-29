@@ -2,6 +2,20 @@ import XCTest
 @testable import AgentKit
 
 final class AgentMCPTests: XCTestCase {
+    func testInitializeAdvertisesHostwrenServerInfo() {
+        let core = MCPBridgeCore(client: FakeGatewayClient())
+        let response = core.handle(MCPRequest(
+            jsonrpc: "2.0",
+            id: .string("init"),
+            method: "initialize",
+            params: nil
+        ))
+        XCTAssertEqual(
+            response?.result?.objectValue?["serverInfo"]?.objectValue?["name"],
+            .string("hostwren")
+        )
+    }
+
     func testToolsListContainsOnlyGenericReadTools() {
         let core = MCPBridgeCore(client: FakeGatewayClient())
         let response = core.handle(MCPRequest(

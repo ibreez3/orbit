@@ -7,9 +7,8 @@ pub(crate) fn export(app: &OrbitApp, path: &str, include_secrets: bool) -> Resul
     let mut servers = serde_json::to_value(app.db.list_servers()?)?;
     let mut groups = serde_json::to_value(app.db.list_credential_groups()?)?;
     if !include_secrets {
-        for array in [&mut servers, &mut groups] {
-            if let Some(items) = array.as_array_mut() { for item in items { if let Some(object) = item.as_object_mut() { for key in ["password", "private_key", "key_passphrase"] { object.remove(key); } } } }
-        }
+        crate::redact::strip_secret_fields(&mut servers);
+        crate::redact::strip_secret_fields(&mut groups);
     }
     let value = json!({"servers":servers,"credential_groups":groups,"organization":app.db.server_organization()?,"exported_at":chrono::Utc::now().to_rfc3339()});
     let destination = std::path::Path::new(path);
@@ -98,4 +97,94 @@ pub(crate) fn import(app: &OrbitApp, path: &str, overwrite: bool) -> Result<usiz
     })();
     result.with_context(|| format!("导入未全部完成，已处理 {} 项服务器/凭据组", count))?;
     Ok(count)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn export_without_secrets_strips_all_credentials_including_proxy_password() {
+        let app = OrbitApp::new(":memory:").unwrap();
+        let server_input: ServerInput = serde_json::from_value(json!({
+            "name": "prod-proxy",
+            "host": "192.0.2.10",
+            "port": 22,
+            "username": "ops",
+            "password": "ssh-secret-password",
+            "private_key": "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----",
+            "key_passphrase": "key-secret-passphrase",
+            "proxy_type": "socks5",
+            "proxy_host": "192.0.2.1",
+            "proxy_port": 1080,
+            "proxy_username": "proxy-user",
+            "proxy_password": "proxy-secret-password"
+        }))
+        .unwrap();
+        app.db.add_server(&server_input).unwrap();
+
+        let cg_input: CredentialGroupInput = serde_json::from_value(json!({
+            "name": "corp-cg",
+            "username": "ops",
+            "password": "cg-secret-password",
+            "private_key": "cg-private-key",
+            "key_passphrase": "cg-passphrase"
+        }))
+        .unwrap();
+        app.db.add_credential_group(&cg_input).unwrap();
+
+        let tmp = std::env::temp_dir().join(format!("orbit-export-{}.json", uuid::Uuid::new_v4()));
+        export(&app, tmp.to_str().unwrap(), false).unwrap();
+        let raw = std::fs::read_to_string(&tmp).unwrap();
+        let _ = std::fs::remove_file(&tmp);
+
+        let parsed: Value = serde_json::from_str(&raw).unwrap();
+        let srv = &parsed["servers"][0];
+        let cg = &parsed["credential_groups"][0];
+        for key in ["password", "private_key", "key_passphrase", "proxy_password"] {
+            assert!(srv.get(key).is_none(), "server export leaked field `{key}`");
+            assert!(cg.get(key).is_none(), "credential group export leaked field `{key}`");
+        }
+        assert!(!raw.contains("proxy-secret-password"));
+        assert!(!raw.contains("ssh-secret-password"));
+        assert!(!raw.contains("cg-secret-password"));
+    }
+
+    #[test]
+    fn export_with_secrets_preserves_credentials_and_stripped_reimport_keeps_existing_secrets() {
+        let app = OrbitApp::new(":memory:").unwrap();
+        let server_input: ServerInput = serde_json::from_value(json!({
+            "name": "prod-proxy",
+            "host": "192.0.2.20",
+            "port": 22,
+            "username": "ops",
+            "password": "ssh-secret-password",
+            "proxy_type": "socks5",
+            "proxy_host": "192.0.2.1",
+            "proxy_port": 1080,
+            "proxy_username": "proxy-user",
+            "proxy_password": "proxy-secret-password"
+        }))
+        .unwrap();
+        let added = app.db.add_server(&server_input).unwrap();
+
+        let with_secrets_path =
+            std::env::temp_dir().join(format!("orbit-export-full-{}.json", uuid::Uuid::new_v4()));
+        export(&app, with_secrets_path.to_str().unwrap(), true).unwrap();
+        let full_raw = std::fs::read_to_string(&with_secrets_path).unwrap();
+        let _ = std::fs::remove_file(&with_secrets_path);
+        assert!(full_raw.contains("ssh-secret-password"));
+        assert!(full_raw.contains("proxy-secret-password"));
+
+        let stripped_path =
+            std::env::temp_dir().join(format!("orbit-export-strip-{}.json", uuid::Uuid::new_v4()));
+        export(&app, stripped_path.to_str().unwrap(), false).unwrap();
+        import(&app, stripped_path.to_str().unwrap(), true).unwrap();
+        let _ = std::fs::remove_file(&stripped_path);
+
+        let reloaded = app.db.get_server(&added.id).unwrap();
+        assert_eq!(reloaded.password, "ssh-secret-password");
+        assert_eq!(reloaded.proxy_password, "proxy-secret-password");
+    }
 }

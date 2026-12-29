@@ -1518,7 +1518,7 @@ def render_clusters_blocks(clusters, active_id, add_mode=None):
         fields = [
             {"key": "name", "label": "集群名称", "type": "text", "placeholder": "如：测试集群（加密导入）"},
             {"key": "kubeconfigFile", "label": "从文件导入 Kubeconfig 到加密保险箱（推荐）", "type": "file", "placeholder": "选择本机 config.yaml 自动加密存入 Vault"},
-            {"key": "bearerToken", "label": "或直接粘贴 Kubeconfig YAML（加密存储）", "type": "textarea", "placeholder": "粘贴完整 kubeconfig YAML，保存至 Orbit 加密保险箱"},
+            {"key": "bearerToken", "label": "或直接粘贴 Kubeconfig YAML（加密存储）", "type": "textarea", "placeholder": "粘贴完整 kubeconfig YAML，保存至 Hostwren 加密保险箱"},
             {"key": "context", "label": "Kubeconfig Context（可选）", "type": "text", "placeholder": "留空使用 current-context"},
             {"key": "insecureSkipTlsVerify", "label": "跳过 TLS 证书校验（仅限无 CA 内网自签）", "type": "boolean", "default": "false"},
         ]
@@ -1527,7 +1527,7 @@ def render_clusters_blocks(clusters, active_id, add_mode=None):
         fields = [
             {"key": "name", "label": "集群名称", "type": "text", "placeholder": "如：测试集群（Token）"},
             {"key": "apiServer", "label": "API Server 地址", "type": "text", "placeholder": "https://10.1.101.85:6443"},
-            {"key": "bearerToken", "label": "Bearer Token（加密存储）", "type": "textarea", "placeholder": "填写 ServiceAccount Token，保存至 Orbit 加密保险箱"},
+            {"key": "bearerToken", "label": "Bearer Token（加密存储）", "type": "textarea", "placeholder": "填写 ServiceAccount Token，保存至 Hostwren 加密保险箱"},
             {"key": "insecureSkipTlsVerify", "label": "跳过 TLS 证书校验（仅限内网自签）", "type": "boolean", "default": "false"},
         ]
         form_title = "添加 K8s 集群 · API Server + Token"

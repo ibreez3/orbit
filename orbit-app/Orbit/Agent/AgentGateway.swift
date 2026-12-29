@@ -85,10 +85,30 @@ final class AgentGateway {
         }
     }
 
+    static func shouldAutoStart(
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        enabled: Bool
+    ) -> Bool {
+        guard enabled else { return false }
+        if environment["XCTestConfigurationFilePath"] != nil {
+            let hasOverride = !(environment["HOSTWREN_AGENT_SUPPORT_DIR"] ?? "").isEmpty
+                || !(environment["ORBIT_AGENT_SUPPORT_DIR"] ?? "").isEmpty
+            return hasOverride
+        }
+        return true
+    }
+
     var isRunning: Bool {
         lock.lock()
         defer { lock.unlock() }
         return socketServer != nil
+    }
+
+    var isSocketHealthy: Bool {
+        lock.lock()
+        let server = socketServer
+        lock.unlock()
+        return server?.isSocketHealthy ?? false
     }
 
     var hasActiveSessions: Bool {
@@ -111,6 +131,9 @@ final class AgentGateway {
         }
         lock.unlock()
 
+        if socketPath == AgentPaths.socketPath {
+            try AgentPaths.ensureSupportDirectory()
+        }
         let server = AgentSocketServer(socketPath: socketPath)
         server.onRequest = { [weak self] request, respond in
             guard let self else { return }
@@ -143,6 +166,11 @@ final class AgentGateway {
         sessions.revokeAll()
         cancelJobs(jobs, using: exec)
         Task { await shells?.closeAll() }
+    }
+
+    func restart() throws {
+        stop()
+        try start()
     }
 
     func applyServerExposureChange(serverId: String, enabled: Bool) {

@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(git rev-parse --show-toplevel)"
+cd "$ROOT_DIR"
+
+ARGS=(--fast --fail-fast)
+if DIFF_BASE="$(git rev-parse --verify --quiet '@{u}' 2>/dev/null)"; then
+  ARGS+=(--diff-base "$DIFF_BASE")
+elif git rev-parse --verify --quiet origin/develop >/dev/null 2>&1; then
+  ARGS+=(--diff-base origin/develop)
+elif git rev-parse --verify --quiet origin/main >/dev/null 2>&1; then
+  ARGS+=(--diff-base origin/main)
+fi
+
+echo "==> Running Hostwren pre-push fast quality checks..."
+python3 scripts/check.py "${ARGS[@]}"

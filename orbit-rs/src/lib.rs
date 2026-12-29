@@ -4,7 +4,7 @@ mod credential_file;
 pub mod database;
 pub mod db;
 mod ffi;
-mod host_key;
+pub mod host_key;
 pub mod models;
 mod monitor;
 pub mod plugins;

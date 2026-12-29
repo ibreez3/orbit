@@ -162,6 +162,32 @@ final class AgentCLITests: XCTestCase {
         XCTAssertEqual(client.lastArgs?.objectValue?["shellId"]?.stringValue, "shell-1")
     }
 
+    func testHelpFlagsReturnUsageWithoutCallingGateway() throws {
+        let sessions = try makeSessions()
+        let client = FailOnCallGatewayClient()
+        let helpCases: [[String]] = [
+            [],
+            ["--help"],
+            ["-h"],
+            ["help"],
+            ["exec", "--help"]
+        ]
+        for args in helpCases {
+            XCTAssertTrue(AgentCLI.isHelpRequest(args), "expected help for \(args)")
+            var output: [String] = []
+            try AgentCLI.run(
+                arguments: args,
+                client: client,
+                sessions: sessions,
+                stdout: { output.append($0) },
+                stderr: { _ in }
+            )
+            XCTAssertEqual(output, [AgentCLI.helpText])
+        }
+        XCTAssertEqual(client.callCount, 0)
+        XCTAssertFalse(AgentCLI.isHelpRequest(["exec", "--server", "srv", "--", "ls", "--help"]))
+    }
+
     private func makeSessions() throws -> AgentSessionFileStore {
         let directory = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("cli-\(UUID().uuidString)", isDirectory: true)
@@ -175,5 +201,38 @@ final class AgentCLITests: XCTestCase {
             AgentSessionCredential(sessionId: "s", token: "t"),
             clientName: "test"
         )
+    }
+}
+
+private final class FailOnCallGatewayClient: AgentGatewayCalling {
+    private(set) var callCount = 0
+
+    func hello(_ hello: AgentHello) throws -> AgentAdmissionResult {
+        callCount += 1
+        XCTFail("hello should not be called for help")
+        return .denied(AgentErrorBody(code: .admissionDenied, message: "unexpected"))
+    }
+
+    func approvalStatus(requestId: String) throws -> AgentApprovalStatus {
+        callCount += 1
+        XCTFail("approvalStatus should not be called for help")
+        return AgentApprovalStatus(requestId: requestId, status: .denied)
+    }
+
+    func call(tool: String, args: AgentJSONValue, session: AgentSessionCredential) throws -> AgentJSONValue {
+        callCount += 1
+        XCTFail("call should not be called for help")
+        return .null
+    }
+
+    func listTools() throws -> [MCPToolDefinition] {
+        callCount += 1
+        XCTFail("listTools should not be called for help")
+        return []
+    }
+
+    func revoke(_ session: AgentSessionCredential) throws {
+        callCount += 1
+        XCTFail("revoke should not be called for help")
     }
 }

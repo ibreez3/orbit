@@ -270,7 +270,7 @@ public final class MCPBridgeCore {
                     "protocolVersion": .string("2024-11-05"),
                     "capabilities": .object(["tools": .object([:])]),
                     "serverInfo": .object([
-                        "name": .string("orbit"),
+                        "name": .string("hostwren"),
                         "version": .string("0.1.0")
                     ])
                 ])

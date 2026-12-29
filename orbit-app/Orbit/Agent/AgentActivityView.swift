@@ -107,6 +107,7 @@ struct AgentPane: View {
     @State private var route: AgentSettingsRoute = .overview
     @State private var copiedKey: String?
     @State private var showDisableRedactionAlert = false
+    @State private var showRestartGatewayAlert = false
     @State private var sessions: [AgentActiveSession] = []
     @State private var auditEvents: [AgentAuditEvent] = []
     @State private var pluginAgentItems: [PluginAgentOverviewItem] = []
@@ -114,6 +115,7 @@ struct AgentPane: View {
     @State private var pluginPolicyMessage: String?
     @State private var pluginPolicyLoading = false
     @State private var gatewayRunning = false
+    @State private var gatewayHealthy = false
     @State private var errorMessage: String?
     @State private var revision = 0
     @State private var serverSearchQuery = ""
@@ -179,6 +181,14 @@ struct AgentPane: View {
         } message: {
             Text("关闭后，远端服务器输出中的 .env 密码、私钥和 API Token 将以明文返回给外部 AI Agent。建议仅在必要时临时关闭。")
         }
+        .alert("重启 AI Agent 网关？", isPresented: $showRestartGatewayAlert) {
+            Button("取消", role: .cancel) {}
+            Button("确认重启", role: .destructive) {
+                restartGateway()
+            }
+        } message: {
+            Text("重启会重新绑定本机通信通道，并断开当前 \(sessions.count) 个已授权 AI 会话与进行中的 Agent 作业（不会影响已打开的终端标签页）。")
+        }
         .onReceive(refreshTimer) { _ in
             refresh()
         }
@@ -204,9 +214,9 @@ struct AgentPane: View {
                     VStack(alignment: .leading, spacing: 10) {
                         HStack(spacing: 8) {
                             Circle()
-                                .fill(gatewayRunning ? Color.green : Color.gray.opacity(0.5))
+                                .fill(gatewayRunning ? (gatewayHealthy ? Color.green : Color.orange) : Color.gray.opacity(0.5))
                                 .frame(width: 8, height: 8)
-                            Text(gatewayRunning ? "运行中" : "已停止")
+                            Text(gatewayRunning ? (gatewayHealthy ? "运行中" : "监听异常") : "已停止")
                                 .font(.system(size: 12.5, weight: .medium))
                                 .accessibilityIdentifier("agentGatewayStatusLabel")
                             Spacer()
@@ -214,6 +224,17 @@ struct AgentPane: View {
                                 .font(.system(size: 10.5))
                                 .foregroundStyle(.secondary)
                                 .accessibilityIdentifier("agentGatewayLastActivity")
+                            Button("重启网关") {
+                                if sessions.isEmpty {
+                                    restartGateway()
+                                } else {
+                                    showRestartGatewayAlert = true
+                                }
+                            }
+                            .font(.system(size: 10.5))
+                            .controlSize(.mini)
+                            .disabled(!gatewayEnabled && !gatewayRunning)
+                            .accessibilityIdentifier("agentGatewayRestartButton")
                         }
 
                         HStack(spacing: 8) {
@@ -255,6 +276,13 @@ struct AgentPane: View {
                             ),
                             identifier: "agentRedactSecretsToggle"
                         )
+
+                        if gatewayRunning && !gatewayHealthy && errorMessage == nil {
+                            Text("本机 Agent socket 文件丢失或已被替换，请点击「重启网关」恢复连接。")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.orange)
+                                .accessibilityIdentifier("agentGatewayHealthWarning")
+                        }
 
                         if let errorMessage {
                             Text(errorMessage)
@@ -962,8 +990,8 @@ struct AgentPane: View {
     private var setupSubpage: some View {
         let mcpPath = "\(Bundle.main.bundleURL.path)/Contents/MacOS/orbit-mcp"
         let cliPath = "\(Bundle.main.bundleURL.path)/Contents/MacOS/orbit-cli"
-        let claudeCommand = "claude mcp add orbit -- \"\(mcpPath)\""
-        let codexSnippet = "[mcp_servers.orbit]\ncommand = \"\(mcpPath)\""
+        let claudeCommand = "claude mcp add hostwren -- \"\(mcpPath)\""
+        let codexSnippet = "[mcp_servers.hostwren]\ncommand = \"\(mcpPath)\""
 
         return ScrollView {
             VStack(alignment: .leading, spacing: 18) {
@@ -1187,8 +1215,23 @@ struct AgentPane: View {
         }
     }
 
+    private func restartGateway() {
+        do {
+            try AgentGateway.shared.restart()
+            sessions = []
+            errorMessage = nil
+            if !gatewayEnabled {
+                gatewayEnabled = true
+            }
+        } catch {
+            errorMessage = "无法重启 AI Agent 网关：\(error.localizedDescription)"
+        }
+        refresh()
+    }
+
     private func refresh() {
         gatewayRunning = AgentGateway.shared.isRunning
+        gatewayHealthy = AgentGateway.shared.isSocketHealthy
         sessions = AgentGateway.shared.activeSessions
         auditEvents = AgentAuditStore.shared.recent(limit: 20)
         _ = revision

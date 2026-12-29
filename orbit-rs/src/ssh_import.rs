@@ -1099,10 +1099,7 @@ fn apply_preview_candidates(
                             ],
                         )?;
                         for tid in &target_tag_ids {
-                            tx.execute(
-                                "INSERT OR IGNORE INTO server_tag_links (server_id, tag_id) VALUES (?1, ?2)",
-                                rusqlite::params![existing_id, tid],
-                            )?;
+                            Database::upsert_server_tag_link_tx(&tx, existing_id, tid)?;
                         }
                         resolved_ids.insert(key.clone(), existing_id.clone());
                         updated_count += 1;
@@ -1147,10 +1144,7 @@ fn apply_preview_candidates(
             ],
         )?;
         for tid in &target_tag_ids {
-            tx.execute(
-                "INSERT OR IGNORE INTO server_tag_links (server_id, tag_id) VALUES (?1, ?2)",
-                rusqlite::params![new_id, tid],
-            )?;
+            Database::upsert_server_tag_link_tx(&tx, &new_id, tid)?;
         }
         resolved_ids.insert(key.clone(), new_id.clone());
         created_server_ids.push(new_id);

@@ -206,7 +206,7 @@ function isTableSep(line: string): boolean {
   return cells.length >= 2 && cells.every(c => /^:?-{2,}:?$/.test(c));
 }
 
-function AIMarkdown({ text, canRun, onInsert, onRun }: { text: string; canRun: boolean; onInsert: (cmd: string) => void; onRun?: (cmd: string) => void }) {
+export function AIMarkdown({ text, canRun, onInsert, onRun }: { text: string; canRun: boolean; onInsert: (cmd: string) => void; onRun?: (cmd: string) => void }) {
   const [copiedId, setCopiedId] = useState<number | null>(null);
   const lines = text.replace(/\r\n/g, '\n').split('\n');
   const blocks: React.ReactNode[] = [];
@@ -389,7 +389,7 @@ export function AIChat({ servers, close, visible, context, insert, audit, contex
         ? '当前处于「自动审批」模式，只读诊断命令自动执行，变更类命令需用户确认。'
         : '当前处于「每次询问」模式，每条 execute 命令必须经用户确认后执行。';
     return [
-      `你是 Orbit 终端运维 AI Agent。${server ? `当前目标服务器：${server.name} (${server.username}@${server.host}:${server.port})。` : '当前未选择服务器。'}`,
+      `你是 Hostwren 终端运维 AI Agent。${server ? `当前目标服务器：${server.name} (${server.username}@${server.host}:${server.port})。` : '当前未选择服务器。'}`,
       '请使用规范 Markdown（标题、GFM 表格、```bash 代码块），保持多行脚本正常换行，不要重复前文已经输出过的分析与表格。',
       agent ? `用户已启用 Agent 模式。${policyDesc}需要执行命令时用独立的 \`\`\`execute 代码块给出，每次回复最多一个 execute 块。` : '请提供清晰分析与参考命令，不要声称已执行任何操作。',
       isFollowUp ? '你已收到上一步隔离命令输出，请直接基于新结果推进下一步或给出最终结论，切勿复述旧内容。' : ''
@@ -662,7 +662,7 @@ export function AIChat({ servers, close, visible, context, insert, audit, contex
         {messages.map((entry) => (
           <article key={entry.id} className={`chat-message ${entry.role}`}>
             <div className="chat-message-head">
-              <strong>{entry.role === 'user' ? '你' : 'Orbit AI'}</strong>
+              <strong>{entry.role === 'user' ? '你' : 'Hostwren AI'}</strong>
               {entry.content && (
                 <button type="button" onClick={() => void navigator.clipboard.writeText(entry.content).catch(err => setError(message(err)))}>复制</button>
               )}

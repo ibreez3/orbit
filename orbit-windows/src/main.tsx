@@ -8,7 +8,7 @@ import { open, save } from '@tauri-apps/plugin-dialog';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { SearchAddon } from '@xterm/addon-search';
-import { readSettings, Settings, SettingsDialog, terminalTheme, uiColorScheme, uiThemePreset } from './Settings';
+import { collectPluginHighlights, readSettings, Settings, SettingsDialog, terminalTheme, uiColorScheme, uiThemePreset } from './Settings';
 import '@xterm/xterm/css/xterm.css';
 import './style.css';
 import { Credential, request, Server } from './api';
@@ -16,7 +16,7 @@ import { Monitor, Batch } from './Operations';
 import { ConnectionDialog, DatabaseConnection, Databases } from './Database';
 import { extractSnippetParams, Forward, Forwards, resolveSnippetCommand, Snippets } from './Tools';
 import { AIChat, AuditEvent } from './AI';
-import { ActivePluginPanel, PluginCatalogResponse, PluginDrawerPanel } from './Plugins';
+import { ActivePluginPanel, ActivePluginWorkspaceTab, isWorkspaceTabPanel, PluginCatalogResponse, PluginDrawerPanel, PluginWorkspaceTab } from './Plugins';
 import { Agent } from './Agent';
 import { ServerDialog, AssetManager, AssetManagerTab, ImportDialog, ImportSourceKind } from './Inventory';
 import { actionFor, KeyAction, keyActions } from './keyboard';
@@ -24,7 +24,7 @@ import { ModalScrim } from './ModalScrim';
 import { ContextMenu, ContextMenuState } from './ContextMenu';
 import { Pane, layout, leaves, splitPane, removePane, resizePane } from './panes';
 import { CommandPalette } from './CommandPalette';
-import { AssetSidebar, Home, Icon } from './WorkspaceChrome';
+import { AssetSidebar, Home, Icon, pluginIconName } from './WorkspaceChrome';
 import { CodeEditorModal, EditorDoc } from './CodeEditorModal';
 import { BroadcastBar, BroadcastTarget } from './BroadcastBar';
 
@@ -118,6 +118,7 @@ function TerminalPane({
   focus,
   handles,
   settings,
+  extraKeywords = [],
   style,
   saved,
   report,
@@ -138,6 +139,7 @@ function TerminalPane({
   focus: () => void;
   handles: React.MutableRefObject<Map<string, TerminalHandle>>;
   settings: Settings;
+  extraKeywords?: { text: string; color: string; enabled: boolean }[];
   style?: React.CSSProperties;
   saved: () => void;
   report: (error: string) => void;
@@ -336,7 +338,7 @@ function TerminalPane({
         const line = buffer.getLine(y); if (!line) continue;
         let text = ''; const cells: { start: number; end: number; column: number; width: number }[] = [];
         for (let x = 0; x < line.length; x++) { const cell = line.getCell(x); if (!cell || cell.getWidth() === 0) continue; const value = cell.getChars() || ' '; cells.push({ start: text.length, end: text.length + value.length, column: x, width: cell.getWidth() }); text += value; }
-        for (const rule of settings.keywords.filter(rule => rule.enabled && rule.text)) {
+        for (const rule of [...settings.keywords, ...extraKeywords].filter(rule => rule.enabled && rule.text)) {
           let matches: RegExpMatchArray[]; try { matches = Array.from(text.matchAll(new RegExp(rule.text, 'gi'))).filter(match => match[0].length).slice(0, 100); } catch { continue; }
           for (const match of matches) {
             const index = match.index!; const first = cells.find(cell => cell.end > index), last = cells.find(cell => cell.end >= index + match[0].length);
@@ -351,7 +353,7 @@ function TerminalPane({
     const schedule = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(highlight); };
     const writing = term.onWriteParsed(schedule), scrolling = term.onScroll(schedule), resizing = term.onResize(schedule); schedule();
     return () => { cancelAnimationFrame(frame); writing.dispose(); scrolling.dispose(); resizing.dispose(); decorations.forEach(item => item.dispose()); };
-  }, [settings.keywords, attempt]);
+  }, [settings.keywords, extraKeywords, attempt]);
 
   const baseBg = terminalTheme(settings).background || '#14181e';
   const hasSelection = !!terminal.current?.hasSelection();
@@ -876,13 +878,14 @@ function Files({
 function App() {
   const databaseContexts = useRef(new Map<string, string>());
   const [databaseTabs, setDatabaseTabs] = useState<{ id: string; name: string }[]>([]);
+  const [pluginTabs, setPluginTabs] = useState<ActivePluginWorkspaceTab[]>([]);
   const [servers, setServers] = useState<Server[]>([]);
   const [tabs, setTabs] = useState<Tab[]>([]);
   const [active, setActive] = useState('');
   const [liveSessions, setLiveSessions] = useState<Record<string, string>>({});
   const [sshTraffic, setSshTraffic] = useState<{ read: number; written: number } | null>(null);
   const [pendingCloseTab, setPendingCloseTab] = useState<Tab | null>(null);
-  const [tabMenu, setTabMenu] = useState<(ContextMenuState & { kind: 'terminal' | 'database'; id: string }) | null>(null);
+  const [tabMenu, setTabMenu] = useState<(ContextMenuState & { kind: 'terminal' | 'database' | 'plugin'; id: string }) | null>(null);
   const [quick, setQuick] = useState('');
   const [quickOpen, setQuickOpen] = useState(false);
   const [adding, setAdding] = useState(false);
@@ -908,7 +911,7 @@ function App() {
   useEffect(() => { if (fileServer) setFileContexts(items => items.some(item => item.id === fileServer.id) ? items : [...items, fileServer]); }, [fileServer]);
   const [hostKeys, setHostKeys] = useState<HostKey[]>([]);
   const [settings, setSettings] = useState<Settings>(readSettings);
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsCategory, setSettingsCategory] = useState<string | null>(null);
   const updates = useUpdates(settings.autoUpdate);
   const handles = useRef(new Map<string, TerminalHandle>());
   const [palette, setPalette] = useState(false);
@@ -1011,10 +1014,55 @@ function App() {
     setActive(`db:${connection.id}`);
     setTool(null);
   }
+  const pluginTabKey = (pluginId: string, panelId: string) => `plugin:${pluginId}:${panelId}`;
+  function openPluginWorkspaceTab(tab: ActivePluginWorkspaceTab) {
+    const key = pluginTabKey(tab.pluginId, tab.panelId);
+    setPluginTabs(items => items.some(item => pluginTabKey(item.pluginId, item.panelId) === key) ? items : [...items, tab]);
+    setActive(key);
+    setTool(null);
+  }
+  function closePluginTab(idKey: string) {
+    setPluginTabs(items => {
+      const next = items.filter(item => pluginTabKey(item.pluginId, item.panelId) !== idKey);
+      if (active === idKey) {
+        setActive(
+          tabs.at(-1)?.token
+          || (databaseTabs.at(-1) ? `db:${databaseTabs.at(-1)!.id}` : '')
+          || (next.at(-1) ? pluginTabKey(next.at(-1)!.pluginId, next.at(-1)!.panelId) : ''),
+        );
+      }
+      return next;
+    });
+  }
+  function handlePluginCatalogChanged(next: PluginCatalogResponse) {
+    setPluginCatalog(next);
+    const activeIds = new Set(next.installed.filter(p => p.enabled && !p.loadError).map(p => p.id));
+    setPluginTabs(prev => {
+      const kept = prev.filter(t => activeIds.has(t.pluginId));
+      if (kept.length !== prev.length && active.startsWith('plugin:')) {
+        const stillOpen = kept.some(t => pluginTabKey(t.pluginId, t.panelId) === active);
+        if (!stillOpen) {
+          setActive(
+            tabs.at(-1)?.token
+            || (databaseTabs.at(-1) ? `db:${databaseTabs.at(-1)!.id}` : '')
+            || (kept.at(-1) ? pluginTabKey(kept.at(-1)!.pluginId, kept.at(-1)!.panelId) : ''),
+          );
+        }
+      }
+      return kept;
+    });
+    setActivePluginPanel(prev => (prev && !activeIds.has(prev.pluginId) ? null : prev));
+  }
   function closeDatabase(id: string) {
     setDatabaseTabs(items => {
       const next = items.filter(item => item.id !== id);
-      if (active === `db:${id}`) setActive(tabs.at(-1)?.token || (next.at(-1) ? `db:${next.at(-1)!.id}` : ''));
+      if (active === `db:${id}`) {
+        setActive(
+          tabs.at(-1)?.token
+          || (next.at(-1) ? `db:${next.at(-1)!.id}` : '')
+          || (pluginTabs.at(-1) ? pluginTabKey(pluginTabs.at(-1)!.pluginId, pluginTabs.at(-1)!.panelId) : ''),
+        );
+      }
       return next;
     });
   }
@@ -1026,7 +1074,11 @@ function App() {
     const remaining = tabs.filter(tab => tab.token !== token);
     setTabs(remaining);
     if (active === token) {
-      setActive(remaining.at(-1)?.token || (databaseTabs.at(-1) ? `db:${databaseTabs.at(-1)!.id}` : ''));
+      setActive(
+        remaining.at(-1)?.token
+        || (databaseTabs.at(-1) ? `db:${databaseTabs.at(-1)!.id}` : '')
+        || (pluginTabs.at(-1) ? pluginTabKey(pluginTabs.at(-1)!.pluginId, pluginTabs.at(-1)!.panelId) : ''),
+      );
     }
   }
   function closeTab(token: string) {
@@ -1040,27 +1092,48 @@ function App() {
     }
     performCloseTab(token);
   }
-  function closeOtherTabs(keepKind: 'terminal' | 'database', keepId: string) {
+  function closeOtherTabs(keepKind: 'terminal' | 'database' | 'plugin', keepId: string) {
     if (keepKind === 'terminal') {
       setTabs(prev => prev.filter(t => t.token === keepId));
       setDatabaseTabs([]);
+      setPluginTabs([]);
       setActive(keepId);
-    } else {
+    } else if (keepKind === 'database') {
       setTabs([]);
       setDatabaseTabs(prev => prev.filter(t => t.id === keepId));
+      setPluginTabs([]);
       setActive(`db:${keepId}`);
+    } else {
+      setTabs([]);
+      setDatabaseTabs([]);
+      setPluginTabs(prev => prev.filter(t => pluginTabKey(t.pluginId, t.panelId) === keepId));
+      setActive(keepId);
     }
   }
-  function closeTabsToRight(kind: 'terminal' | 'database', id: string) {
-    const all = [...tabs.map(t => ({ kind: 'terminal' as const, id: t.token })), ...databaseTabs.map(d => ({ kind: 'database' as const, id: d.id }))];
+  function closeTabsToRight(kind: 'terminal' | 'database' | 'plugin', id: string) {
+    const all = [
+      ...tabs.map(t => ({ kind: 'terminal' as const, id: t.token })),
+      ...databaseTabs.map(d => ({ kind: 'database' as const, id: d.id })),
+      ...pluginTabs.map(p => ({ kind: 'plugin' as const, id: pluginTabKey(p.pluginId, p.panelId) })),
+    ];
     const idx = all.findIndex(item => item.kind === kind && item.id === id);
     if (idx < 0) return;
     const keepTerminals = new Set(all.slice(0, idx + 1).filter(i => i.kind === 'terminal').map(i => i.id));
     const keepDbs = new Set(all.slice(0, idx + 1).filter(i => i.kind === 'database').map(i => i.id));
+    const keepPlugins = new Set(all.slice(0, idx + 1).filter(i => i.kind === 'plugin').map(i => i.id));
     setTabs(prev => prev.filter(t => keepTerminals.has(t.token)));
     setDatabaseTabs(prev => prev.filter(d => keepDbs.has(d.id)));
-    const activeKey = active.startsWith('db:') ? { kind: 'database' as const, id: active.slice(3) } : { kind: 'terminal' as const, id: active };
-    if ((activeKey.kind === 'terminal' && !keepTerminals.has(activeKey.id)) || (activeKey.kind === 'database' && !keepDbs.has(activeKey.id))) {
+    setPluginTabs(prev => prev.filter(p => keepPlugins.has(pluginTabKey(p.pluginId, p.panelId))));
+    const activeKey = active.startsWith('db:')
+      ? { kind: 'database' as const, id: active.slice(3) }
+      : active.startsWith('plugin:')
+        ? { kind: 'plugin' as const, id: active }
+        : { kind: 'terminal' as const, id: active };
+    if (
+      (activeKey.kind === 'terminal' && !keepTerminals.has(activeKey.id))
+      || (activeKey.kind === 'database' && !keepDbs.has(activeKey.id))
+      || (activeKey.kind === 'plugin' && !keepPlugins.has(activeKey.id))
+    ) {
       setActive(kind === 'database' ? `db:${id}` : id);
     }
   }
@@ -1156,13 +1229,17 @@ function App() {
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
       if (document.querySelector('.scrim')) return;
-      const allTabIds = [...tabs.map(t => t.token), ...databaseTabs.map(d => `db:${d.id}`)];
+      const allTabIds = [
+        ...tabs.map(t => t.token),
+        ...databaseTabs.map(d => `db:${d.id}`),
+        ...pluginTabs.map(p => pluginTabKey(p.pluginId, p.panelId)),
+      ];
       if (event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey && /^[1-9]$/.test(event.key) && allTabIds.length > 0) {
         event.preventDefault();
         const num = Number(event.key);
         const idx = num === 9 ? allTabIds.length - 1 : Math.min(num - 1, allTabIds.length - 1);
         setActive(allTabIds[idx]);
-        if (allTabIds[idx].startsWith('db:')) setTool(null);
+        if (allTabIds[idx].startsWith('db:') || allTabIds[idx].startsWith('plugin:')) setTool(null);
         return;
       }
       if (event.ctrlKey && !event.altKey && !event.metaKey && event.key === 'Tab' && allTabIds.length > 1) {
@@ -1170,7 +1247,7 @@ function App() {
         const curIdx = Math.max(0, allTabIds.indexOf(active));
         const nextIdx = (curIdx + (event.shiftKey ? -1 : 1) + allTabIds.length) % allTabIds.length;
         setActive(allTabIds[nextIdx]);
-        if (allTabIds[nextIdx].startsWith('db:')) setTool(null);
+        if (allTabIds[nextIdx].startsWith('db:') || allTabIds[nextIdx].startsWith('plugin:')) setTool(null);
         return;
       }
       const action = actionFor(event, settings.bindings);
@@ -1180,7 +1257,7 @@ function App() {
       if (action === 'newTerminal') connect(localServer);
       if (action === 'closePane') closePane();
       if (action === 'commandPalette') setPalette(value => !value);
-      if (action === 'settings') setSettingsOpen(true);
+      if (action === 'settings') setSettingsCategory('外观');
       if (action === 'quickConnect') document.querySelector<HTMLInputElement>('[aria-label="快速连接"]')?.focus();
       if (action === 'toggleSftp' && current && current.server.id !== '__local__' && !current.temporary) setFileServer(fileServer?.id === current.server.id ? null : current.server);
       if (action === 'findInTerminal') terminal?.find();
@@ -1192,7 +1269,7 @@ function App() {
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [active, tabs, databaseTabs, settings.bindings, settings.confirmCloseTab, fileServer, liveSessions]);
+  }, [active, tabs, databaseTabs, pluginTabs, settings.bindings, settings.confirmCloseTab, fileServer, liveSessions]);
 
   useEffect(() => { void request('settings.connection', { timeout: settings.timeout, keepalive: settings.keepalive }).catch(error => setError(message(error))); }, [settings.timeout, settings.keepalive]);
   useEffect(() => {
@@ -1221,13 +1298,16 @@ function App() {
         if (other !== el) other.open = false;
       });
     };
+    const onWindowBlur = () => setPluginPopoverOpen(false);
     window.addEventListener('pointerdown', onPointerDown);
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('toggle', onToggle, true);
+    window.addEventListener('blur', onWindowBlur);
     return () => {
       window.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('toggle', onToggle, true);
+      window.removeEventListener('blur', onWindowBlur);
     };
   }, []);
   useEffect(() => {
@@ -1255,21 +1335,67 @@ function App() {
   const shortcutHint = (action: KeyAction) => (settings.bindings[action] ?? keyActions[action][1]).replace(/\+/g, ' ');
   const toggleWindowMaximize = async () => { try { await getCurrentWindow().toggleMaximize(); } catch {} };
 
-  const enabledPluginPanels = useMemo(() => {
-    const out: { pluginId: string; pluginName: string; panelId: string; title: string; pinned: boolean; enabled: boolean }[] = [];
+  const pluginHighlights = useMemo(
+    () => collectPluginHighlights(pluginCatalog, settings.disabledPluginKeywordIds || []),
+    [pluginCatalog, settings.disabledPluginKeywordIds],
+  );
+
+  const pluginSnippets = useMemo(() => {
+    const out: { id: string; name: string; command: string; group: string; description: string; tags: string[]; readonly: boolean; pluginName: string }[] = [];
     for (const p of pluginCatalog?.installed || []) {
       if (!p.enabled || p.loadError) continue;
-      for (const panel of p.manifest.contributes.panels || []) {
-        out.push({ pluginId: p.id, pluginName: p.manifest.name, panelId: panel.id, title: panel.title, pinned: p.pinned, enabled: p.enabled });
+      for (const [idx, s] of (p.manifest.contributes.snippets || []).entries()) {
+        out.push({
+          id: `plugin:${p.id}:${idx}`,
+          name: `[${p.manifest.name}] ${s.name}`,
+          command: s.command,
+          group: p.manifest.name,
+          description: s.description || '',
+          tags: [...(s.tags || []), 'plugin'],
+          readonly: true,
+          pluginName: p.manifest.name,
+        });
       }
     }
     return out;
   }, [pluginCatalog]);
 
+  const enabledPluginPanels = useMemo(() => {
+    const out: { pluginId: string; pluginName: string; panelId: string; title: string; icon: string; location: string; renderer: string; entry: string; permissions: string[]; pinned: boolean; enabled: boolean }[] = [];
+    for (const p of pluginCatalog?.installed || []) {
+      if (!p.enabled || p.loadError) continue;
+      for (const panel of p.manifest.contributes.panels || []) {
+        out.push({
+          pluginId: p.id,
+          pluginName: p.manifest.name,
+          panelId: panel.id,
+          title: panel.title,
+          icon: panel.icon,
+          location: panel.location,
+          renderer: panel.renderer || 'declarative',
+          entry: panel.entry || 'ui/index.html',
+          permissions: p.manifest.permissions || [],
+          pinned: p.pinned,
+          enabled: p.enabled,
+        });
+      }
+    }
+    return out;
+  }, [pluginCatalog]);
+
+  const workspaceTabPluginEntries = useMemo(
+    () => enabledPluginPanels.filter(entry => isWorkspaceTabPanel(entry)),
+    [enabledPluginPanels],
+  );
+
   const menuTab = tabMenu?.kind === 'terminal' ? tabs.find(t => t.token === tabMenu.id) : null;
-  const totalTabCount = tabs.length + databaseTabs.length;
+  const totalTabCount = tabs.length + databaseTabs.length + pluginTabs.length;
   const tabMenuGlobalIdx = tabMenu
-    ? [...tabs.map(t => ({ kind: 'terminal', id: t.token })), ...databaseTabs.map(d => ({ kind: 'database', id: d.id }))].findIndex(i => i.kind === tabMenu.kind && i.id === tabMenu.id)
+    ? [
+        ...tabs.map(t => ({ kind: 'terminal', id: t.token })),
+        ...databaseTabs.map(d => ({ kind: 'database', id: d.id })),
+        ...pluginTabs.map(p => ({ kind: 'plugin', id: pluginTabKey(p.pluginId, p.panelId) })),
+      ].findIndex(i => i.kind === tabMenu.kind && i.id === tabMenu.id)
     : -1;
 
   return (
@@ -1286,7 +1412,7 @@ function App() {
           }}
         >
           <span className="brand-badge" aria-hidden="true">O</span>
-          {!sidebarCollapsed && <span className="brand-title">Orbit</span>}
+          {!sidebarCollapsed && <span className="brand-title">Hostwren</span>}
           <button type="button" className="sidebar-toggle" title={sidebarCollapsed ? '展开资产栏' : '折叠资产栏'} aria-label={sidebarCollapsed ? '展开资产栏' : '折叠资产栏'} onClick={() => setSidebarCollapsed(v => !v)}><Icon name="sidebar" /></button>
         </div>
         <div className="topbar-main">
@@ -1311,7 +1437,7 @@ function App() {
               })}
               {databaseTabs.map(tab => (
                 <div
-                  className={`tab ${active === `db:${tab.id}` ? 'selected' : ''}`}
+                  className={`tab tab-database ${active === `db:${tab.id}` ? 'selected' : ''}`}
                   key={tab.id}
                   onContextMenu={event => {
                     event.preventDefault();
@@ -1323,6 +1449,23 @@ function App() {
                   <button className="tab-close" aria-label={`关闭数据库 ${tab.name}`} onClick={() => closeDatabase(tab.id)}>×</button>
                 </div>
               ))}
+              {pluginTabs.map(tab => {
+                const key = pluginTabKey(tab.pluginId, tab.panelId);
+                return (
+                  <div
+                    className={`tab tab-plugin ${active === key ? 'selected' : ''}`}
+                    key={key}
+                    onContextMenu={event => {
+                      event.preventDefault();
+                      setTabMenu({ x: event.clientX, y: event.clientY, label: `${tab.title} 标签操作`, kind: 'plugin', id: key });
+                    }}
+                  >
+                    <Icon name={pluginIconName(tab.icon)} />
+                    <button role="tab" aria-selected={active === key} onClick={() => { setActive(key); setTool(null); }}>{tab.title}</button>
+                    <button className="tab-close" aria-label={`关闭 ${tab.title}`} onClick={() => closePluginTab(key)}>×</button>
+                  </div>
+                );
+              })}
             </div>
             <details className="workspace-menu new-menu">
               <summary aria-label="新增" title="新增"><Icon name="plus" /></summary>
@@ -1332,6 +1475,22 @@ function App() {
                 <button onClick={() => setAdding(true)}>添加服务器</button>
                 <button onClick={() => setImportSource('xshell')}>导入 Xshell / SSH…</button>
                 <button onClick={() => setCredentialCreating(true)}>新建凭据组</button>
+                {workspaceTabPluginEntries.map(entry => (
+                  <button
+                    key={`${entry.pluginId}:${entry.panelId}`}
+                    onClick={() => openPluginWorkspaceTab({
+                      pluginId: entry.pluginId,
+                      panelId: entry.panelId,
+                      title: entry.title,
+                      icon: entry.icon,
+                      entry: entry.entry,
+                      permissions: entry.permissions,
+                      pluginName: entry.pluginName,
+                    })}
+                  >
+                    {`打开${entry.title}`}
+                  </button>
+                ))}
               </div>
             </details>
           </div>
@@ -1353,7 +1512,7 @@ function App() {
                 {current && <><button onClick={() => splitCurrent(false)}>左右分屏</button><button onClick={() => splitCurrent(true)}>上下分屏</button></>}
               </div>
             </details>
-            <button title="设置" aria-label="设置" onClick={() => setSettingsOpen(true)}><Icon name="settings" /></button>
+            <button title="设置" aria-label="设置" onClick={() => setSettingsCategory('外观')}><Icon name="settings" /></button>
           </div>
         </div>
       </header>
@@ -1395,6 +1554,7 @@ function App() {
             if (extractSnippetParams(snippet.command).length > 0) { setTool('snippets'); return; }
             handles.current.get(current.focused)?.paste(resolveSnippetCommand(snippet.command, current.server));
           }}
+          pluginSnippets={pluginSnippets}
         />
         <main>
           {error && <div className="notice" role="alert"><span>{error}</span><button aria-label="关闭提示" onClick={() => setError('')}>×</button></div>}
@@ -1408,7 +1568,7 @@ function App() {
                 close={() => setActivePluginPanel(null)}
                 onInsert={text => { if (current) handles.current.get(current.focused)?.paste(text); }}
                 onSynced={() => void refresh()}
-                onOpenSettings={() => setSettingsOpen(true)}
+                onOpenSettings={() => setSettingsCategory('插件')}
               />
             )}
             <Agent servers={servers} visible={tool === 'agent'} close={() => setTool(null)} />
@@ -1441,6 +1601,7 @@ function App() {
             {tool === 'snippets' && (
               <Snippets
                 server={current?.server}
+                pluginSnippets={pluginSnippets}
                 insert={text => { if (current) { handles.current.get(current.focused)?.paste(text); setTool(null); } else setError('请先打开终端'); }}
                 close={() => setTool(null)}
               />
@@ -1448,6 +1609,18 @@ function App() {
             {tool === 'forwards' && <Forwards servers={servers} forwards={forwards} setForwards={setForwards} close={() => setTool(null)} />}
             {openedTools.includes('database') && <Databases context={(id, text) => databaseContexts.current.set(id, text)} servers={servers} settings={settings} visible={tool === 'database'} openConnection={openDatabase} removed={closeDatabase} close={returnToTerminal} />}
             {databaseTabs.map(tab => <Databases context={(id, text) => databaseContexts.current.set(id, text)} key={tab.id} connectionId={tab.id} servers={servers} settings={settings} visible={active === `db:${tab.id}` && tool !== 'database'} openConnection={openDatabase} removed={closeDatabase} close={returnToTerminal} />)}
+            {pluginTabs.map(tab => {
+              const key = pluginTabKey(tab.pluginId, tab.panelId);
+              return (
+                <PluginWorkspaceTab
+                  key={key}
+                  tab={tab}
+                  visible={active === key}
+                  colorScheme={colorScheme}
+                  themeKey={`${settings.theme}:${settings.customTheme.length}`}
+                />
+              );
+            })}
             {openedTools.includes('batch') && <Batch servers={servers} visible={tool === 'batch'} close={() => setTool(null)} />}
             {tool === 'monitor' && hasRemoteSession && current && <Monitor settings={settings} key={current.server.id} server={current.server} close={() => setTool(null)} />}
             {tabs.length ? tabs.flatMap(tab => layout(tab.root).panes.map(pane => {
@@ -1465,6 +1638,7 @@ function App() {
                   focus={() => focusPane(pane.id)}
                   handles={handles}
                   settings={settings}
+                  extraKeywords={pluginHighlights}
                   saved={refresh}
                   onDirectory={(sid, dir) => setSyncedDirs(prev => prev[sid] === dir ? prev : { ...prev, [sid]: dir })}
                   onMirrorInput={mirrorInput}
@@ -1611,7 +1785,11 @@ function App() {
           <div className="dock-divider" />
           {(pluginCatalog?.installed || []).filter(p => p.enabled && p.pinned && p.manifest.contributes.panels.length > 0).slice(0, 4).map(plugin => {
             const panel = plugin.manifest.contributes.panels[0];
-            const isActive = activePluginPanel?.pluginId === plugin.id && activePluginPanel?.panelId === panel.id;
+            const wsPanel = isWorkspaceTabPanel(panel);
+            const wsKey = pluginTabKey(plugin.id, panel.id);
+            const isActive = wsPanel
+              ? active === wsKey
+              : (activePluginPanel?.pluginId === plugin.id && activePluginPanel?.panelId === panel.id);
             return (
               <button
                 key={`${plugin.id}:${panel.id}`}
@@ -1620,10 +1798,22 @@ function App() {
                 aria-pressed={isActive}
                 onClick={() => {
                   setTool(null);
-                  setActivePluginPanel(isActive ? null : { pluginId: plugin.id, panelId: panel.id, title: panel.title });
+                  if (wsPanel) {
+                    openPluginWorkspaceTab({
+                      pluginId: plugin.id,
+                      panelId: panel.id,
+                      title: panel.title,
+                      icon: panel.icon,
+                      entry: panel.entry || 'ui/index.html',
+                      permissions: plugin.manifest.permissions || [],
+                      pluginName: plugin.manifest.name,
+                    });
+                  } else {
+                    setActivePluginPanel(isActive ? null : { pluginId: plugin.id, panelId: panel.id, title: panel.title });
+                  }
                 }}
               >
-                <Icon name="snippets" />
+                <Icon name={pluginIconName(panel.icon)} />
               </button>
             );
           })}
@@ -1641,17 +1831,21 @@ function App() {
               <div className="plugin-center-popover" role="dialog" aria-label="插件扩展中心">
                 <div className="plugin-center-head">
                   <strong>插件扩展中心</strong>
-                  <button type="button" onClick={() => { setPluginPopoverOpen(false); setSettingsOpen(true); }}>管理插件</button>
+                  <button type="button" onClick={() => { setPluginPopoverOpen(false); setSettingsCategory('插件'); }}>管理插件</button>
                 </div>
                 {enabledPluginPanels.length === 0 ? (
                   <div className="plugin-center-empty">
                     <p className="muted">尚未安装面板类插件，可在「设置 → 插件」中安装官方或自定义插件。</p>
-                    <button type="button" className="primary" onClick={() => { setPluginPopoverOpen(false); setSettingsOpen(true); }}>前往安装官方插件</button>
+                    <button type="button" className="primary" onClick={() => { setPluginPopoverOpen(false); setSettingsCategory('插件'); }}>前往安装官方插件</button>
                   </div>
                 ) : (
                   <div className="plugin-center-list">
                     {enabledPluginPanels.map(entry => {
-                      const isActive = activePluginPanel?.pluginId === entry.pluginId && activePluginPanel?.panelId === entry.panelId;
+                      const wsPanel = isWorkspaceTabPanel(entry);
+                      const wsKey = pluginTabKey(entry.pluginId, entry.panelId);
+                      const isActive = wsPanel
+                        ? active === wsKey
+                        : (activePluginPanel?.pluginId === entry.pluginId && activePluginPanel?.panelId === entry.panelId);
                       return (
                         <div key={`${entry.pluginId}:${entry.panelId}`} className={`plugin-center-item ${isActive ? 'active' : ''}`}>
                           <button
@@ -1660,11 +1854,23 @@ function App() {
                             onClick={() => {
                               setPluginPopoverOpen(false);
                               setTool(null);
-                              setActivePluginPanel({ pluginId: entry.pluginId, panelId: entry.panelId, title: entry.title });
+                              if (wsPanel) {
+                                openPluginWorkspaceTab({
+                                  pluginId: entry.pluginId,
+                                  panelId: entry.panelId,
+                                  title: entry.title,
+                                  icon: entry.icon,
+                                  entry: entry.entry,
+                                  permissions: entry.permissions,
+                                  pluginName: entry.pluginName,
+                                });
+                              } else {
+                                setActivePluginPanel({ pluginId: entry.pluginId, panelId: entry.panelId, title: entry.title });
+                              }
                             }}
                           >
                             <strong>{entry.title}</strong>
-                            <small>{entry.pluginName}</small>
+                            <small>{entry.pluginName}{wsPanel ? ' · 工作台' : ''}</small>
                           </button>
                           <button
                             type="button"
@@ -1672,7 +1878,7 @@ function App() {
                             title={entry.pinned ? '取消固定' : '固定到右侧栏'}
                             onClick={() => {
                               void request<PluginCatalogResponse>('plugins.set_state', { plugin_id: entry.pluginId, enabled: entry.enabled, pinned: !entry.pinned })
-                                .then(setPluginCatalog)
+                                .then(handlePluginCatalogChanged)
                                 .catch(err => setError(message(err)));
                             }}
                           >
@@ -1702,7 +1908,7 @@ function App() {
                 <div className="asset-menu-divider" />
               </>
             )}
-            <button role="menuitem" onClick={() => { const tm = tabMenu; setTabMenu(null); if (tm.kind === 'terminal') closeTab(tm.id); else closeDatabase(tm.id); }}>关闭标签页</button>
+            <button role="menuitem" onClick={() => { const tm = tabMenu; setTabMenu(null); if (tm.kind === 'terminal') closeTab(tm.id); else if (tm.kind === 'database') closeDatabase(tm.id); else closePluginTab(tm.id); }}>关闭标签页</button>
             {totalTabCount > 1 && (
               <button role="menuitem" onClick={() => { const tm = tabMenu; setTabMenu(null); closeOtherTabs(tm.kind, tm.id); }}>关闭其他标签页</button>
             )}
@@ -1727,19 +1933,33 @@ function App() {
       )}
 
       {temporaryOpen && <ServerDialog servers={servers} initial={connectionDefaults} close={() => { setTemporaryOpen(false); setConnectionDefaults({}); }} created={refresh} temporary={input => { const server: Server = { id: `temporary:${crypto.randomUUID()}`, name: String(input.name || input.host), host: String(input.host), port: Number(input.port), username: String(input.username), auth_type: String(input.auth_type), jump_server_id: String(input.jump_server_id || '') }; connect(server, undefined, input); }} />}
-      {settingsOpen && <SettingsDialog checkUpdates={() => void updates.checkNow()} onPluginsChanged={setPluginCatalog} onOpenPluginPanel={panel => { setTool(null); setActivePluginPanel(panel); }} onOpenImport={src => setImportSource(src)} openPanel={panel => { setSettingsOpen(false); if (panel === 'ai') setAIConfigRequest(value => ({ id: active || 'home', serial: value.serial + 1 })); setTool(panel); }} imported={refresh} settings={settings} close={() => setSettingsOpen(false)} save={settings => { setSettings(settings); localStorage.setItem('orbit-settings', JSON.stringify(settings)); }} />}
+      {settingsCategory && <SettingsDialog initialCategory={settingsCategory} pluginCatalog={pluginCatalog} checkUpdates={() => void updates.checkNow()} onPluginsChanged={handlePluginCatalogChanged} onOpenPluginPanel={panel => { setTool(null); setActivePluginPanel(panel); }} onOpenWorkspaceTab={openPluginWorkspaceTab} onOpenImport={src => setImportSource(src)} openPanel={panel => { setSettingsCategory(null); if (panel === 'ai') setAIConfigRequest(value => ({ id: active || 'home', serial: value.serial + 1 })); setTool(panel); }} imported={refresh} settings={settings} close={() => setSettingsCategory(null)} save={settings => { setSettings(settings); localStorage.setItem('orbit-settings', JSON.stringify(settings)); }} />}
       {importSource && <ImportDialog initialSource={importSource} close={() => setImportSource(null)} imported={refresh} />}
       {palette && (
         <CommandPalette
           close={() => setPalette(false)}
           actions={[
+            ...workspaceTabPluginEntries.map(entry => ({
+              id: `plugin-ws-${entry.pluginId}-${entry.panelId}`,
+              name: `打开${entry.title}`,
+              detail: `${entry.pluginName} · ${entry.pluginId} · 工作台`,
+              run: () => openPluginWorkspaceTab({
+                pluginId: entry.pluginId,
+                panelId: entry.panelId,
+                title: entry.title,
+                icon: entry.icon,
+                entry: entry.entry,
+                permissions: entry.permissions,
+                pluginName: entry.pluginName,
+              }),
+            })),
             { id: 'local', name: '新建本地终端', run: () => connect(localServer) },
             { id: 'add', name: '添加服务器', run: () => setAdding(true) },
             { id: 'import-xshell', name: '导入 Xshell 会话 (.xsh / .xts)', run: () => setImportSource('xshell') },
             { id: 'import-ssh-config', name: '导入 SSH Config (~/.ssh/config)', run: () => setImportSource('ssh_config') },
             { id: 'temporary', name: '临时连接', run: () => setTemporaryOpen(true) },
             { id: 'credentials', name: '新建凭据组', run: () => setCredentialCreating(true) },
-            { id: 'settings', name: '打开设置', run: () => setSettingsOpen(true) },
+            { id: 'settings', name: '打开设置', run: () => setSettingsCategory('外观') },
             { id: 'database', name: '数据库', run: () => setTool('database') },
             { id: 'batch', name: '批量执行', run: () => setTool('batch') },
             { id: 'broadcast', name: '群发命令栏', disabled: !allBroadcastTargets.length, run: () => setBroadcastBarOpen(v => !v) },
@@ -1749,7 +1969,7 @@ function App() {
             { id: 'split', name: '左右分屏', disabled: !current, run: () => splitCurrent(false) },
             { id: 'vertical', name: '上下分屏', disabled: !current, run: () => splitCurrent(true) },
             ...servers.map(server => ({ id: server.id, name: `连接 ${server.name}`, detail: `${server.username}@${server.host}:${server.port}`, run: () => connect(server) })),
-            ...paletteSnippets.map(snippet => ({ id: `snippet-${snippet.id}`, name: snippet.name, detail: `${snippet.group} · ${snippet.command} · ${snippet.description || ''} ${(snippet.tags || []).join(' ')}`, disabled: !current, run: () => handles.current.get(current!.focused)?.paste(snippet.command) })),
+            ...[...paletteSnippets, ...pluginSnippets].map(snippet => ({ id: `snippet-${snippet.id}`, name: snippet.name, detail: `${snippet.group} · ${snippet.command} · ${snippet.description || ''} ${(snippet.tags || []).join(' ')}`, disabled: !current, run: () => handles.current.get(current!.focused)?.paste(snippet.command) })),
           ]}
         />
       )}

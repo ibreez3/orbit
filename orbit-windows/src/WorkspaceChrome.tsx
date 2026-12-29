@@ -5,7 +5,21 @@ import { DatabaseConnection } from './Database';
 import { ContextMenu, ContextMenuState } from './ContextMenu';
 import { ModalScrim } from './ModalScrim';
 
-type SnippetItem = { id: string; name: string; command: string; group?: string };
+type SnippetItem = { id: string; name: string; command: string; group?: string; description?: string; tags?: string[]; readonly?: boolean; pluginName?: string };
+
+export function pluginIconName(rawIcon?: string): string {
+  const raw = (rawIcon || '').toLowerCase();
+  if (raw.includes('flask') || raw.includes('testtube')) return 'flask';
+  if (raw.includes('cube') || raw.includes('shippingbox')) return 'cube';
+  if (raw.includes('cloud')) return 'cloud';
+  if (raw.includes('terminal')) return 'terminal';
+  if (raw.includes('cylinder') || raw.includes('database')) return 'database';
+  if (raw.includes('network') || raw.includes('point.topleft')) return 'tunnels';
+  if (raw.includes('globe')) return 'globe';
+  if (raw.includes('gauge') || raw.includes('waveform') || raw.includes('activity')) return 'monitor';
+  if (raw.includes('doc') || raw.includes('list')) return 'logs';
+  return 'puzzle';
+}
 
 export function Icon({ name }: { name: string }) {
   const paths: Record<string, React.ReactNode> = {
@@ -33,6 +47,10 @@ export function Icon({ name }: { name: string }) {
     eye: <><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z" /><circle cx="12" cy="12" r="2.5" /></>,
     eyeOff: <><path d="M3 3l18 18M10.6 10.6a2.5 2.5 0 0 0 3.5 3.5M9.9 5.2A10.7 10.7 0 0 1 12 5c6.5 0 10 7 10 7a16.8 16.8 0 0 1-3.2 4.3M6.7 6.7C3.9 8.5 2 12 2 12s3.5 7 10 7c1.7 0 3.3-.4 4.7-1" /></>,
     puzzle: <path d="M9 4.5a2 2 0 1 1 4 0V6h4.5A1.5 1.5 0 0 1 19 7.5V11h-1.5a2 2 0 1 0 0 4H19v3.5A1.5 1.5 0 0 1 17.5 20H14v-1.5a2 2 0 1 0-4 0V20H6.5A1.5 1.5 0 0 1 5 18.5V15h1.5a2 2 0 1 0 0-4H5V7.5A1.5 1.5 0 0 1 6.5 6H9Z" />,
+    flask: <><path d="M9 3h6m-5 0v5.5L4.8 18A2 2 0 0 0 6.5 21h11a2 2 0 0 0 1.7-3L14 8.5V3" /><path d="M7.5 15h9" /></>,
+    cube: <><path d="M12 2.5 20 7v10l-8 4.5L4 17V7l8-4.5Z" /><path d="M12 12 20 7M12 12v9.5M12 12 4 7" /></>,
+    cloud: <path d="M6.5 19h11a4 4 0 0 0 .8-7.9A5.5 5.5 0 0 0 7.6 9.3 3.8 3.8 0 0 0 6.5 19Z" />,
+    globe: <><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18" /></>,
     check: <path d="m5 12.5 4.5 4.5L19 7.5" />,
   };
   return <svg className="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name] || paths.terminal}</svg>;
@@ -64,6 +82,7 @@ export function AssetSidebar({
   databaseRemoved,
   editCredential,
   insertSnippet,
+  pluginSnippets = [],
 }: {
   edit: (server: Server) => void;
   changed: () => void;
@@ -90,6 +109,7 @@ export function AssetSidebar({
   databaseRemoved?: (id: string) => void;
   editCredential?: (credential: Credential) => void;
   insertSnippet?: (snippet: SnippetItem) => void;
+  pluginSnippets?: SnippetItem[];
 }) {
   type SidebarMenu = ContextMenuState & {
     kind: 'server' | 'folder' | 'tag' | 'database' | 'credential' | 'snippet';
@@ -413,7 +433,8 @@ export function AssetSidebar({
   const menuTag = menu?.kind === 'tag' ? org.tags.find(t => t.id === menu.id) : null;
   const menuDatabase = menu?.kind === 'database' ? databases.find(d => d.id === menu.id) : null;
   const menuCredential = menu?.kind === 'credential' ? credentials.find(c => c.id === menu.id) : null;
-  const menuSnippet = menu?.kind === 'snippet' ? savedSnippets.find(s => s.id === menu.id) : null;
+  const allSnippets = [...savedSnippets, ...pluginSnippets];
+  const menuSnippet = menu?.kind === 'snippet' ? allSnippets.find(s => s.id === menu.id) : null;
   const menuFolderServerIds = menuFolder ? collectFolderServerIds(menuFolder.id) : [];
   const menuFolderSiblings = menuFolder ? sortedSiblings(menuFolder.parent_id || null) : [];
   const menuFolderIdx = menuFolder ? menuFolderSiblings.findIndex(f => f.id === menuFolder.id) : -1;
@@ -692,13 +713,13 @@ export function AssetSidebar({
               <strong>命令片段</strong>
             </button>
             <button className="section-plus" aria-label="管理命令片段" onClick={snippets}><Icon name="plus" /></button>
-            <small>{savedSnippets.length}</small>
+            <small>{allSnippets.length}</small>
           </div>
           {expanded.includes('snippets') && (
-            savedSnippets.length === 0
+            allSnippets.length === 0
               ? <p className="asset-empty-hint">暂无命令片段，点击 + 创建</p>
-              : savedSnippets
-                  .filter(item => item.name.toLowerCase().includes(query.toLowerCase()))
+              : allSnippets
+                  .filter(item => `${item.name} ${item.command} ${item.pluginName || ''}`.toLowerCase().includes(query.toLowerCase()))
                   .map(item => (
                     <button
                       className="asset-row sub-item"
@@ -711,6 +732,7 @@ export function AssetSidebar({
                     >
                       <Icon name="snippets" />
                       <span>{item.name}</span>
+                      {item.readonly && <span className="asset-tag">插件</span>}
                     </button>
                   ))
           )}
@@ -926,24 +948,28 @@ export function AssetSidebar({
           <>
             <button role="menuitem" disabled={!activeTerminal} onClick={() => { const s = menuSnippet; setMenu(null); if (insertSnippet) insertSnippet(s); else snippets(); }}>插入到终端</button>
             <button role="menuitem" onClick={() => { const cmd = menuSnippet.command; setMenu(null); void navigator.clipboard.writeText(cmd).then(() => setNotice('已复制命令片段')); }}>复制命令</button>
-            <button role="menuitem" onClick={() => { setMenu(null); snippets(); }}>编辑片段</button>
-            <div className="asset-menu-divider" />
-            <button
-              role="menuitem"
-              className="danger-item"
-              onClick={() => {
-                const s = menuSnippet;
-                setMenu(null);
-                if (window.confirm(`删除命令片段「${s.name}」？`)) {
-                  const next = savedSnippets.filter(item => item.id !== s.id);
-                  localStorage.setItem('orbit-snippets', JSON.stringify(next));
-                  setSavedSnippets(next);
-                  window.dispatchEvent(new Event('orbit-assets-changed'));
-                }
-              }}
-            >
-              删除片段
-            </button>
+            {!menuSnippet.readonly && (
+              <>
+                <button role="menuitem" onClick={() => { setMenu(null); snippets(); }}>编辑片段</button>
+                <div className="asset-menu-divider" />
+                <button
+                  role="menuitem"
+                  className="danger-item"
+                  onClick={() => {
+                    const s = menuSnippet;
+                    setMenu(null);
+                    if (window.confirm(`删除命令片段「${s.name}」？`)) {
+                      const next = savedSnippets.filter(item => item.id !== s.id);
+                      localStorage.setItem('orbit-snippets', JSON.stringify(next));
+                      setSavedSnippets(next);
+                      window.dispatchEvent(new Event('orbit-assets-changed'));
+                    }
+                  }}
+                >
+                  删除片段
+                </button>
+              </>
+            )}
           </>
         )}
       </ContextMenu>

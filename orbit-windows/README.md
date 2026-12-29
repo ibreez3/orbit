@@ -1,4 +1,4 @@
-# Orbit Windows
+# Hostwren Windows
 
 Windows 客户端使用 Tauri 2、React、TypeScript 和 xterm.js，直接调用共享的 `orbit-core` Rust API。macOS 继续使用原生 SwiftUI/AppKit 和现有 C ABI。
 
