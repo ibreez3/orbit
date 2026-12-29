@@ -136,18 +136,24 @@ impl Database {
             "ALTER TABLE servers ADD COLUMN proxy_username TEXT NOT NULL DEFAULT ''",
             "ALTER TABLE servers ADD COLUMN proxy_password TEXT NOT NULL DEFAULT ''",
         ];
-        for sql in &migrations {
-            let _ = conn.execute_batch(sql);
-        }
+        Self::run_idempotent_alter_migrations(&conn, &migrations)?;
 
         Self::migrate_server_organization(&mut conn)?;
 
-        let required: bool = conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM servers WHERE password LIKE 'ORB2:%' OR private_key LIKE 'ORB2:%' OR key_passphrase LIKE 'ORB2:%' UNION ALL SELECT 1 FROM credential_groups WHERE password LIKE 'ORB2:%' OR private_key LIKE 'ORB2:%' OR key_passphrase LIKE 'ORB2:%' UNION ALL SELECT 1 FROM database_connections WHERE password LIKE 'ORB2:%' UNION ALL SELECT 1 FROM credential_vault)", [], |row| row.get(0))?;
-        #[cfg(test)]
-        let key = { let _ = required; [42u8; 32] };
-        #[cfg(not(test))]
-        let key = crypto::platform_key(path, required)?;
+        let required: bool = Self::has_encrypted_vault_data(&conn)?;
+        let key = if path == ":memory:" || path.trim().is_empty() {
+            crypto::ephemeral_key()?
+        } else {
+            #[cfg(test)]
+            {
+                let _ = required;
+                [42u8; 32]
+            }
+            #[cfg(not(test))]
+            {
+                crypto::platform_key(path, required)?
+            }
+        };
         let db = Self {
             cipher: crypto::CredentialCipher::new(key),
             conn: Mutex::new(conn),
@@ -156,6 +162,32 @@ impl Database {
         db.migrate_encrypt()?;
         info!("数据库初始化完成: {}", path);
         Ok(db)
+    }
+
+    fn run_idempotent_alter_migrations(conn: &Connection, statements: &[&str]) -> Result<()> {
+        for sql in statements {
+            if let Err(error) = conn.execute_batch(sql) {
+                if !error.to_string().contains("duplicate column name") {
+                    return Err(error.into());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn has_encrypted_vault_data(conn: &Connection) -> Result<bool> {
+        let required: bool = conn.query_row(
+            "SELECT EXISTS(\
+                SELECT 1 FROM servers WHERE password LIKE 'ORB2:%' OR private_key LIKE 'ORB2:%' OR key_passphrase LIKE 'ORB2:%' OR proxy_password LIKE 'ORB2:%' \
+                UNION ALL SELECT 1 FROM credential_groups WHERE password LIKE 'ORB2:%' OR private_key LIKE 'ORB2:%' OR key_passphrase LIKE 'ORB2:%' \
+                UNION ALL SELECT 1 FROM database_connections WHERE password LIKE 'ORB2:%' \
+                UNION ALL SELECT 1 FROM plugin_secrets WHERE encrypted_value LIKE 'ORB2:%' \
+                UNION ALL SELECT 1 FROM credential_vault\
+            )",
+            [],
+            |row| row.get(0),
+        )?;
+        Ok(required)
     }
 
     fn migrate_server_organization(conn: &mut Connection) -> Result<()> {
@@ -219,21 +251,19 @@ impl Database {
             );",
         )?;
 
-        for sql in [
-            "ALTER TABLE servers ADD COLUMN folder_id TEXT REFERENCES server_folders(id) ON DELETE SET NULL",
-            "ALTER TABLE servers ADD COLUMN is_pinned INTEGER NOT NULL DEFAULT 0",
-            "ALTER TABLE servers ADD COLUMN pin_order INTEGER",
-            "ALTER TABLE servers ADD COLUMN last_connected_at TEXT",
-            "ALTER TABLE servers ADD COLUMN last_attempted_at TEXT",
-            "ALTER TABLE servers ADD COLUMN last_connection_result TEXT CHECK (last_connection_result IN ('success', 'failed'))",
-            "ALTER TABLE servers ADD COLUMN last_connection_error TEXT",
-        ] {
-            if let Err(error) = tx.execute_batch(sql) {
-                if !error.to_string().contains("duplicate column name") {
-                    return Err(error.into());
-                }
-            }
-        }
+        Self::run_idempotent_alter_migrations(
+            &tx,
+            &[
+                "ALTER TABLE servers ADD COLUMN folder_id TEXT REFERENCES server_folders(id) ON DELETE SET NULL",
+                "ALTER TABLE servers ADD COLUMN is_pinned INTEGER NOT NULL DEFAULT 0",
+                "ALTER TABLE servers ADD COLUMN pin_order INTEGER",
+                "ALTER TABLE servers ADD COLUMN last_connected_at TEXT",
+                "ALTER TABLE servers ADD COLUMN last_attempted_at TEXT",
+                "ALTER TABLE servers ADD COLUMN last_connection_result TEXT CHECK (last_connection_result IN ('success', 'failed'))",
+                "ALTER TABLE servers ADD COLUMN last_connection_error TEXT",
+                "ALTER TABLE server_tag_links ADD COLUMN updated_at TEXT NOT NULL DEFAULT ''",
+            ],
+        )?;
 
         tx.execute_batch(
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_server_folders_parent_normalized_name
@@ -596,10 +626,7 @@ impl Database {
             ],
         )?;
         for tag_id in &input.tag_ids {
-            tx.execute(
-                "INSERT INTO server_tag_links (server_id, tag_id) VALUES (?1, ?2)",
-                rusqlite::params![server.id, tag_id],
-            )?;
+            Self::upsert_server_tag_link_tx(&tx, &server.id, tag_id)?;
         }
         tx.commit()?;
         Ok(server)
@@ -691,12 +718,13 @@ impl Database {
         };
         let tag_links = {
             let mut stmt = conn.prepare(
-                "SELECT server_id, tag_id FROM server_tag_links ORDER BY server_id, tag_id",
+                "SELECT server_id, tag_id, updated_at FROM server_tag_links ORDER BY server_id, tag_id",
             )?;
             let rows = stmt.query_map([], |row| {
                 Ok(ServerTagLink {
                     server_id: row.get(0)?,
                     tag_id: row.get(1)?,
+                    updated_at: row.get(2)?,
                 })
             })?;
             rows.collect::<std::result::Result<Vec<_>, _>>()?
@@ -909,6 +937,66 @@ impl Database {
         Ok(())
     }
 
+    pub(crate) fn upsert_server_tag_link_tx(
+        tx: &rusqlite::Transaction<'_>,
+        server_id: &str,
+        tag_id: &str,
+    ) -> Result<()> {
+        let existing_ts: Option<String> = tx
+            .query_row(
+                "SELECT updated_at FROM server_tag_links WHERE server_id = ?1 AND tag_id = ?2",
+                rusqlite::params![server_id, tag_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let tomb_id = format!("{server_id}:{tag_id}");
+        let prev_tomb: Option<String> = tx
+            .query_row(
+                "SELECT deleted_at FROM sync_tombstones WHERE entity_type = 'server_tag_link' AND entity_id = ?1",
+                [&tomb_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if let Some(current_ts) = existing_ts {
+            if !current_ts.is_empty() && prev_tomb.is_none() {
+                return Ok(());
+            }
+            let baseline = match (
+                (!current_ts.is_empty()).then_some(current_ts.as_str()),
+                prev_tomb.as_deref(),
+            ) {
+                (Some(a), Some(b)) => {
+                    if crate::sync::merge::is_newer(a, b) {
+                        Some(a)
+                    } else {
+                        Some(b)
+                    }
+                }
+                (Some(a), None) => Some(a),
+                (None, Some(b)) => Some(b),
+                (None, None) => None,
+            };
+            let updated_at = crate::sync::merge::monotonic_timestamp(baseline);
+            tx.execute(
+                "UPDATE server_tag_links SET updated_at = ?3 WHERE server_id = ?1 AND tag_id = ?2",
+                rusqlite::params![server_id, tag_id, updated_at],
+            )?;
+        } else {
+            let added_at = crate::sync::merge::monotonic_timestamp(prev_tomb.as_deref());
+            tx.execute(
+                "INSERT INTO server_tag_links (server_id, tag_id, updated_at) VALUES (?1, ?2, ?3)",
+                rusqlite::params![server_id, tag_id, added_at],
+            )?;
+        }
+        if prev_tomb.is_some() {
+            tx.execute(
+                "DELETE FROM sync_tombstones WHERE entity_type = 'server_tag_link' AND entity_id = ?1",
+                [&tomb_id],
+            )?;
+        }
+        Ok(())
+    }
+
     pub fn set_server_tags(&self, server_id: &str, tag_ids: &[String]) -> Result<()> {
         let mut seen = HashSet::new();
         if tag_ids.iter().any(|tag_id| !seen.insert(tag_id)) {
@@ -920,15 +1008,39 @@ impl Database {
         for tag_id in tag_ids {
             tag_by_id(&tx, tag_id)?;
         }
-        tx.execute(
-            "DELETE FROM server_tag_links WHERE server_id = ?1",
-            [server_id],
-        )?;
-        for tag_id in tag_ids {
-            tx.execute(
-                "INSERT INTO server_tag_links (server_id, tag_id) VALUES (?1, ?2)",
-                rusqlite::params![server_id, tag_id],
+        let existing_links: Vec<(String, String)> = {
+            let mut stmt = tx.prepare(
+                "SELECT tag_id, updated_at FROM server_tag_links WHERE server_id = ?1",
             )?;
+            let rows = stmt.query_map([server_id], |row| Ok((row.get(0)?, row.get(1)?)))?;
+            rows.collect::<std::result::Result<Vec<_>, _>>()?
+        };
+        let desired_set: HashSet<&str> = tag_ids.iter().map(String::as_str).collect();
+        let existing_map: std::collections::HashMap<String, String> =
+            existing_links.into_iter().collect();
+
+        for (old_tag_id, old_updated) in &existing_map {
+            if !desired_set.contains(old_tag_id.as_str()) {
+                tx.execute(
+                    "DELETE FROM server_tag_links WHERE server_id = ?1 AND tag_id = ?2",
+                    rusqlite::params![server_id, old_tag_id],
+                )?;
+                let tomb_id = format!("{server_id}:{old_tag_id}");
+                let deleted_at = crate::sync::merge::monotonic_timestamp(
+                    (!old_updated.is_empty()).then_some(old_updated.as_str()),
+                );
+                tx.execute(
+                    "INSERT INTO sync_tombstones (entity_type, entity_id, deleted_at) VALUES ('server_tag_link', ?1, ?2)
+                     ON CONFLICT(entity_type, entity_id) DO UPDATE SET deleted_at = excluded.deleted_at",
+                    rusqlite::params![tomb_id, deleted_at],
+                )?;
+            }
+        }
+
+        for tag_id in tag_ids {
+            if !existing_map.contains_key(tag_id.as_str()) {
+                Self::upsert_server_tag_link_tx(&tx, server_id, tag_id)?;
+            }
         }
         tx.commit()?;
         Ok(())
@@ -966,16 +1078,31 @@ impl Database {
         }
         for server_id in &servers {
             for tag_id in &remove_tags {
-                tx.execute(
+                let prev_updated: Option<String> = tx
+                    .query_row(
+                        "SELECT updated_at FROM server_tag_links WHERE server_id = ?1 AND tag_id = ?2",
+                        rusqlite::params![server_id, tag_id],
+                        |row| row.get(0),
+                    )
+                    .optional()?;
+                if tx.execute(
                     "DELETE FROM server_tag_links WHERE server_id = ?1 AND tag_id = ?2",
                     rusqlite::params![server_id, tag_id],
-                )?;
+                )? > 0
+                {
+                    let tomb_id = format!("{server_id}:{tag_id}");
+                    let deleted_at = crate::sync::merge::monotonic_timestamp(
+                        prev_updated.as_deref().filter(|s| !s.is_empty()),
+                    );
+                    tx.execute(
+                        "INSERT INTO sync_tombstones (entity_type, entity_id, deleted_at) VALUES ('server_tag_link', ?1, ?2)
+                         ON CONFLICT(entity_type, entity_id) DO UPDATE SET deleted_at = excluded.deleted_at",
+                        rusqlite::params![tomb_id, deleted_at],
+                    )?;
+                }
             }
             for tag_id in &add_tags {
-                tx.execute(
-                    "INSERT OR IGNORE INTO server_tag_links (server_id, tag_id) VALUES (?1, ?2)",
-                    rusqlite::params![server_id, tag_id],
-                )?;
+                Self::upsert_server_tag_link_tx(&tx, server_id, tag_id)?;
             }
         }
         tx.commit()?;
@@ -2137,5 +2264,108 @@ mod temporary_connection_tests {
 
         assert_eq!(db.list_servers().unwrap().len(), 0);
         assert!(db.server_organization().unwrap().tag_links.is_empty());
+    }
+
+    #[test]
+    fn has_encrypted_vault_data_detects_proxy_password_and_plugin_secrets() {
+        let db = Database::new(":memory:").unwrap();
+        let conn = db.conn.lock().unwrap();
+        conn.execute("DELETE FROM credential_vault", []).unwrap();
+        assert!(!Database::has_encrypted_vault_data(&conn).unwrap());
+
+        conn.execute(
+            "INSERT INTO servers (id, name, host, port, username, proxy_password, created_at, updated_at)
+             VALUES ('s-proxy', 'proxy', '192.0.2.10', 22, 'ops', 'ORB2:deadbeef', '', '')",
+            [],
+        )
+        .unwrap();
+        assert!(Database::has_encrypted_vault_data(&conn).unwrap());
+
+        conn.execute("DELETE FROM servers WHERE id = 's-proxy'", [])
+            .unwrap();
+        assert!(!Database::has_encrypted_vault_data(&conn).unwrap());
+
+        conn.execute(
+            "INSERT INTO plugin_secrets (plugin_id, secret_key, encrypted_value, updated_at)
+             VALUES ('com.orbit.k8s', 'token', 'ORB2:deadbeef', '')",
+            [],
+        )
+        .unwrap();
+        assert!(Database::has_encrypted_vault_data(&conn).unwrap());
+    }
+
+    #[test]
+    fn alter_migrations_ignore_duplicate_column_but_fail_closed_on_other_errors() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE sample (id TEXT PRIMARY KEY, name TEXT NOT NULL);")
+            .unwrap();
+        Database::run_idempotent_alter_migrations(
+            &conn,
+            &["ALTER TABLE sample ADD COLUMN extra TEXT NOT NULL DEFAULT ''"],
+        )
+        .unwrap();
+        // Idempotent re-run ignores duplicate column
+        Database::run_idempotent_alter_migrations(
+            &conn,
+            &["ALTER TABLE sample ADD COLUMN extra TEXT NOT NULL DEFAULT ''"],
+        )
+        .unwrap();
+        // Non-duplicate error (missing table / bad syntax) must fail closed
+        assert!(Database::run_idempotent_alter_migrations(
+            &conn,
+            &["ALTER TABLE missing_table ADD COLUMN extra TEXT"],
+        )
+        .is_err());
+        assert!(Database::run_idempotent_alter_migrations(
+            &conn,
+            &["ALTER TABLE sample ADD COLUMN ???"],
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn legacy_minimal_servers_schema_upgrades_reentrantly_preserving_data() {
+        let path = std::env::temp_dir().join(format!(
+            "orbit-legacy-upgrade-{}.db",
+            uuid::Uuid::new_v4()
+        ));
+        {
+            let conn = rusqlite::Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE servers (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    host TEXT NOT NULL,
+                    port INTEGER NOT NULL DEFAULT 22,
+                    group_name TEXT NOT NULL DEFAULT '',
+                    auth_type TEXT NOT NULL DEFAULT 'password',
+                    username TEXT NOT NULL,
+                    password TEXT NOT NULL DEFAULT '',
+                    private_key TEXT NOT NULL DEFAULT '',
+                    key_passphrase TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                INSERT INTO servers (id, name, host, port, group_name, auth_type, username, password, created_at, updated_at)
+                VALUES ('legacy-1', 'OldProd', '192.0.2.50', 22, 'Prod', 'password', 'ops', 'legacy-plain-pw', '2025-01-01T00:00:00Z', '2025-01-01T00:00:00Z');",
+            )
+            .unwrap();
+        }
+        {
+            let db = Database::new(path.to_str().unwrap()).unwrap();
+            let servers = db.list_servers().unwrap();
+            assert_eq!(servers.len(), 1);
+            assert_eq!(servers[0].id, "legacy-1");
+            assert_eq!(servers[0].password, "legacy-plain-pw");
+            assert!(servers[0].folder_id.is_some());
+        }
+        {
+            // Re-open to verify full reentrancy
+            let db = Database::new(path.to_str().unwrap()).unwrap();
+            let servers = db.list_servers().unwrap();
+            assert_eq!(servers.len(), 1);
+            assert_eq!(servers[0].password, "legacy-plain-pw");
+        }
+        let _ = std::fs::remove_file(&path);
     }
 }

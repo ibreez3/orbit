@@ -1,4 +1,4 @@
-# Orbit / Hostwren 插件接入与开发手册 (OPP v1.0)
+# Hostwren 插件接入与开发手册 (OPP v1.0)
 
 本文档面向两类读者：
 - **终端与运维用户**：如何通过在线插件市场安装/更新官方与社区插件、对接阿里云/腾讯云/Docker，以及接入团队内部私有插件源。
@@ -10,7 +10,7 @@
 
 ## 1. 架构与核心优势
 
-Orbit 插件体系运行在共享的 Rust 核心（`orbit-rs`）中，**一次开发即可同时在 macOS（SwiftUI）和 Windows（Tauri + React）原生运行**：
+Hostwren 插件体系运行在共享的 Rust 核心（`orbit-rs`）中，**一次开发即可同时在 macOS（SwiftUI）和 Windows（Tauri + React）原生运行**：
 
 | 层次 | 能力说明 | 适用场景 |
 | :--- | :--- | :--- |
@@ -19,7 +19,7 @@ Orbit 插件体系运行在共享的 Rust 核心（`orbit-rs`）中，**一次�
 | **L3 声明式 UI** | 插件返回结构化 JSON 块（`stats_row`、`action_bar`、`table` 含多选与 `bulkActions`、`key_value`、`code_block`、`form`、`markdown`、`empty_state`），由客户端原生渲染 | 零前端代码即可呈现高颜值交互式运维抽屉面板 |
 
 ### 安全隔离机制
-1. **凭据隔离**：插件声明的 `secrets` 全部使用 AES-256-GCM 独立加密存放在 Orbit Vault，按 `plugin_id` 命名空间隔离，无法跨插件读取。
+1. **凭据隔离**：插件声明的 `secrets` 全部使用 AES-256-GCM 独立加密存放在 Hostwren Vault，按 `plugin_id` 命名空间隔离，无法跨插件读取。
 2. **最小权限声明**：插件必须在 `manifest.yaml` 中显式声明 `permissions`（如 `ssh.exec`、`inventory.provide`、`panel.render`、`network`），宿主在反向回调时逐项校验。
 3. **在线安装安全流水线**：从在线市场安装时强制执行 **SHA-256 完整性校验**、**解压前路径穿越检查（防 Zip-Slip）**、**递归拒绝符号链接** 与 **`manifest.yaml` 预校验**；升级时自动保留已有配置与 Vault 加密凭据。
 
@@ -30,7 +30,7 @@ Orbit 插件体系运行在共享的 Rust 核心（`orbit-rs`）中，**一次�
 打开 **设置 → 插件**，你会看到三个标签页（macOS）或功能分区（Windows）：
 
 ### 2.1 在线插件市场（官方集合）
-Orbit 默认连接 GitHub 官方插件集合仓库：
+Hostwren 默认连接 GitHub 官方插件集合仓库：
 - 仓库地址：https://github.com/ibreez3/orbit-plugins
 - 索引地址：`https://raw.githubusercontent.com/ibreez3/orbit-plugins/main/registry.json`
 
@@ -41,7 +41,7 @@ Orbit 默认连接 GitHub 官方插件集合仓库：
 - **JMeter 压测控制台 (`com.orbit.jmeter`)**：通过 SSH/SFTP 编排单机与分布式（Master-Slave）JMeter 非 GUI 压测，支持实时进度刷新与一键拉回本地打开 HTML 报告（详见 [docs/jmeter-plugin.md](jmeter-plugin.md)）。
 - **日志高亮与排查片段包 (`com.orbit.log-pack`)**：L1 纯 YAML 零代码插件，自动注入错误/警告高亮与常用排障命令片段。
 
-当官方或社区发布新版本时，在线市场与已安装列表会自动展示 **「更新至 vX.Y.Z」** 按钮，一键在线热更新，无需升级 Orbit 主程序。
+当官方或社区发布新版本时，在线市场与已安装列表会自动展示 **「更新至 vX.Y.Z」** 按钮，一键在线热更新，无需升级 Hostwren 主程序。
 
 ### 2.2 右侧工具栏入口
 - 已安装并启用的面板类插件可在插件卡片中点击 **「固定右侧栏」**（最多固定 4 个快捷图标）。
@@ -51,7 +51,7 @@ Orbit 默认连接 GitHub 官方插件集合仓库：
 1. **从 GitHub 仓库或压缩包 URL 直装**：
    在 **自定义与源** 中粘贴任意 GitHub 仓库链接（如 `https://github.com/alice/orbit-plugin-k8s`，自动拉取 `main`/`master` 源码归档并识别单层根目录）或 `.tar.gz` / `.zip` 直链即可安装。
 2. **从本地目录或压缩包导入（适合开发调试）**：
-   直接选择包含 `manifest.yaml` 的本地插件文件夹或 `.tar.gz` / `.zip` 压缩包，Orbit 会校验后原子复制到插件目录并立即生效。
+   直接选择包含 `manifest.yaml` 的本地插件文件夹或 `.tar.gz` / `.zip` 压缩包，Hostwren 会校验后原子复制到插件目录并立即生效。
 3. **添加企业内网 / 团队私有插件源**：
    团队可以部署自己的 `registry.json`（格式见第 6 节），在 **自定义与源 → 在线插件市场源** 中添加名称与 URL，即可与官方源合并展示和推送更新。
 
@@ -95,7 +95,7 @@ contributes:
       tags: ["systemd", "logs"]
 ```
 
-在 Orbit **设置 → 插件 → 自定义与源 → 选择本地目录** 导入 `com.team.ops-pack/`，终端高亮与快捷命令片段立即生效。
+在 Hostwren **设置 → 插件 → 自定义与源 → 选择本地目录** 导入 `com.team.ops-pack/`，终端高亮与快捷命令片段立即生效。
 
 ---
 
@@ -149,7 +149,7 @@ contributes:
 
 ### 4.3 `bin/main.py` 通信与多选表格示例
 
-插件按行读取 `stdin` 的 JSON-RPC 2.0 请求，按行向 `stdout` 输出响应（**注意：调试日志请输出到 `stderr`，不要打印到 `stdout`**，Orbit 会在插件设置页展示最近的 `stderr` 日志）：
+插件按行读取 `stdin` 的 JSON-RPC 2.0 请求，按行向 `stdout` 输出响应（**注意：调试日志请输出到 `stderr`，不要打印到 `stdout`**，Hostwren 会在插件设置页展示最近的 `stderr` 日志）：
 
 ```python
 import json
@@ -294,7 +294,7 @@ for raw in sys.stdin:
 
 ## 5. 对接云厂商与外部 CMDB 资产同步
 
-如果插件声明了 `permissions: [inventory.provide]` 和 `contributes.inventoryProvider`，只需实现 `inventory.sync` 方法即可将阿里云、腾讯云、AWS、公司内部 CMDB 或堡垒机资产幂等同步到 Orbit 左侧服务器树：
+如果插件声明了 `permissions: [inventory.provide]` 和 `contributes.inventoryProvider`，只需实现 `inventory.sync` 方法即可将阿里云、腾讯云、AWS、公司内部 CMDB 或堡垒机资产幂等同步到 Hostwren 左侧服务器树：
 
 ```json
 {
@@ -332,7 +332,7 @@ for raw in sys.stdin:
    python3 scripts/build_registry.py
    python3 scripts/build_registry.py --check
    ```
-4. 提交 Pull Request，CI 自动完成 manifest 校验、确定性 SHA-256 核验与 Python 语法检查，合并后所有 Orbit 用户即可在「在线市场」看到并一键安装。
+4. 提交 Pull Request，CI 自动完成 manifest 校验、确定性 SHA-256 核验与 Python 语法检查，合并后所有 Hostwren 用户即可在「在线市场」看到并一键安装。
 
 ### 6.2 搭建企业内网私有源
 1. 克隆 `orbit-plugins` 到公司内网 GitLab / Gitea / 对象存储。
@@ -340,4 +340,4 @@ for raw in sys.stdin:
    ```bash
    python3 scripts/build_registry.py --base-url "https://git.internal.corp/ops/orbit-plugins/-/raw/main/dist"
    ```
-3. 让团队成员在 Orbit 的 **设置 → 插件 → 自定义与源 → 添加源** 填入私有 `registry.json` 地址即可。
+3. 让团队成员在 Hostwren 的 **设置 → 插件 → 自定义与源 → 添加源** 填入私有 `registry.json` 地址即可。

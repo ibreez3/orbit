@@ -9,7 +9,7 @@ echo "==> Generating Xcode project..."
 cd "$APP_DIR"
 xcodegen generate
 
-echo "==> Building Orbit (Release, Apple Silicon)..."
+echo "==> Building Hostwren (Release, Apple Silicon)..."
 xcodebuild -project Orbit.xcodeproj \
     -scheme Orbit \
     -skipPackagePluginValidation \
@@ -22,9 +22,9 @@ PRODUCT_DIR="$(
     xcodebuild -project Orbit.xcodeproj -scheme Orbit -configuration Release -showBuildSettings \
     | grep -m1 "BUILT_PRODUCTS_DIR" | awk '{print $3}'
 )"
-APP_PATH="$PRODUCT_DIR/Orbit.app"
+APP_PATH="$PRODUCT_DIR/Hostwren.app"
 
-echo "==> Verifying Orbit.app..."
+echo "==> Verifying Hostwren.app..."
 bash "$SCRIPT_DIR/verify-app.sh" "$APP_PATH"
 
 echo "==> Done!"

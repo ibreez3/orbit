@@ -119,49 +119,53 @@ struct ServerTreeSection: View {
     }
 
     private var header: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 6) {
             Image(systemName: "desktopcomputer")
                 .font(.system(size: 11))
                 .foregroundStyle(.blue)
             Text("服务器")
                 .font(.system(size: 12, weight: .semibold))
-            Spacer()
-            Button {
-                appState.openDialog()
-            } label: {
-                Image(systemName: "plus")
-                    .font(.system(size: 11, weight: .medium))
-                    .frame(width: 22, height: 22)
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            HStack(spacing: 2) {
+                Button {
+                    appState.openDialog()
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 11, weight: .medium))
+                        .frame(width: 20, height: 22)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .help("添加服务器")
+                .accessibilityLabel("添加服务器")
+                Button {
+                    beginCreatingFolder(parentId: nil)
+                } label: {
+                    Image(systemName: "folder.badge.plus")
+                        .font(.system(size: 11))
+                        .frame(width: 20, height: 22)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .help("新建目录")
+                .accessibilityLabel("新建目录")
+                Button {
+                    batchTagSheetTarget = BatchTagSheetTarget(folderId: nil)
+                } label: {
+                    Image(systemName: "tag")
+                        .font(.system(size: 11))
+                        .frame(width: 20, height: 22)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .help("批量打标签")
+                .accessibilityLabel("批量打标签")
             }
-            .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
-            .help("添加服务器")
-            .accessibilityLabel("添加服务器")
-            Button {
-                beginCreatingFolder(parentId: nil)
-            } label: {
-                Image(systemName: "folder.badge.plus")
-                    .font(.system(size: 11))
-                    .frame(width: 22, height: 22)
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
-            .help("新建目录")
-            .accessibilityLabel("新建目录")
-            Button {
-                batchTagSheetTarget = BatchTagSheetTarget(folderId: nil)
-            } label: {
-                Image(systemName: "tag")
-                    .font(.system(size: 11))
-                    .frame(width: 22, height: 22)
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
-            .help("批量打标签")
-            .accessibilityLabel("批量打标签")
             Text("\(inventoryState.servers.count)")
                 .font(.system(size: 10))
                 .foregroundStyle(.tertiary)
+                .lineLimit(1)
         }
         .padding(.leading, 12)
         .padding(.trailing, 8)
@@ -197,7 +201,8 @@ struct ServerTreeSection: View {
                             .frame(width: 14)
                         Text(title(for: view))
                             .font(.system(size: 11))
-                        Spacer()
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
                         Text("\(projection.servers(for: view).count)")
                             .font(.system(size: 10))
                             .foregroundStyle(.tertiary)
@@ -247,7 +252,8 @@ struct ServerTreeSection: View {
                     .frame(width: 14)
                 Text(title(for: .all))
                     .font(.system(size: 11))
-                Spacer()
+                    .lineLimit(1)
+                Spacer(minLength: 4)
                 Text("\(projection.servers(for: .all).count)")
                     .font(.system(size: 10))
                     .foregroundStyle(.tertiary)

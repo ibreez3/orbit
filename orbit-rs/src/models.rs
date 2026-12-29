@@ -9,10 +9,13 @@ pub struct Server {
     pub group_name: String,
     pub auth_type: String,
     pub username: String,
+    #[serde(default)]
     pub password: String,
+    #[serde(default)]
     pub private_key: String,
     pub key_source: String,
     pub key_file_path: String,
+    #[serde(default)]
     pub key_passphrase: String,
     pub credential_group_id: String,
     pub jump_server_id: String,
@@ -237,10 +240,13 @@ pub struct CredentialGroup {
     pub name: String,
     pub auth_type: String,
     pub username: String,
+    #[serde(default)]
     pub password: String,
+    #[serde(default)]
     pub private_key: String,
     pub key_source: String,
     pub key_file_path: String,
+    #[serde(default)]
     pub key_passphrase: String,
     pub created_at: String,
     pub updated_at: String,

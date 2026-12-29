@@ -5,7 +5,7 @@ let client = AgentSocketClient(socketPath: AgentPaths.socketPath)
 do {
     try client.connect(timeout: 1)
 } catch {
-    let executable = URL(fileURLWithPath: CommandLine.arguments[0])
+    let executable = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath()
     let appBundle = executable
         .deletingLastPathComponent()
         .deletingLastPathComponent()
@@ -25,7 +25,7 @@ do {
         Thread.sleep(forTimeInterval: 0.25)
     }
     if !connected {
-        FileHandle.standardError.write(Data("orbit-mcp: Orbit is not running\n".utf8))
+        FileHandle.standardError.write(Data("orbit-mcp: Hostwren is not running\n".utf8))
         exit(1)
     }
 }

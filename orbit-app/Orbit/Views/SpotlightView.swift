@@ -59,11 +59,28 @@ struct SpotlightView: View {
         }
     }
 
-    private var actions: [(title: String, icon: String, action: () -> Void)] {
-        var list: [(title: String, icon: String, action: () -> Void)] = []
+    private var actions: [(title: String, keywords: String, icon: String, action: () -> Void)] {
+        var list: [(title: String, keywords: String, icon: String, action: () -> Void)] = []
+        for entry in appState.workspaceTabPluginEntries {
+            list.append((
+                title: "打开\(entry.panel.title)",
+                keywords: "\(entry.plugin.manifest.name) \(entry.plugin.id) 测试 testing api flow curl 画布 编排",
+                icon: entry.panel.icon,
+                action: {
+                    appState.closeSpotlight()
+                    appState.openPluginWorkspaceTab(
+                        pluginId: entry.plugin.id,
+                        panelId: entry.panel.id,
+                        title: entry.panel.title,
+                        icon: entry.panel.icon
+                    )
+                }
+            ))
+        }
         if !appState.allBroadcastTargets.isEmpty {
             list.append((
                 title: appState.broadcastState.commandBarVisible ? "收起群发命令栏" : "打开群发命令栏（多会话发送）",
+                keywords: "broadcast 群发",
                 icon: "paperplane",
                 action: {
                     appState.closeSpotlight()
@@ -72,6 +89,7 @@ struct SpotlightView: View {
             ))
             list.append((
                 title: appState.broadcastState.syncInputEnabled ? "关闭实时同步输入" : "开启实时同步输入（广播键入）",
+                keywords: "sync broadcast 同步",
                 icon: "antenna.radiowaves.left.and.right",
                 action: {
                     appState.closeSpotlight()
@@ -82,6 +100,7 @@ struct SpotlightView: View {
         if appState.canUsePersistedServerTools {
             list.append((
                 title: "批量执行命令（多服务器）",
+                keywords: "batch 批量",
                 icon: "rectangle.stack",
                 action: {
                     appState.closeSpotlight()
@@ -90,27 +109,27 @@ struct SpotlightView: View {
             ))
         }
         list.append(contentsOf: [
-            (title: "添加服务器", icon: "plus.circle", action: {
+            (title: "添加服务器", keywords: "server ssh add", icon: "plus.circle", action: {
                 appState.closeSpotlight()
                 appState.openDialog()
             }),
-            (title: "从 SSH Config 导入…", icon: "doc.text.magnifyingglass", action: {
+            (title: "从 SSH Config 导入…", keywords: "import ssh config", icon: "doc.text.magnifyingglass", action: {
                 appState.closeSpotlight()
                 appState.uiState.sshConfigImportOpen = true
             }),
-            (title: "添加数据库连接", icon: "cylinder", action: {
+            (title: "添加数据库连接", keywords: "database db sql", icon: "cylinder", action: {
                 appState.closeSpotlight()
                 appState.openDatabaseConnectionDialog()
             }),
-            (title: "新建凭据组", icon: "key.badge.plus", action: {
+            (title: "新建凭据组", keywords: "credential key password", icon: "key.badge.plus", action: {
                 appState.closeSpotlight()
                 appState.openCgDialog()
             }),
-            (title: "打开设置", icon: "gearshape", action: {
+            (title: "打开设置", keywords: "settings preferences", icon: "gearshape", action: {
                 appState.closeSpotlight()
                 SettingsWindowController.shared.open(with: appState)
             }),
-            (title: "切换主题", icon: "circle.lefthalf.filled", action: {
+            (title: "切换主题", keywords: "theme dark light", icon: "circle.lefthalf.filled", action: {
                 let themes = AppTheme.allCases
                 let index = themes.firstIndex(of: appState.theme) ?? -1
                 appState.setTheme(themes[(index + 1) % themes.count])
@@ -277,9 +296,12 @@ struct SpotlightView: View {
         }
     }
 
-    private var filteredActions: [(title: String, icon: String, action: () -> Void)] {
+    private var filteredActions: [(title: String, keywords: String, icon: String, action: () -> Void)] {
         guard !normalizedQuery.isEmpty else { return actions }
-        return actions.filter { $0.title.lowercased().contains(normalizedQuery) }
+        return actions.filter {
+            $0.title.lowercased().contains(normalizedQuery) ||
+            $0.keywords.lowercased().contains(normalizedQuery)
+        }
     }
 
     private var normalizedQuery: String {

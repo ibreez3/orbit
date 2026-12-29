@@ -164,8 +164,7 @@ impl Gateway {
         Ok(())
     }
 
-    pub fn stop(&self) {
-        if let Ok(mut listener) = self.listener.lock() { if let Some(listener) = listener.take() { listener.abort(); } }
+    fn clear_runtime_state(&self) {
         if let Ok(mut inner) = self.inner.lock() {
             inner.enabled = false;
             let ids: Vec<_> = inner.sessions.keys().cloned().collect();
@@ -174,6 +173,20 @@ impl Gateway {
         }
         self.changed();
         self.clear_attention();
+    }
+
+    pub fn stop(&self) {
+        if let Ok(mut listener) = self.listener.lock() { if let Some(listener) = listener.take() { listener.abort(); } }
+        self.clear_runtime_state();
+    }
+
+    pub async fn stop_async(&self) {
+        let handle = self.listener.lock().ok().and_then(|mut listener| listener.take());
+        if let Some(handle) = handle {
+            handle.abort();
+            let _ = handle.await;
+        }
+        self.clear_runtime_state();
     }
 
     pub fn snapshot(&self) -> Result<Value, String> {
@@ -226,7 +239,7 @@ impl Gateway {
                     self.changed();
                     self.present_approval();
                 }
-                json!({"id":request.id,"ok":true,"result":{"status":"pending_approval","requestId":error["requestId"],"message":"请在 Orbit 中批准后重试相同操作"}})
+                json!({"id":request.id,"ok":true,"result":{"status":"pending_approval","requestId":error["requestId"],"message":"请在 Hostwren 中批准后重试相同操作"}})
             }
             Err(error) => json!({"id":request.id,"ok":false,"error":error}),
         }
@@ -524,15 +537,29 @@ pub fn gateway_redact_secrets(gateway: State<'_, Arc<Gateway>>, enabled: bool) -
 
 #[tauri::command]
 pub async fn gateway_enable(gateway: State<'_, Arc<Gateway>>, enabled: bool) -> Result<(), String> {
-    if !enabled { gateway.stop(); return Ok(()); }
+    if !enabled { gateway.stop_async().await; return Ok(()); }
     #[cfg(not(windows))]
     { Err("此 Agent 传输用于 Windows 命名管道".into()) }
     #[cfg(windows)]
     {
+        {
+            let mut listener = gateway.listener.lock().map_err(error)?;
+            if listener.as_ref().map(|listener| !listener.is_finished()).unwrap_or(false) { return Ok(()); }
+            listener.take();
+        }
+        let mut pipe = None;
+        for attempt in 0..5 {
+            match crate::agent_transport::create_pipe(true) {
+                Ok(created) => { pipe = Some(created); break; }
+                Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied && attempt < 4 => {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+                Err(err) => return Err(error(err)),
+            }
+        }
+        let mut pipe = pipe.ok_or_else(|| "无法创建本机 Agent 管道".to_string())?;
         let mut listener = gateway.listener.lock().map_err(error)?;
         if listener.as_ref().map(|listener| !listener.is_finished()).unwrap_or(false) { return Ok(()); }
-        listener.take();
-        let mut pipe = crate::agent_transport::create_pipe(true).map_err(error)?;
         gateway.inner.lock().map_err(error)?.enabled = true;
         let shared = gateway.inner().clone();
         *listener = Some(tokio::spawn(async move {

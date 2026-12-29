@@ -74,7 +74,7 @@ impl HostKeyVerifier {
         )
     }
 
-    fn verify_key(
+    pub fn verify_key(
         &self,
         db: &Database,
         host: &str,
@@ -102,9 +102,9 @@ impl HostKeyVerifier {
         }
         let current_fingerprint = fingerprint(key);
         let message = if previous_key.is_some() {
-            format!("SSH 主机指纹已变化，连接已阻止：{}:{}（{}）。请核对新旧指纹后在 Orbit 中确认，确认后重试连接。", host, port, current_fingerprint)
+            format!("SSH 主机指纹已变化，连接已阻止：{}:{}（{}）。请核对新旧指纹后在 Hostwren 中确认，确认后重试连接。", host, port, current_fingerprint)
         } else {
-            format!("SSH 主机指纹尚未信任，连接已阻止：{}:{}（{}）。请在 Orbit 中核对并确认指纹，然后重试连接。", host, port, current_fingerprint)
+            format!("SSH 主机指纹尚未信任，连接已阻止：{}:{}（{}）。请在 Hostwren 中核对并确认指纹，然后重试连接。", host, port, current_fingerprint)
         };
         let callback = self
             .callback
@@ -125,7 +125,7 @@ impl HostKeyVerifier {
                     existing.clone()
                 } else {
                     if pending.len() >= 128 {
-                        bail!("待确认的 SSH 主机指纹过多，请先处理 Orbit 中的确认请求");
+                        bail!("待确认的 SSH 主机指纹过多，请先处理 Hostwren 中的确认请求");
                     }
                     let request = HostKeyRequest {
                         id: uuid::Uuid::new_v4().to_string(),

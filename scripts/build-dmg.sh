@@ -2,7 +2,7 @@
 set -euo pipefail
 
 usage() {
-    echo "Usage: $0 <Orbit.app path> <output.dmg path> [volume name]"
+    echo "Usage: $0 <Hostwren.app path> <output.dmg path> [volume name]"
 }
 
 APP_PATH="${1:-${APP_PATH:-}}"

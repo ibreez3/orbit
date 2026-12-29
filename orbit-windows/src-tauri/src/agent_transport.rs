@@ -2,7 +2,7 @@
 pub fn pipe_name() -> String {
     let user = std::env::var("USERNAME").unwrap_or_default();
     let name: String = user.chars().map(|ch| if ch.is_alphanumeric() { ch } else { '_' }).collect();
-    format!(r"\\.\pipe\OrbitAgent-{name}")
+    format!(r"\\.\pipe\HostwrenAgent-{name}")
 }
 
 #[cfg(windows)]

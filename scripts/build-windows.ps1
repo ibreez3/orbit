@@ -1,4 +1,4 @@
-param([switch]$Bundle, [switch]$Test)
+param([switch]$Bundle, [switch]$Test, [switch]$SkipInstall)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $env:Path = $env:Path + ';' + [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
@@ -20,14 +20,20 @@ foreach ($tool in @('cargo', 'node', 'npm.cmd', 'perl', 'cmake', 'cl')) {
 if ($Bundle -and !$env:TAURI_SIGNING_PRIVATE_KEY) { throw 'TAURI_SIGNING_PRIVATE_KEY is required for signed Windows installers.' }
 Push-Location (Join-Path $root 'orbit-windows')
 try {
-    & npm.cmd ci
-    if ($LASTEXITCODE -ne 0) { throw 'npm ci failed.' }
+    if (!$SkipInstall) {
+        & npm.cmd ci
+        if ($LASTEXITCODE -ne 0) { throw 'npm ci failed.' }
+    }
     if ($Test) {
         & cargo test --locked --release --target-dir src-tauri/target --manifest-path ../orbit-rs/Cargo.toml --lib
         if ($LASTEXITCODE -ne 0) { throw 'Rust tests failed.' }
     }
-    & cargo build --locked --release --manifest-path src-tauri/Cargo.toml --bin orbit-cli
-    if ($LASTEXITCODE -ne 0) { throw 'Windows CLI build failed.' }
-    if ($Bundle) { & npm.cmd run tauri -- build --config src-tauri/bundle.windows.json -- --locked } else { & npm.cmd run tauri -- build --no-bundle -- --locked }
-    if ($LASTEXITCODE -ne 0) { throw 'Windows build failed.' }
+    & npm.cmd run build
+    if ($LASTEXITCODE -ne 0) { throw 'Frontend build failed.' }
+    & cargo build --locked --release --manifest-path src-tauri/Cargo.toml --bins --features tauri/custom-protocol
+    if ($LASTEXITCODE -ne 0) { throw 'Windows Rust build failed.' }
+    if ($Bundle) {
+        & npm.cmd run tauri -- build --config src-tauri/bundle.windows.json -- --locked
+        if ($LASTEXITCODE -ne 0) { throw 'Windows build failed.' }
+    }
 } finally { Pop-Location }

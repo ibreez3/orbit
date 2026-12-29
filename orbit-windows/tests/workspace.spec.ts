@@ -2107,3 +2107,303 @@ test('agent panel configures kubernetes capability boundaries and high-risk one-
   await page.getByRole('button', { name: '← 返回 Agent' }).click();
   await expect(page.getByRole('heading', { name: 'Agent 授权与活动' })).toBeVisible();
 });
+
+test('keyword highlights include expanded defaults, validate custom regex, and restore defaults while preserving custom rules', async ({ page }) => {
+  await page.getByLabel('设置', { exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: '设置' });
+  await dialog.getByRole('button', { name: '关键词高亮', exact: true }).click();
+
+  await expect(dialog.getByText('自定义关键词 (0)')).toBeVisible();
+  await expect(dialog.getByText('默认关键词 (14)')).toBeVisible();
+
+  const keywordValues = (scope: typeof dialog) => scope.locator('input[placeholder="关键词或正则表达式"]').evaluateAll(els => els.map(el => (el as HTMLInputElement).value));
+  await expect.poll(() => keywordValues(dialog)).toContain('\\bINFO\\b');
+  expect(await keywordValues(dialog)).toContain('\\b(?:\\d{1,3}\\.){3}\\d{1,3}\\b');
+
+  // Add an invalid empty-matching regex and verify inline validation and save block
+  await dialog.getByRole('button', { name: '添加关键词', exact: true }).click();
+  await expect(dialog.getByText('自定义关键词 (1)')).toBeVisible();
+  const customInput = dialog.locator('.keyword-group').first().locator('input[placeholder="关键词或正则表达式"]').first();
+  await customInput.fill('ERROR|');
+  await expect(dialog.locator('.keyword-inline-error')).toContainText('不能匹配空字符串');
+  await dialog.getByRole('button', { name: '保存设置', exact: true }).click();
+  await expect(dialog.locator('.error')).toContainText('不能匹配空字符串');
+
+  // Replace with valid custom rule, save, and verify persistence after reload
+  await customInput.fill('MY_DEPLOY_ERR');
+  await dialog.getByRole('button', { name: '保存设置', exact: true }).click();
+  await expect(dialog).toBeHidden();
+
+  await page.reload();
+  await page.getByLabel('设置', { exact: true }).click();
+  const reloadedDialog = page.getByRole('dialog', { name: '设置' });
+  await reloadedDialog.getByRole('button', { name: '关键词高亮', exact: true }).click();
+  await expect(reloadedDialog.getByText('自定义关键词 (1)')).toBeVisible();
+  await expect.poll(() => keywordValues(reloadedDialog)).toContain('MY_DEPLOY_ERR');
+
+  // Delete the first default rule, restore defaults, and verify both default & custom rule remain
+  await reloadedDialog.locator('.keyword-group').nth(1).getByRole('button', { name: '删除关键词', exact: true }).first().click();
+  await expect.poll(() => keywordValues(reloadedDialog)).not.toContain('ERROR');
+  await reloadedDialog.getByRole('button', { name: '恢复默认关键词', exact: true }).click();
+  await expect.poll(() => keywordValues(reloadedDialog)).toContain('ERROR');
+  expect(await keywordValues(reloadedDialog)).toContain('MY_DEPLOY_ERR');
+});
+
+test('plugin declarative highlights/snippets, direct settings jump, markdown drawer, and webview workspace tab bridge work end-to-end', async ({ page }) => {
+  await page.route('http://orbit-plugin.localhost/**', route => route.fulfill({
+    contentType: 'text/html; charset=utf-8',
+    body: `<!doctype html><html><head><meta charset="utf-8"><script>
+      (function(){
+        const token = new URLSearchParams(location.search).get('__orbit_token') || '';
+        const pending = new Map();
+        let seq = 0;
+        let currentTheme = {};
+        window.addEventListener('message', e => {
+          if (e.source !== window.parent || !e.data || !e.data.__orbitBridge || e.data.token !== token) return;
+          if (e.data.kind === 'theme') {
+            currentTheme = e.data.theme || {};
+            document.getElementById('theme').textContent = currentTheme.colorScheme || 'none';
+          }
+          if (e.data.kind === 'resolve') {
+            const entry = pending.get(e.data.id);
+            if (!entry) return;
+            pending.delete(e.data.id);
+            if (e.data.ok) entry.resolve(e.data.payload);
+            else entry.reject(new Error(String(e.data.payload)));
+          }
+        });
+        window.orbit = {
+          call: (method, params) => new Promise((resolve, reject) => {
+            const id = 'r-' + (++seq);
+            pending.set(id, { resolve, reject });
+            window.parent.postMessage({ __orbitBridge: true, token, id, kind: 'rpc', method, params: params || {} }, '*');
+          }),
+          readClipboard: () => new Promise((resolve, reject) => {
+            const id = 'p-' + (++seq);
+            pending.set(id, { resolve, reject });
+            window.parent.postMessage({ __orbitBridge: true, token, id, kind: 'clipboard_read' }, '*');
+          }),
+          getTheme: () => currentTheme,
+        };
+        window.addEventListener('DOMContentLoaded', async () => {
+          window.parent.postMessage({ __orbitBridge: true, token, kind: 'ready' }, '*');
+          const ping = await window.orbit.call('testing.ping', { from: 'win' });
+          document.getElementById('rpc').textContent = ping.reply;
+          try {
+            await window.orbit.readClipboard();
+            document.getElementById('perm').textContent = 'ALLOWED';
+          } catch (err) {
+            document.getElementById('perm').textContent = 'DENIED:' + err.message;
+          }
+        });
+      })();
+    </script></head><body><div id="theme"></div><div id="rpc"></div><div id="perm"></div></body></html>`,
+  }));
+
+  await page.evaluate(() => {
+    const state = {
+      k8sEnabled: true,
+      testingEnabled: true,
+      calls: [] as { pluginId: string; method: string; params: Record<string, unknown> }[],
+    };
+    (window as any).__pluginEco = state;
+    const makeCatalog = () => ({
+      pluginsDir: 'C:/plugins',
+      installed: [
+        {
+          id: 'com.orbit.k8s',
+          path: 'C:/plugins/com.orbit.k8s',
+          enabled: state.k8sEnabled,
+          pinned: true,
+          pinOrder: 1,
+          config: {},
+          configuredSecrets: [],
+          manifest: {
+            apiVersion: 'orbit.plugin/v1',
+            id: 'com.orbit.k8s',
+            name: 'K8s 运维',
+            version: '1.0.1',
+            author: 'Hostwren',
+            description: 'K8s 插件',
+            runtime: { type: 'process', command: 'python', args: ['bin/main.py'], timeoutMs: 30000 },
+            configSchema: [],
+            secrets: [],
+            permissions: ['panel.render'],
+            contributes: {
+              panels: [{ id: 'k8s-console', title: 'Kubernetes', icon: 'cube.transparent', location: 'right_dock', scope: 'any' }],
+              highlights: [{ id: 'k8s-err', pattern: 'CrashLoopBackOff', colorHex: '#ff453a' }],
+              snippets: [{ name: '查看异常 Pod', command: 'kubectl get pods -A', description: '列出异常 Pod', tags: ['k8s'] }],
+            },
+          },
+        },
+        {
+          id: 'com.orbit.testing',
+          path: 'C:/plugins/com.orbit.testing',
+          enabled: state.testingEnabled,
+          pinned: false,
+          pinOrder: 0,
+          config: {},
+          configuredSecrets: [],
+          manifest: {
+            apiVersion: 'orbit.plugin/v1.1',
+            id: 'com.orbit.testing',
+            name: '接口与功能测试工作台',
+            version: '0.1.0',
+            author: 'Hostwren',
+            description: '无限画布测试工作台',
+            runtime: { type: 'process', lifecycle: 'daemon', command: 'bin/orbit-testing-engine', args: [], timeoutMs: 60000 },
+            configSchema: [],
+            secrets: [],
+            permissions: ['panel.render', 'clipboard.write'],
+            contributes: {
+              panels: [{ id: 'testing-workbench', title: '测试工作台', icon: 'flask', location: 'workspace_tab', renderer: 'webview', entry: 'ui/index.html', scope: 'any' }],
+              highlights: [],
+              snippets: [],
+            },
+          },
+        },
+      ],
+    });
+    const orig = (window as any).__TAURI_INTERNALS__.invoke;
+    (window as any).__TAURI_INTERNALS__.invoke = async (command: string, args: any, options: any) => {
+      if (command === 'request') {
+        const params = args.args || {};
+        if (args.action === 'plugins.list') return makeCatalog();
+        if (args.action === 'plugins.set_state') {
+          if (params.plugin_id === 'com.orbit.testing') state.testingEnabled = params.enabled;
+          if (params.plugin_id === 'com.orbit.k8s') state.k8sEnabled = params.enabled;
+          return makeCatalog();
+        }
+        if (args.action === 'plugins.call') {
+          state.calls.push({ pluginId: params.plugin_id, method: params.method, params: params.params });
+          if (params.plugin_id === 'com.orbit.k8s' && params.method === 'panel.render') {
+            return {
+              result: {
+                title: 'Kubernetes',
+                blocks: [{ type: 'markdown', content: '### 集群概览\n\n- 状态正常\n\n```bash\nkubectl get nodes\n```' }],
+              },
+              toasts: [],
+            };
+          }
+          if (params.plugin_id === 'com.orbit.testing' && params.method === 'testing.ping') {
+            return { result: { reply: 'pong-from-host' }, toasts: [] };
+          }
+        }
+      }
+      return orig(command, args, options);
+    };
+  });
+
+  // Reload plugins catalog via Plugin Center "管理插件" -> jumps straight to 设置 -> 插件
+  await page.getByRole('button', { name: '插件扩展中心', exact: true }).click();
+  await page.getByRole('button', { name: '管理插件', exact: true }).click();
+  const settingsDialog = page.getByRole('dialog', { name: '设置' });
+  await expect(settingsDialog.getByRole('heading', { name: '插件', exact: true })).toBeVisible();
+  await expect(settingsDialog.getByText('守护进程')).toBeVisible();
+  await expect(settingsDialog.locator('.plugin-tag', { hasText: '工作台' })).toBeVisible();
+
+  // Plugin highlights appear inside Keyword Highlights "插件关键词" group
+  await settingsDialog.getByRole('button', { name: '关键词高亮', exact: true }).click();
+  await expect(settingsDialog.getByText('插件关键词 (1)')).toBeVisible();
+  await expect(settingsDialog.locator('.plugin-keyword-row')).toContainText('CrashLoopBackOff');
+  await settingsDialog.getByRole('button', { name: '关闭', exact: true }).click();
+
+  // Read-only plugin snippet appears in Snippets panel without edit/delete buttons
+  await page.getByRole('button', { name: '片段', exact: true }).click();
+  await expect(page.getByText('[K8s 运维] 查看异常 Pod')).toBeVisible();
+  await expect(page.getByRole('button', { name: '删除', exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: '关闭', exact: true }).click();
+
+  // Declarative plugin drawer renders Markdown via AIMarkdown & "插件配置" opens Settings -> 插件
+  await page.getByRole('button', { name: 'Kubernetes', exact: true }).click();
+  const drawer = page.getByRole('region', { name: 'Kubernetes' });
+  await expect(drawer.locator('.md-h3')).toContainText('集群概览');
+  await expect(drawer.locator('.ai-code-card')).toContainText('kubectl get nodes');
+  await drawer.getByRole('button', { name: '插件配置', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: '设置' }).getByRole('heading', { name: '插件', exact: true })).toBeVisible();
+
+  // Open workspace_tab plugin from Plugin Settings ("打开工作台") and verify bridge + theme + permission guard
+  await page.getByRole('dialog', { name: '设置' }).getByRole('button', { name: '打开工作台', exact: true }).click();
+  await expect(page.getByRole('tab', { name: '测试工作台' })).toBeVisible();
+  const frame = page.frameLocator('iframe.plugin-workspace-frame');
+  await expect(frame.locator('#theme')).toHaveText(/dark|light/);
+  await expect(frame.locator('#rpc')).toHaveText('pong-from-host');
+  await expect(frame.locator('#perm')).toContainText('DENIED:');
+
+  // Re-opening from topbar "+" menu deduplicates the tab
+  await page.getByLabel('新增', { exact: true }).click();
+  await page.locator('.new-menu').getByRole('button', { name: '打开测试工作台', exact: true }).click();
+  await expect(page.getByRole('tab', { name: '测试工作台' })).toHaveCount(1);
+
+  // Disabling the plugin auto-closes its workspace tab
+  await page.getByRole('button', { name: '插件扩展中心', exact: true }).click();
+  await page.getByRole('button', { name: '管理插件', exact: true }).click();
+  const testingCard = page.locator('.plugin-card', { hasText: '接口与功能测试工作台' });
+  await testingCard.getByRole('checkbox', { name: '启用' }).uncheck();
+  await expect(page.getByRole('tab', { name: '测试工作台' })).toHaveCount(0);
+});
+
+test('Agent panel restart gateway button handles idle restart and active-session confirmation', async ({ page }) => {
+  await page.evaluate(() => {
+    const internals = (window as any).__TAURI_INTERNALS__;
+    const original = internals.invoke.bind(internals);
+    const state = {
+      enabled: true,
+      calls: [] as boolean[],
+      sessions: [] as { sessionId: string; agentName: string; createdAt: number; openJobCount: number; writeServers: string[] }[],
+    };
+    (window as any).__restartGatewayState = state;
+    internals.invoke = async (command: string, args: any, options: any) => {
+      if (command === 'gateway_snapshot') {
+        return {
+          enabled: state.enabled,
+          redactSecrets: true,
+          exposed: [],
+          approvals: [],
+          sessions: state.sessions,
+          audit: [],
+        };
+      }
+      if (command === 'gateway_enable') {
+        state.calls.push(Boolean(args?.enabled));
+        state.enabled = Boolean(args?.enabled);
+        if (!state.enabled) {
+          state.sessions = [];
+        }
+        return null;
+      }
+      return original(command, args, options);
+    };
+  });
+
+  await page.getByLabel('工作区操作').click();
+  await page.getByRole('button', { name: 'Agent', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Agent 授权与活动' })).toBeVisible();
+
+  const restartButton = page.getByRole('button', { name: '重启网关', exact: true });
+  await expect(restartButton).toBeEnabled();
+
+  // Idle restart (0 active sessions) invokes false -> true without confirmation dialog
+  await restartButton.click();
+  await expect.poll(() => page.evaluate(() => (window as any).__restartGatewayState.calls)).toEqual([false, true]);
+
+  // Seed an active session and verify dismissing confirm cancels the restart
+  await page.evaluate(() => {
+    (window as any).__restartGatewayState.calls = [];
+    (window as any).__restartGatewayState.sessions = [
+      { sessionId: 'sess-1', agentName: 'Codex', createdAt: 1700000000, openJobCount: 0, writeServers: [] },
+    ];
+    window.dispatchEvent(new Event('focus'));
+  });
+  await expect(page.getByText('1 个会话')).toBeVisible();
+
+  page.once('dialog', dialog => dialog.dismiss());
+  await restartButton.click();
+  await expect.poll(() => page.evaluate(() => (window as any).__restartGatewayState.calls)).toEqual([]);
+
+  // Accepting confirm restarts the gateway and clears active sessions
+  page.once('dialog', dialog => dialog.accept());
+  await restartButton.click();
+  await expect.poll(() => page.evaluate(() => (window as any).__restartGatewayState.calls)).toEqual([false, true]);
+  await expect(page.getByText('0 个会话')).toBeVisible();
+});

@@ -16,8 +16,8 @@ Windows 使用 Tauri updater + NSIS；macOS 继续使用 Sparkle。应用标识�
 - Actions Secret `WINDOWS_UPDATER_PRIVATE_KEY` 保存 Tauri 签名私钥；加密私钥时另设 `WINDOWS_UPDATER_KEY_PASSWORD`。
 - 本地构建通过 `TAURI_SIGNING_PRIVATE_KEY` 指向私钥文件（或私钥内容），必要时设置 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`，再运行 `scripts/build-windows.ps1 -Bundle`。
 - 每次发布同步更新 `orbit-windows/package.json`、`package-lock.json`、`src-tauri/Cargo.toml`、`Cargo.lock`、`tauri.conf.json` 的应用版本。版本必须与发布 tag 去掉 `v` 后完全一致，且高于已发布的 Windows 版本。两端统一稳定版本为 `v0.1.3`，高于 Windows 验收版本 0.1.2。与 macOS 联合发布还需遵守 macOS 的版本/build 规则。
-- 同一次 Release published 同时触发 macOS `Release DMG` 和 Windows `Release Windows`。两条流水线按平台使用独立并发组，可在 macOS runner 和 Windows runner 上并行构建；同平台的发布仍串行执行。两端上传不同名称的资产到同一个 Release，分别更新 appcast 与 Windows 清单；并发推送 develop 时会先 rebase 再重试。实际并行启动时间取决于 runner 是否空闲。
-- `.github/workflows/release-windows.yml` 响应 Release published，或手动输入已有 tag。流水线验证版本、运行前端测试、构建 NSIS 与 `.sig`，上传版本专属 EXE、签名和 `windows-update.json`。已有资产不会覆盖，防止相同版本被重签或替换。
+- 同一次 Release published 触发统一的 `Release` 工作流（`.github/workflows/release.yml`）：先在 `ubuntu-latest` 上运行 `preflight` 统一校验双端版本、签名 Secret、发布脚本单测与 Release 说明（发布事件会转发到默认分支 `main` 以共享并刷新编译缓存），通过后在 macOS 和 Windows runner 上并行执行 `build-macos` 与 `build-windows`（两端使用独立并发组，同平台发布仍串行）。两端上传不同名称的资产到同一个 Release，分别更新 appcast 与 Windows 清单；并发推送 develop 时会先 rebase 再重试。实际并行启动时间取决于 runner 是否空闲。
+- `build-windows` 响应 `preflight` 输出，利用缓存构建 NSIS 与 `.sig`，上传版本专属 EXE、签名和 `windows-update.json`（前端构建与 E2E、Rust 核心单测由 `CI` 工作流在合入前把关）。已有资产不会覆盖，防止相同版本被重签或替换。
 - 稳定 tag 成功上传后才更新 develop 的稳定清单；预览 tag 仅上传 Release 资产，不进入稳定更新通道。新旧版本比较防止旧工作流把清单回退。稳定清单更新失败时，现有客户端仍停留在上一版，可修复权限后发布更高版本。
 - Release 正文不能为空，作为客户端更新说明。GitHub Latest 标记不控制 Windows 通道。
 - 应备份私钥；更换公钥会中断旧客户端升级链，需要用旧密钥签发包含新公钥的过渡版本。

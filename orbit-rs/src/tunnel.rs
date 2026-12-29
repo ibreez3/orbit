@@ -303,6 +303,150 @@ impl TunnelRegistry {
         }
     }
 
+    fn find_reusable_socks5<'a>(
+        map: &'a HashMap<String, Arc<TunnelRuntime>>,
+        server_id: &str,
+        owner_session: &str,
+    ) -> Option<&'a Arc<TunnelRuntime>> {
+        map.values().find(|rt| {
+            !rt.stop_flag.load(Ordering::Relaxed)
+                && rt.kind == "dynamic_socks5"
+                && rt.server_id == server_id
+                && rt.owner_session.as_deref() == Some(owner_session)
+        })
+    }
+
+    pub fn ensure_ephemeral_socks5(
+        &self,
+        db: &Database,
+        server_id: &str,
+        owner_session: &str,
+    ) -> Result<TunnelRuntimeStatus> {
+        if let Ok(map) = self.active.lock() {
+            if let Some(rt) = Self::find_reusable_socks5(&map, server_id, owner_session) {
+                return Ok(rt.snapshot());
+            }
+        }
+        let server = db.get_server(server_id)?;
+        let guard = transport::create_session(&server, db)?;
+        let id = format!("ephemeral-socks5-{}-{}", owner_session, server_id);
+        let stop_flag = Arc::new(AtomicBool::new(false));
+        self.spawn_socks5_runtime(
+            id,
+            server_id.to_string(),
+            Some(owner_session.to_string()),
+            "127.0.0.1".to_string(),
+            0,
+            "FollowSession".to_string(),
+            guard,
+            stop_flag,
+            true,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn spawn_socks5_runtime(
+        &self,
+        id: String,
+        server_id: String,
+        owner_session: Option<String>,
+        bind_host: String,
+        bind_port: u16,
+        lifecycle: String,
+        guard: transport::SessionGuard,
+        stop_flag: Arc<AtomicBool>,
+        reuse_existing_for_owner: bool,
+    ) -> Result<TunnelRuntimeStatus> {
+        let listener = TcpListener::bind((bind_host.as_str(), bind_port))
+            .map_err(|e| anyhow!("绑定 SOCKS5 端口 {}:{} 失败: {}", bind_host, bind_port, e))?;
+        let actual_port = listener.local_addr()?.port();
+        listener.set_nonblocking(true)?;
+
+        let runtime = Arc::new(TunnelRuntime {
+            id: id.clone(),
+            server_id: server_id.clone(),
+            owner_session: owner_session.clone(),
+            kind: "dynamic_socks5".to_string(),
+            bind_host,
+            actual_bind_port: actual_port,
+            target_host: String::new(),
+            target_port: 0,
+            lifecycle,
+            active_connections: AtomicUsize::new(0),
+            bytes_in: AtomicU64::new(0),
+            bytes_out: AtomicU64::new(0),
+            last_error: Mutex::new(None),
+            stop_flag: stop_flag.clone(),
+        });
+        let status = runtime.snapshot();
+        {
+            let mut map = self
+                .active
+                .lock()
+                .map_err(|_| anyhow!("隧道注册表锁定失败"))?;
+            if reuse_existing_for_owner {
+                if let Some(owner) = owner_session.as_deref() {
+                    if let Some(existing) = Self::find_reusable_socks5(&map, &server_id, owner) {
+                        stop_flag.store(true, Ordering::SeqCst);
+                        return Ok(existing.snapshot());
+                    }
+                }
+            }
+            if let Some(prev) = map.insert(id, runtime.clone()) {
+                prev.stop_flag.store(true, Ordering::SeqCst);
+            }
+        }
+
+        let session_guard = Arc::new(Mutex::new(guard));
+        std::thread::spawn(move || {
+            while !stop_flag.load(Ordering::Relaxed) {
+                match listener.accept() {
+                    Ok((mut tcp, _)) => {
+                        let rt = runtime.clone();
+                        let sg = session_guard.clone();
+                        let stop = stop_flag.clone();
+                        std::thread::spawn(move || {
+                            rt.active_connections.fetch_add(1, Ordering::Relaxed);
+                            let _ = tcp.set_read_timeout(Some(Duration::from_secs(5)));
+                            let _ = tcp.set_write_timeout(Some(Duration::from_secs(5)));
+                            match socks5_read_connect_request(&mut tcp) {
+                                Ok((dst_host, dst_port)) => {
+                                    match open_direct_channel(&sg, &dst_host, dst_port, &stop) {
+                                        Ok(channel) => {
+                                            if socks5_write_reply(&mut tcp, 0x00).is_ok() {
+                                                let _ = tcp.set_read_timeout(None);
+                                                let _ = tcp.set_write_timeout(None);
+                                                pump_tcp_and_channel(tcp, channel, &stop, &rt);
+                                            }
+                                        }
+                                        Err(e) => {
+                                            rt.set_error(e.to_string());
+                                            let _ = socks5_write_reply(&mut tcp, 0x05);
+                                        }
+                                    }
+                                }
+                                Err(e) => {
+                                    rt.set_error(e.to_string());
+                                }
+                            }
+                            rt.active_connections.fetch_sub(1, Ordering::Relaxed);
+                        });
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                    Err(e) => {
+                        runtime.set_error(format!("SOCKS5 接受连接失败: {e}"));
+                        break;
+                    }
+                }
+            }
+            stop_flag.store(true, Ordering::SeqCst);
+        });
+
+        Ok(status)
+    }
+
     pub fn start_tunnel(
         &self,
         db: &Database,
@@ -384,83 +528,17 @@ impl TunnelRegistry {
 
                 Ok(status)
             }
-            "dynamic_socks5" => {
-                let listener = TcpListener::bind((rule.bind_host.as_str(), rule.bind_port))
-                    .map_err(|e| anyhow!("绑定 SOCKS5 端口 {}:{} 失败: {}", rule.bind_host, rule.bind_port, e))?;
-                let actual_port = listener.local_addr()?.port();
-                listener.set_nonblocking(true)?;
-
-                let runtime = Arc::new(TunnelRuntime {
-                    id: rule.id.clone(),
-                    server_id: rule.server_id.clone(),
-                    owner_session,
-                    kind: rule.kind.clone(),
-                    bind_host: rule.bind_host.clone(),
-                    actual_bind_port: actual_port,
-                    target_host: String::new(),
-                    target_port: 0,
-                    lifecycle: rule.lifecycle.clone(),
-                    active_connections: AtomicUsize::new(0),
-                    bytes_in: AtomicU64::new(0),
-                    bytes_out: AtomicU64::new(0),
-                    last_error: Mutex::new(None),
-                    stop_flag: stop_flag.clone(),
-                });
-                let status = runtime.snapshot();
-                self.active
-                    .lock()
-                    .map_err(|_| anyhow!("隧道注册表锁定失败"))?
-                    .insert(rule.id.clone(), runtime.clone());
-
-                let session_guard = Arc::new(Mutex::new(guard));
-                std::thread::spawn(move || {
-                    while !stop_flag.load(Ordering::Relaxed) {
-                        match listener.accept() {
-                            Ok((mut tcp, _)) => {
-                                let rt = runtime.clone();
-                                let sg = session_guard.clone();
-                                let stop = stop_flag.clone();
-                                std::thread::spawn(move || {
-                                    rt.active_connections.fetch_add(1, Ordering::Relaxed);
-                                    let _ = tcp.set_read_timeout(Some(Duration::from_secs(5)));
-                                    let _ = tcp.set_write_timeout(Some(Duration::from_secs(5)));
-                                    match socks5_read_connect_request(&mut tcp) {
-                                        Ok((dst_host, dst_port)) => {
-                                            match open_direct_channel(&sg, &dst_host, dst_port, &stop) {
-                                                Ok(channel) => {
-                                                    if socks5_write_reply(&mut tcp, 0x00).is_ok() {
-                                                        let _ = tcp.set_read_timeout(None);
-                                                        let _ = tcp.set_write_timeout(None);
-                                                        pump_tcp_and_channel(tcp, channel, &stop, &rt);
-                                                    }
-                                                }
-                                                Err(e) => {
-                                                    rt.set_error(e.to_string());
-                                                    let _ = socks5_write_reply(&mut tcp, 0x05);
-                                                }
-                                            }
-                                        }
-                                        Err(e) => {
-                                            rt.set_error(e.to_string());
-                                        }
-                                    }
-                                    rt.active_connections.fetch_sub(1, Ordering::Relaxed);
-                                });
-                            }
-                            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-                                std::thread::sleep(Duration::from_millis(20));
-                            }
-                            Err(e) => {
-                                runtime.set_error(format!("SOCKS5 接受连接失败: {e}"));
-                                break;
-                            }
-                        }
-                    }
-                    stop_flag.store(true, Ordering::SeqCst);
-                });
-
-                Ok(status)
-            }
+            "dynamic_socks5" => self.spawn_socks5_runtime(
+                rule.id,
+                rule.server_id,
+                owner_session,
+                rule.bind_host,
+                rule.bind_port,
+                rule.lifecycle,
+                guard,
+                stop_flag,
+                false,
+            ),
             "remote" => {
                 let (mut ssh_listener, bound_port) = guard
                     .session
@@ -730,4 +808,113 @@ pub fn socks5_read_connect_request<S: Read + Write>(stream: &mut S) -> Result<(S
 pub fn socks5_write_reply<W: Write>(writer: &mut W, rep: u8) -> io::Result<()> {
     writer.write_all(&[0x05, rep, 0x00, 0x01, 0, 0, 0, 0, 0, 0])?;
     writer.flush()
+}
+
+#[cfg(test)]
+impl TunnelRegistry {
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn insert_test_runtime(
+        &self,
+        id: &str,
+        server_id: &str,
+        owner_session: Option<&str>,
+        kind: &str,
+        lifecycle: &str,
+        actual_bind_port: u16,
+        last_error: Option<&str>,
+    ) -> Arc<AtomicBool> {
+        let stop_flag = Arc::new(AtomicBool::new(false));
+        let runtime = Arc::new(TunnelRuntime {
+            id: id.to_string(),
+            server_id: server_id.to_string(),
+            owner_session: owner_session.map(str::to_string),
+            kind: kind.to_string(),
+            bind_host: "127.0.0.1".to_string(),
+            actual_bind_port,
+            target_host: String::new(),
+            target_port: 0,
+            lifecycle: lifecycle.to_string(),
+            active_connections: AtomicUsize::new(0),
+            bytes_in: AtomicU64::new(0),
+            bytes_out: AtomicU64::new(0),
+            last_error: Mutex::new(last_error.map(str::to_string)),
+            stop_flag: stop_flag.clone(),
+        });
+        if let Some(prev) = self.active.lock().unwrap().insert(id.to_string(), runtime) {
+            prev.stop_flag.store(true, Ordering::SeqCst);
+        }
+        stop_flag
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ephemeral_socks5_reuses_despite_last_error_and_stops_replaced_runtime() {
+        let db = Database::new(":memory:").unwrap();
+        let registry = TunnelRegistry::new();
+        let server_id = "srv-ephemeral";
+        let owner = "plugin:com.test.socks";
+        let id = format!("ephemeral-socks5-{}-{}", owner, server_id);
+
+        // 1. Reuse ignores last_error when stop_flag is false.
+        let old_stop_flag = registry.insert_test_runtime(
+            &id,
+            server_id,
+            Some(owner),
+            "dynamic_socks5",
+            "FollowSession",
+            19001,
+            Some("transient error"),
+        );
+        let reused = registry
+            .ensure_ephemeral_socks5(&db, server_id, owner)
+            .unwrap();
+        assert_eq!(reused.id, id);
+        assert_eq!(reused.actual_bind_port, 19001);
+        assert!(!old_stop_flag.load(Ordering::SeqCst));
+
+        // 2. Check-and-insert under the same lock reuses the existing runtime
+        //    and marks the discarded candidate stop_flag true.
+        let candidate_stop_flag = Arc::new(AtomicBool::new(false));
+        let reused_in_spawn = registry
+            .spawn_socks5_runtime(
+                id.clone(),
+                server_id.to_string(),
+                Some(owner.to_string()),
+                "127.0.0.1".to_string(),
+                0,
+                "FollowSession".to_string(),
+                transport::SessionGuard::dummy_for_test(),
+                candidate_stop_flag.clone(),
+                true,
+            )
+            .unwrap();
+        assert_eq!(reused_in_spawn.actual_bind_port, 19001);
+        assert!(candidate_stop_flag.load(Ordering::SeqCst));
+        assert!(!old_stop_flag.load(Ordering::SeqCst));
+
+        // 3. Same-ID replacement sets stop_flag on the previous runtime via insert().
+        let replacement_stop_flag = Arc::new(AtomicBool::new(false));
+        let replaced = registry
+            .spawn_socks5_runtime(
+                id.clone(),
+                server_id.to_string(),
+                Some(owner.to_string()),
+                "127.0.0.1".to_string(),
+                0,
+                "FollowSession".to_string(),
+                transport::SessionGuard::dummy_for_test(),
+                replacement_stop_flag.clone(),
+                false,
+            )
+            .unwrap();
+        assert_ne!(replaced.actual_bind_port, 19001);
+        assert!(old_stop_flag.load(Ordering::SeqCst));
+        assert!(!replacement_stop_flag.load(Ordering::SeqCst));
+
+        registry.stop_all();
+    }
 }

@@ -541,10 +541,14 @@ final class OrbitUITests: XCTestCase {
     private func orbitCLIURL() throws -> URL {
         var directory = Bundle.main.bundleURL
         for _ in 0..<6 {
-            let candidate = directory
-                .appendingPathComponent("Orbit.app/Contents/MacOS/orbit-cli")
-            if FileManager.default.isExecutableFile(atPath: candidate.path) {
-                return candidate
+            for relativePath in [
+                "Hostwren.app/Contents/MacOS/orbit-cli",
+                "Orbit.app/Contents/MacOS/orbit-cli"
+            ] {
+                let candidate = directory.appendingPathComponent(relativePath)
+                if FileManager.default.isExecutableFile(atPath: candidate.path) {
+                    return candidate
+                }
             }
             directory.deleteLastPathComponent()
         }
@@ -558,7 +562,7 @@ final class OrbitUITests: XCTestCase {
             }
         }
         throw NSError(domain: "OrbitUITests", code: 1, userInfo: [
-            NSLocalizedDescriptionKey: "orbit-cli was not found in the built Orbit.app"
+            NSLocalizedDescriptionKey: "orbit-cli was not found in the built Hostwren.app"
         ])
     }
 

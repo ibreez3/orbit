@@ -1,4 +1,4 @@
-# Orbit Windows
+# Hostwren Windows
 
 Windows 客户端使用 Tauri 2、React、TypeScript 和 xterm.js，直接调用共享的 `orbit-core` Rust API。macOS 继续使用原生 SwiftUI/AppKit 和现有 C ABI。
 
@@ -55,4 +55,4 @@ cargo test --manifest-path orbit-rs/Cargo.toml credential_file::tests
 
 ## GitHub 构建
 
-同一次 Release 同时触发 `Release DMG` 与 `Release Windows`，分别构建 macOS DMG 和 Windows NSIS EXE。`agent/windows-release-validation` 分支的推送也会同时触发两端构建、测试和签名，但仅上传 Actions Artifacts，不创建 Release 或修改更新清单。详细配置见 [Windows 自动更新与发布](../docs/windows-updates.md)。
+同一次 Release 触发统一的 `Release` 工作流（`.github/workflows/release.yml`）：前置统一校验通过后并行构建 macOS DMG 和 Windows NSIS EXE。`agent/windows-release-validation` 分支的推送也会触发统一校验和双端构建、签名，但仅上传 Actions Artifacts，不创建 Release 或修改更新清单。详细配置见 [Windows 自动更新与发布](../docs/windows-updates.md)。

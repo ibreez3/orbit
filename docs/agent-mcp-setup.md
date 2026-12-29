@@ -11,7 +11,7 @@ Hostwren 可以让本机 AI Agent（Claude Code、Codex、DeepSeek Harness）访
 ## Claude Code
 
 ```bash
-claude mcp add orbit -- /Applications/Hostwren.app/Contents/MacOS/orbit-mcp
+claude mcp add hostwren -- /Applications/Hostwren.app/Contents/MacOS/orbit-mcp
 ```
 
 启动 Claude Code 后第一次调用 Hostwren 工具时，Hostwren 会弹出接入确认。批准后即可使用：
@@ -35,7 +35,7 @@ docker exec <container> cat /app/config.yml
 在 `~/.codex/config.toml` 中增加：
 
 ```toml
-[mcp_servers.orbit]
+[mcp_servers.hostwren]
 command = "/Applications/Hostwren.app/Contents/MacOS/orbit-mcp"
 ```
 
@@ -84,8 +84,8 @@ export ORBIT_AGENT_SESSION=<sessionId>
 - **读操作**：直接执行，不需要逐条确认。
 - **写操作**：第一次写操作在 Hostwren 弹一次授权，按“AI 会话 + 服务器”记住；当前会话内该服务器后续写操作不再询问。
 - **shell**：持久 shell 需要写授权。
-- **审计**：接入、写授权、命令、退出码和输出长度记录在 `~/Library/Application Support/Orbit/agent/audit.log`，并显示在设置 → AI Agent → AI 活动。
-- **CLI 会话**：每次 `orbit-cli auth` 创建独立会话；token 存在 `~/Library/Application Support/Orbit/agent/cli-sessions/<sessionId>.json`（0600），不打印到 stdout。
+- **审计**：接入、写授权、命令、退出码和输出长度记录在 `~/Library/Application Support/Hostwren/agent/audit.log`，并显示在设置 → AI Agent → AI 活动。
+- **CLI 会话**：每次 `orbit-cli auth` 创建独立会话；token 存在 `~/Library/Application Support/Hostwren/agent/cli-sessions/<sessionId>.json`（0600），不打印到 stdout。
 
 ## 安全边界
 
@@ -119,7 +119,7 @@ MCP 对应工具为 `orbit_db_list`、`orbit_db_schema`、`orbit_db_query`。MyS
 
 ## 动态插件 MCP 工具与 Kubernetes 能力边界
 
-启用带有 `ai.tool` 权限的插件（例如官方 `com.orbit.k8s` 插件）后，Orbit 网关会通过 `list_tools` 动态合并已开放且启用的 MCP 工具：
+启用带有 `ai.tool` 权限的插件（例如官方 `com.orbit.k8s` 插件）后，Hostwren 网关会通过 `list_tools` 动态合并已开放且启用的 MCP 工具：
 
 - `orbit-cli tools`：查看当前静态与动态插件 MCP 工具列表。
 - `orbit-cli call <mcpName> '<json>'`：调用任意静态或插件 MCP 工具（macOS 与 Windows 统一支持）。

@@ -404,7 +404,7 @@ export function Databases({
   }
 
   async function restore(importMode?: string) {
-    const backup = await open({ multiple: false, filters: [{ name: 'Orbit 数据库备份', extensions: ['json'] }] });
+    const backup = await open({ multiple: false, filters: [{ name: 'Hostwren 数据库备份', extensions: ['json'] }] });
     if (typeof backup !== 'string') return;
     if (importMode) {
       await run(async () => setPlan(await request<Plan>('database.prepare_import', { id: selected, database_name: databaseName, backup_path: backup, mode: importMode })));

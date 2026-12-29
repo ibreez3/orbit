@@ -124,9 +124,9 @@ function saveParamHistory(values: Record<string, string>) {
   localStorage.setItem('orbit-snippet-params', JSON.stringify(merged));
 }
 
-type Snippet = { id: string; name: string; command: string; group: string; description?: string; tags?: string[] };
+type Snippet = { id: string; name: string; command: string; group: string; description?: string; tags?: string[]; readonly?: boolean; pluginName?: string };
 
-export function Snippets({ close, insert, server }: { close: () => void; insert: (text: string) => void; server?: Server }) {
+export function Snippets({ close, insert, server, pluginSnippets = [] }: { close: () => void; insert: (text: string) => void; server?: Server; pluginSnippets?: Snippet[] }) {
   const [snippets, setSnippets] = useState<Snippet[]>(() => { try { return JSON.parse(localStorage.getItem('orbit-snippets') || '[]'); } catch { return []; } });
   const [editing, setEditing] = useState<Snippet>({ id: '', name: '', command: '', group: '' });
   const [query, setQuery] = useState('');
@@ -143,13 +143,15 @@ export function Snippets({ close, insert, server }: { close: () => void; insert:
     window.dispatchEvent(new Event('orbit-assets-changed'));
   }
 
+  const allSnippets = useMemo(() => [...snippets, ...pluginSnippets], [snippets, pluginSnippets]);
+
   const allTags = useMemo(() => {
     const set = new Set<string>();
-    for (const s of snippets) for (const t of s.tags || []) if (t.trim()) set.add(t.trim());
+    for (const s of allSnippets) for (const t of s.tags || []) if (t.trim()) set.add(t.trim());
     return Array.from(set);
-  }, [snippets]);
+  }, [allSnippets]);
 
-  const filtered = snippets.filter(snippet => {
+  const filtered = allSnippets.filter(snippet => {
     if (selectedTag && !(snippet.tags || []).includes(selectedTag)) return false;
     return `${snippet.name} ${snippet.group} ${snippet.command} ${snippet.description || ''} ${(snippet.tags || []).join(' ')}`.toLowerCase().includes(query.toLowerCase());
   });
@@ -235,6 +237,7 @@ export function Snippets({ close, insert, server }: { close: () => void; insert:
         return <div className={layoutMode === 'grid' ? 'snippet-tile' : 'row'} key={snippet.id}>
           <span>
             <strong>{snippet.group ? `${snippet.group} / ` : ''}{snippet.name}</strong>
+            {snippet.readonly && <span className="stat-badge" style={{ marginLeft: 6 }}>插件</span>}
             {hasParams && <span className="stat-badge" style={{ marginLeft: 6 }}>动态参数</span>}
             {snippet.description && <small style={{ display: 'block' }}>{snippet.description}</small>}
             {!!snippet.tags?.length && <small style={{ display: 'block' }}>{snippet.tags.join(' · ')}</small>}
@@ -243,8 +246,12 @@ export function Snippets({ close, insert, server }: { close: () => void; insert:
           <div className="toolbar">
             <button type="button" onClick={() => void navigator.clipboard.writeText(snippet.command).catch(err => setError(message(err)))}>复制</button>
             <button type="button" className="primary" onClick={() => triggerSnippet(snippet)}>{hasParams ? '填参插入' : '插入终端'}</button>
-            <button type="button" onClick={() => setEditing(snippet)}>编辑</button>
-            <button type="button" onClick={() => { if (window.confirm(`删除片段“${snippet.name}”？`)) save(snippets.filter(item => item.id !== snippet.id)); }}>删除</button>
+            {!snippet.readonly && (
+              <>
+                <button type="button" onClick={() => setEditing(snippet)}>编辑</button>
+                <button type="button" onClick={() => { if (window.confirm(`删除片段“${snippet.name}”？`)) save(snippets.filter(item => item.id !== snippet.id)); }}>删除</button>
+              </>
+            )}
           </div>
         </div>;
       })}

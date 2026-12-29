@@ -14,7 +14,7 @@ fn send(request: Value) -> Result<Value, String> {
         match std::fs::OpenOptions::new().read(true).write(true).open(&path) {
             Ok(value) => { pipe = Some(value); break; }
             Err(error) if error.raw_os_error() == Some(231) => std::thread::sleep(std::time::Duration::from_millis(50)),
-            Err(error) => return Err(format!("无法连接 Orbit Agent 网关：{error}")),
+            Err(error) => return Err(format!("无法连接 Hostwren Agent 网关：{error}")),
         }
     }
     let mut pipe = pipe.ok_or("Agent 网关忙，请稍后重试")?;
@@ -66,7 +66,7 @@ fn auth(client: &str) -> Result<Value, String> {
         if response["result"]["status"] == "approved" {
             stored = response["result"]["session"].clone(); credentials(client, Some(&stored))?; return Ok(stored);
         }
-        if response["result"]["status"] == "pending" { return Ok(json!({"status":"pending_approval","requestId":id,"message":"请在 Orbit 中批准客户端连接后重试"})); }
+        if response["result"]["status"] == "pending" { return Ok(json!({"status":"pending_approval","requestId":id,"message":"请在 Hostwren 中批准客户端连接后重试"})); }
         if response["result"]["status"] == "denied" { credentials(client, Some(&Value::Null))?; return Err("用户拒绝了客户端连接".into()); }
     }
     let response = exchange("hello", json!({"clientName":client,"clientVersion":env!("CARGO_PKG_VERSION"),"bridgeVersion":"1","parentPid":std::process::id(),"parentPath":std::env::current_exe().ok()}), &Value::Null, None)?;
@@ -85,7 +85,7 @@ fn call(client: &str, tool: &str, args: Value) -> Result<Value, String> {
 fn catalog() -> Value {
     let definitions = [
         ("orbit_list_servers", "List explicitly exposed servers", json!({}), vec![]),
-        ("orbit_exec", "Execute an SSH command; writes require approval in Orbit", json!({"server":{"type":"string"},"command":{"type":"string"},"mode":{"type":"string","enum":["read","write"]},"timeoutMs":{"type":"integer","minimum":1,"maximum":300000},"waitMs":{"type":"integer","minimum":0,"maximum":30000},"maxOutputBytes":{"type":"integer","minimum":1024,"maximum":1048576},"idempotencyKey":{"type":"string"}}), vec!["server","command"]),
+        ("orbit_exec", "Execute an SSH command; writes require approval in Hostwren", json!({"server":{"type":"string"},"command":{"type":"string"},"mode":{"type":"string","enum":["read","write"]},"timeoutMs":{"type":"integer","minimum":1,"maximum":300000},"waitMs":{"type":"integer","minimum":0,"maximum":30000},"maxOutputBytes":{"type":"integer","minimum":1024,"maximum":1048576},"idempotencyKey":{"type":"string"}}), vec!["server","command"]),
         ("orbit_shell_open", "Open a persistent SSH shell with explicit write approval", json!({"server":{"type":"string"}}), vec!["server"]),
         ("orbit_shell_exec", "Run a command in this session's persistent shell", json!({"shellId":{"type":"string"},"command":{"type":"string"},"timeoutMs":{"type":"integer","minimum":1,"maximum":50000}}), vec!["shellId","command"]),
         ("orbit_shell_close", "Close this session's persistent shell", json!({"shellId":{"type":"string"}}), vec!["shellId"]),
@@ -119,7 +119,7 @@ fn mcp(client: &str) -> Result<(), String> {
         let request: Value = match serde_json::from_str(&line) { Ok(value) => value, Err(_) => { writeln!(output,"{}",json!({"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Parse error"}})).map_err(|error|error.to_string())?; output.flush().map_err(|error|error.to_string())?; continue; } };
         if request.get("id").is_none() { continue; }
         let result = match request["method"].as_str().unwrap_or_default() {
-            "initialize" => Ok(json!({"protocolVersion":"2024-11-05","capabilities":{"tools":{}},"serverInfo":{"name":"orbit-windows","version":env!("CARGO_PKG_VERSION")}})),
+            "initialize" => Ok(json!({"protocolVersion":"2024-11-05","capabilities":{"tools":{}},"serverInfo":{"name":"hostwren-windows","version":env!("CARGO_PKG_VERSION")}})),
             "ping" => Ok(json!({})),
             "tools/list" => Ok(catalog()),
             "tools/call" => {

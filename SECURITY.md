@@ -2,7 +2,7 @@
 
 ## Supported Versions
 
-Security fixes are released for the latest minor release line of Hostwren (Orbit):
+Security fixes are released for the latest minor release line of Hostwren:
 
 | Version | Supported |
 | --- | --- |

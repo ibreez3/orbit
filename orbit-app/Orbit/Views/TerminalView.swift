@@ -169,6 +169,10 @@ final class TerminalOutputPump {
 enum KeywordInjector {
     private static let regexCache = NSCache<NSString, NSRegularExpression>()
     private static let regexMetaCharacters = CharacterSet(charactersIn: #"\\.^$*+?()[]{}|"#)
+    private static let ansiEscapeRegex = try! NSRegularExpression(
+        pattern: #"\x1B(?:\[[0-9;?]*[ -/]*[@-~]|\][^\x07\x1B]*(?:\x07|\x1B\\)|[()][0-9A-Za-z]|[@-_])|\x1B(?:\[[0-9;?]*[ -/]*|\][^\x07\x1B]*)?$"#,
+        options: []
+    )
 
     static func highlight(_ data: Data, keywords: [KeywordHighlight]) -> Data {
         let enabled = keywords.filter { $0.enabled && !$0.pattern.isEmpty }
@@ -191,8 +195,29 @@ enum KeywordInjector {
         }
 
         guard let str = String(data: data, encoding: .utf8) else { return data }
+        let nsStr = str as NSString
+        let fullRange = NSRange(location: 0, length: nsStr.length)
 
-        var result = str
+        let plainRanges: [NSRange]
+        if !str.contains("\u{1b}") {
+            plainRanges = fullRange.length > 0 ? [fullRange] : []
+        } else {
+            var segments: [NSRange] = []
+            var cursor = 0
+            for esc in ansiEscapeRegex.matches(in: str, options: [], range: fullRange) {
+                if esc.range.location > cursor {
+                    segments.append(NSRange(location: cursor, length: esc.range.location - cursor))
+                }
+                cursor = NSMaxRange(esc.range)
+            }
+            if cursor < fullRange.length {
+                segments.append(NSRange(location: cursor, length: fullRange.length - cursor))
+            }
+            plainRanges = segments
+        }
+        guard !plainRanges.isEmpty else { return data }
+
+        var accepted: [(range: NSRange, ansiCode: String)] = []
         for kw in enabled {
             let nsPattern = kw.pattern as NSString
             let regex: NSRegularExpression
@@ -205,13 +230,25 @@ enum KeywordInjector {
                 continue
             }
 
-            let matches = regex.matches(in: result, options: [], range: NSRange(result.startIndex..., in: result))
-            for match in matches.reversed() {
-                guard let range = Range(match.range, in: result) else { continue }
-                let ansiCode = hexToAnsi(kw.colorHex)
-                let replacement = "\u{1b}[\(ansiCode)m\(result[range])\u{1b}[0m"
-                result.replaceSubrange(range, with: replacement)
+            let ansiCode = hexToAnsi(kw.colorHex)
+            for plainRange in plainRanges {
+                for match in regex.matches(in: str, options: [], range: plainRange) {
+                    let candidate = match.range
+                    guard candidate.length > 0 else { continue }
+                    if accepted.contains(where: { NSIntersectionRange($0.range, candidate).length > 0 }) {
+                        continue
+                    }
+                    accepted.append((range: candidate, ansiCode: ansiCode))
+                }
             }
+        }
+        guard !accepted.isEmpty else { return data }
+
+        var result = str
+        for item in accepted.sorted(by: { $0.range.location > $1.range.location }) {
+            guard let range = Range(item.range, in: result) else { continue }
+            let replacement = "\u{1b}[\(item.ansiCode)m\(result[range])\u{1b}[0m"
+            result.replaceSubrange(range, with: replacement)
         }
         return Data(result.utf8)
     }

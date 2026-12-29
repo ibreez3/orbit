@@ -2,7 +2,7 @@
 set -euo pipefail
 
 usage() {
-    echo "Usage: $0 <Orbit.app path>"
+    echo "Usage: $0 <Hostwren.app path>"
 }
 
 APP_PATH="${1:-${APP_PATH:-}}"
@@ -35,7 +35,7 @@ expect_entitlement() {
     fi
 }
 
-test -x "$APP_PATH/Contents/MacOS/Orbit"
+test -x "$APP_PATH/Contents/MacOS/Hostwren"
 codesign --verify --deep --strict --verbose=4 "$APP_PATH"
 codesign -d --entitlements :- "$APP_PATH" > "$ENTITLEMENTS" 2>/dev/null
 
@@ -44,4 +44,4 @@ expect_entitlement "com.apple.security.network.server" "true"
 expect_entitlement "com.apple.security.files.user-selected.read-write" "true"
 expect_entitlement "com.apple.security.app-sandbox" "false"
 
-echo "Verified Orbit.app: $APP_PATH"
+echo "Verified Hostwren.app: $APP_PATH"

@@ -20,22 +20,55 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: orbit-rs -> target
-      - name: Run orbit-rs unit tests
+      - name: Run orbit-rs unit tests and verify orbit.h freshness
+        env:
+          ORBIT_CHECK_CBINDGEN: "1"
         run: cargo test --manifest-path orbit-rs/Cargo.toml --lib
+      - name: Run orbit-rs integration & L4 model invariant tests
+        env:
+          ORBIT_SKIP_CBINDGEN_WRITE: "1"
+        run: cargo test --manifest-path orbit-rs/Cargo.toml --tests
+      - name: Run orbit-rs Clippy correctness lints
+        env:
+          ORBIT_SKIP_CBINDGEN_WRITE: "1"
+        run: cargo clippy --manifest-path orbit-rs/Cargo.toml --lib --tests -- -D clippy::correctness
 
   scripts-tests:
     name: Release & Script Tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Run L2 static contract checks
+        run: |
+          ARGS=""
+          if [ "${{ github.event_name }}" = "pull_request" ] && [ -n "${{ github.base_ref }}" ]; then
+            ARGS="$ARGS --diff-base origin/${{ github.base_ref }}"
+          elif [ "${{ github.event_name }}" = "push" ]; then
+            BEFORE="${{ github.event.before }}"
+            if [ -n "$BEFORE" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ] && git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
+              ARGS="$ARGS --diff-base $BEFORE"
+            elif git rev-parse --verify --quiet HEAD~1 >/dev/null 2>&1; then
+              ARGS="$ARGS --diff-base HEAD~1"
+            fi
+          fi
+          if [ "${{ github.actor }}" = "github-actions[bot]" ]; then
+            ARGS="$ARGS --allow-signed-feeds"
+          fi
+          PYTHONDONTWRITEBYTECODE=1 python3 scripts/check_contracts.py $ARGS
       - name: Run Python script tests
-        run: python3 -m unittest discover -s scripts/tests -v
+        run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts/tests -v
+      - name: Run K8s plugin unit tests
+        run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s plugins/com.orbit.k8s/tests -v
 
   windows-frontend:
     name: Windows UI Build & E2E
@@ -65,8 +98,60 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: orbit-windows/src-tauri -> target
       - name: Check Tauri Rust crate
+        env:
+          ORBIT_SKIP_CBINDGEN_WRITE: "1"
         run: cargo check --manifest-path orbit-windows/src-tauri/Cargo.toml
+      - name: Run Windows Tauri Rust unit tests
+        env:
+          ORBIT_SKIP_CBINDGEN_WRITE: "1"
+        run: cargo test --manifest-path orbit-windows/src-tauri/Cargo.toml --bins
+      - name: Run Windows Tauri Clippy correctness lints
+        env:
+          ORBIT_SKIP_CBINDGEN_WRITE: "1"
+        run: cargo clippy --manifest-path orbit-windows/src-tauri/Cargo.toml --bins --tests -- -D clippy::correctness
+
+  testing-plugin:
+    name: Testing Plugin Checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Detect com.orbit.testing plugin
+        id: detect
+        run: |
+          if [ -f plugins/com.orbit.testing/engine/Cargo.toml ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-node@v4
+        if: steps.detect.outputs.present == 'true'
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: plugins/com.orbit.testing/web/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.detect.outputs.present == 'true'
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        if: steps.detect.outputs.present == 'true'
+        with:
+          workspaces: plugins/com.orbit.testing/engine -> target
+      - name: Run orbit-testing-engine tests
+        if: steps.detect.outputs.present == 'true'
+        run: |
+          cargo test --manifest-path plugins/com.orbit.testing/engine/Cargo.toml
+          cargo clippy --manifest-path plugins/com.orbit.testing/engine/Cargo.toml --bins --tests -- -D clippy::correctness
+      - name: Build and test com.orbit.testing web UI
+        if: steps.detect.outputs.present == 'true'
+        working-directory: plugins/com.orbit.testing/web
+        run: |
+          npm ci
+          npm run build
+          npm test

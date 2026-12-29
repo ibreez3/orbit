@@ -96,3 +96,194 @@ final class TerminalOutputPolicyTests: XCTestCase {
         await fulfillment(of: [unexpected], timeout: 0.1)
     }
 }
+
+@MainActor
+final class KeywordHighlightTests: XCTestCase {
+    private func makeIsolatedDefaults() -> (UserDefaults, String) {
+        let suite = "KeywordHighlightTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        return (defaults, suite)
+    }
+
+    func testDefaultRulesAreUniqueAndValid() {
+        let ids = KeywordHighlight.defaults.map(\.id)
+        XCTAssertEqual(ids.count, Set(ids).count)
+        XCTAssertEqual(KeywordHighlight.defaults.count, 15)
+        for rule in KeywordHighlight.defaults {
+            XCTAssertNil(KeywordHighlight.validatePattern(rule.pattern), "invalid default rule \(rule.id): \(rule.pattern)")
+            XCTAssertTrue(rule.isBuiltInRule)
+            XCTAssertFalse(rule.isCustomRule)
+            XCTAssertFalse(rule.isPluginRule)
+        }
+    }
+
+    func testPatternValidationRejectsEmptyInvalidAndEmptyMatchingRegex() {
+        XCTAssertNotNil(KeywordHighlight.validatePattern(""))
+        XCTAssertNotNil(KeywordHighlight.validatePattern("   \n  "))
+        XCTAssertNotNil(KeywordHighlight.validatePattern("[unclosed"))
+        XCTAssertNotNil(KeywordHighlight.validatePattern("ERROR|"))
+        XCTAssertNotNil(KeywordHighlight.validatePattern(".*"))
+        XCTAssertNotNil(KeywordHighlight.validatePattern("a*"))
+        XCTAssertNil(KeywordHighlight.validatePattern(#"\bINFO\b"#))
+        XCTAssertNil(KeywordHighlight.validatePattern("WARN(ING)?"))
+    }
+
+    func testLegacyMigrationSeedsNewDefaultsOnceWithoutResurrectingDeletedRules() throws {
+        let (defaults, suite) = makeIsolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let legacySaved: [KeywordHighlight] = [
+            KeywordHighlight(id: "kw-user", pattern: "MY_CUSTOM", colorHex: "#00FFAA", enabled: true),
+            KeywordHighlight(id: "err", pattern: "ERROR", colorHex: "#FF4444", enabled: true),
+            // intentionally omit legacy "warn" to simulate user deletion
+            KeywordHighlight(id: "plugin:demo:p1", pattern: "DEMO_RULE", colorHex: "#123456", enabled: false),
+        ]
+        defaults.set(try JSONEncoder().encode(legacySaved), forKey: AppState.keywordHighlightsDefaultsKey)
+
+        let state = AppState()
+        state.loadKeywords(from: defaults)
+
+        XCTAssertTrue(state.keywordHighlights.contains(where: { $0.id == "kw-user" }))
+        XCTAssertFalse(state.keywordHighlights.contains(where: { $0.id == "warn" }))
+        XCTAssertTrue(state.keywordHighlights.contains(where: { $0.id == "info" }))
+        XCTAssertTrue(state.keywordHighlights.contains(where: { $0.id == "ipv4" }))
+
+        let infoIdx = try XCTUnwrap(state.keywordHighlights.firstIndex(where: { $0.id == "info" }))
+        let pluginIdx = try XCTUnwrap(state.keywordHighlights.firstIndex(where: { $0.id == "plugin:demo:p1" }))
+        XCTAssertLessThan(infoIdx, pluginIdx)
+
+        // Delete a newly seeded default and reload; it must not be re-added.
+        state.deleteKeyword("info", defaults: defaults)
+        state.loadKeywords(from: defaults)
+        XCTAssertFalse(state.keywordHighlights.contains(where: { $0.id == "info" }))
+    }
+
+    func testCRUDResetAndPluginTogglePreservation() throws {
+        let (defaults, suite) = makeIsolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let state = AppState()
+        state.keywordHighlights = KeywordHighlight.defaults + [
+            KeywordHighlight(id: "plugin:com.orbit.k8s:k1", pattern: "CrashLoopBackOff", colorHex: "#FF453A", enabled: true)
+        ]
+
+        // Custom rule is inserted before built-in rules
+        let added = try XCTUnwrap(state.addKeyword(pattern: "  ORDER_ERR  ", colorHex: "#00ff88", defaults: defaults))
+        XCTAssertEqual(added.pattern, "ORDER_ERR")
+        XCTAssertEqual(added.colorHex, "#00FF88")
+        XCTAssertEqual(state.keywordHighlights.first?.id, added.id)
+
+        // Invalid custom rule is rejected
+        XCTAssertNil(state.addKeyword(pattern: "ERROR|", colorHex: "#FF0000", defaults: defaults))
+
+        // Update custom rule
+        state.updateKeyword(id: added.id, pattern: "ORDER_FAIL", colorHex: "#112233", enabled: false, defaults: defaults)
+        let updated = try XCTUnwrap(state.keywordHighlights.first(where: { $0.id == added.id }))
+        XCTAssertEqual(updated.pattern, "ORDER_FAIL")
+        XCTAssertEqual(updated.colorHex, "#112233")
+        XCTAssertFalse(updated.enabled)
+
+        // Plugin rule: only enabled can change; delete is ignored
+        state.updateKeyword(id: "plugin:com.orbit.k8s:k1", pattern: "MUTATED", colorHex: "#000000", enabled: false, defaults: defaults)
+        let pluginAfterUpdate = try XCTUnwrap(state.keywordHighlights.first(where: { $0.id == "plugin:com.orbit.k8s:k1" }))
+        XCTAssertEqual(pluginAfterUpdate.pattern, "CrashLoopBackOff")
+        XCTAssertEqual(pluginAfterUpdate.colorHex, "#FF453A")
+        XCTAssertFalse(pluginAfterUpdate.enabled)
+
+        state.deleteKeyword("plugin:com.orbit.k8s:k1", defaults: defaults)
+        XCTAssertTrue(state.keywordHighlights.contains(where: { $0.id == "plugin:com.orbit.k8s:k1" }))
+
+        // Plugin contribution reload preserves disabled toggle state
+        let manifest = PluginManifest(
+            apiVersion: "orbit.plugin/v1",
+            id: "com.orbit.k8s",
+            name: "K8s",
+            version: "1.0.0",
+            minOrbitVersion: nil,
+            author: "",
+            description: "",
+            homepage: nil,
+            runtime: PluginRuntimeSpec(type: "declarative", command: nil, args: [], timeoutMs: 30000, lifecycle: nil),
+            configSchema: [],
+            secrets: [],
+            permissions: [],
+            contributes: PluginContributes(
+                inventoryProvider: nil,
+                panels: [],
+                commands: [],
+                sftpActions: [],
+                aiPolicy: nil,
+                aiTools: [],
+                highlights: [PluginHighlightRule(id: "k1", pattern: "CrashLoopBackOff", colorHex: "#FF453A")],
+                snippets: []
+            )
+        )
+        let catalog = PluginCatalogResponse(
+            pluginsDir: "/tmp",
+            installed: [
+                InstalledPluginView(
+                    id: "com.orbit.k8s",
+                    manifest: manifest,
+                    path: "/tmp/k8s",
+                    enabled: true,
+                    pinned: false,
+                    pinOrder: 0,
+                    config: .object([:]),
+                    configuredSecrets: [],
+                    loadError: nil
+                )
+            ]
+        )
+        state.toolState.pluginCatalog = catalog
+        state.applyDeclarativePluginContributions(from: catalog)
+        XCTAssertEqual(state.keywordHighlights.first(where: { $0.id == "plugin:com.orbit.k8s:k1" })?.enabled, false)
+
+        // Reset restores removed built-in rules while keeping custom and plugin rules
+        state.deleteKeyword("err", defaults: defaults)
+        state.resetKeywordsToDefaults(defaults: defaults)
+        XCTAssertTrue(state.keywordHighlights.contains(where: { $0.id == "err" }))
+        XCTAssertTrue(state.keywordHighlights.contains(where: { $0.id == added.id }))
+        XCTAssertEqual(state.keywordHighlights.first(where: { $0.id == "plugin:com.orbit.k8s:k1" })?.enabled, false)
+    }
+
+    func testKeywordInjectorHighlightsNewDefaultsSafelyAndPreservesANSI() {
+        KeywordInjector.clearRegexCache()
+
+        // Highlights new default rules
+        let sample = "INFO Exception denied timeout 10.0.0.1"
+        let highlighted = String(decoding: KeywordInjector.highlight(Data(sample.utf8), keywords: KeywordHighlight.defaults), as: UTF8.self)
+        for token in ["INFO", "Exception", "denied", "timeout", "10.0.0.1"] {
+            XCTAssertTrue(highlighted.contains("\(token)\u{1b}[0m"), "expected \(token) highlighted in \(highlighted)")
+        }
+
+        // Ignores zero-length matching regexes
+        let zeroLenRules = [
+            KeywordHighlight(id: "z1", pattern: "a*", colorHex: "#FF0000", enabled: true),
+            KeywordHighlight(id: "z2", pattern: "ERROR|", colorHex: "#00FF00", enabled: true),
+        ]
+        let unchanged = String(decoding: KeywordInjector.highlight(Data("hello world".utf8), keywords: zeroLenRules), as: UTF8.self)
+        XCTAssertEqual(unchanged, "hello world")
+
+        // Does not corrupt ANSI escape sequences containing digits
+        let ansiInput = "\u{1b}[38;5;200m200\u{1b}[0m"
+        let numRule = [KeywordHighlight(id: "num", pattern: #"\b200\b"#, colorHex: "#00FF00", enabled: true)]
+        let ansiOut = String(decoding: KeywordInjector.highlight(Data(ansiInput.utf8), keywords: numRule), as: UTF8.self)
+        XCTAssertTrue(ansiOut.hasPrefix("\u{1b}[38;5;200m"))
+        XCTAssertTrue(ansiOut.contains("m200\u{1b}[0m\u{1b}[0m"))
+
+        // Word boundary matches immediately after ANSI escape code
+        let boldInfo = "\u{1b}[1mINFO\u{1b}[0m ready"
+        let infoOut = String(decoding: KeywordInjector.highlight(Data(boldInfo.utf8), keywords: KeywordHighlight.defaults), as: UTF8.self)
+        XCTAssertTrue(infoOut.hasPrefix("\u{1b}[1m\u{1b}[38;5;"))
+        XCTAssertTrue(infoOut.contains("mINFO\u{1b}[0m\u{1b}[0m"))
+
+        // Higher-priority rule wins over overlapping lower-priority rule without nested resets
+        let overlapRules = [
+            KeywordHighlight(id: "custom", pattern: "ERROR_CODE", colorHex: "#00FF00", enabled: true),
+            KeywordHighlight(id: "err", pattern: "ERROR", colorHex: "#FF0000", enabled: true),
+        ]
+        let overlapOut = String(decoding: KeywordInjector.highlight(Data("ERROR_CODE".utf8), keywords: overlapRules), as: UTF8.self)
+        XCTAssertEqual(overlapOut.components(separatedBy: "\u{1b}[0m").count - 1, 1)
+        XCTAssertTrue(overlapOut.contains("mERROR_CODE\u{1b}[0m"))
+    }
+}

@@ -1475,6 +1475,7 @@ class AppState: ObservableObject {
             .sftp: "SFTP: \(server.name)",
             .monitor: "Monitor: \(server.name)",
             .database: "Database: \(server.name)",
+            .plugin: server.name,
         ]
         var tab = TabItem(id: id, type: type, serverId: server.id, serverName: server.name, title: titles[type] ?? "")
         if type == .terminal {
@@ -2964,40 +2965,105 @@ class AppState: ObservableObject {
 
     // MARK: - Keyword Highlighting
 
-    func loadKeywords() {
-        guard let data = UserDefaults.standard.data(forKey: "keywordHighlights") else { return }
+    static let keywordHighlightsDefaultsKey = "keywordHighlights"
+    static let seededKeywordHighlightsDefaultsKey = "seededKeywordHighlightIds"
+
+    func loadKeywords(from defaults: UserDefaults = .standard) {
+        guard let data = defaults.data(forKey: Self.keywordHighlightsDefaultsKey) else {
+            keywordHighlights = KeywordHighlight.defaults
+            defaults.set(KeywordHighlight.defaults.map(\.id), forKey: Self.seededKeywordHighlightsDefaultsKey)
+            return
+        }
         do {
-            keywordHighlights = try Self.decoder.decode([KeywordHighlight].self, from: data)
+            let decoded = try Self.decoder.decode([KeywordHighlight].self, from: data)
+            let storedSeeded = defaults.stringArray(forKey: Self.seededKeywordHighlightsDefaultsKey).map(Set.init)
+            let merged = KeywordHighlight.mergeNewDefaults(into: decoded, seededIDs: storedSeeded)
+            keywordHighlights = merged.highlights
+            if storedSeeded == nil || merged.didChangeHighlights {
+                defaults.set(Array(merged.seededIDs).sorted(), forKey: Self.seededKeywordHighlightsDefaultsKey)
+                if merged.didChangeHighlights {
+                    saveKeywords(to: defaults)
+                }
+            }
         } catch {
             print("[Orbit] Failed to load keywords: \(error)")
         }
     }
 
-    func saveKeywords() {
+    func saveKeywords(to defaults: UserDefaults = .standard) {
         do {
             let data = try Self.encoder.encode(keywordHighlights)
-            UserDefaults.standard.set(data, forKey: "keywordHighlights")
+            defaults.set(data, forKey: Self.keywordHighlightsDefaultsKey)
+            if defaults.object(forKey: Self.seededKeywordHighlightsDefaultsKey) == nil {
+                defaults.set(KeywordHighlight.defaults.map(\.id), forKey: Self.seededKeywordHighlightsDefaultsKey)
+            }
         } catch {
             print("[Orbit] Failed to save keywords: \(error)")
         }
     }
 
-    func addKeyword(pattern: String, colorHex: String) {
-        let id = "kw-\(Int(Date().timeIntervalSince1970 * 1000))"
-        keywordHighlights.append(KeywordHighlight(id: id, pattern: pattern, colorHex: colorHex, enabled: true))
-        saveKeywords()
+    @discardableResult
+    func addKeyword(pattern: String, colorHex: String, defaults: UserDefaults = .standard) -> KeywordHighlight? {
+        let trimmed = pattern.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard KeywordHighlight.validatePattern(trimmed) == nil else { return nil }
+        let rule = KeywordHighlight(
+            id: "kw-\(UUID().uuidString.lowercased())",
+            pattern: trimmed,
+            colorHex: KeywordHighlight.normalizedHex(colorHex),
+            enabled: true
+        )
+        let insertIndex = keywordHighlights.firstIndex(where: { !$0.isCustomRule }) ?? keywordHighlights.count
+        keywordHighlights.insert(rule, at: insertIndex)
+        KeywordInjector.clearRegexCache()
+        saveKeywords(to: defaults)
+        return rule
     }
 
-    func updateKeyword(id: String, pattern: String, colorHex: String, enabled: Bool) {
-        if let idx = keywordHighlights.firstIndex(where: { $0.id == id }) {
-            keywordHighlights[idx] = KeywordHighlight(id: id, pattern: pattern, colorHex: colorHex, enabled: enabled)
-            saveKeywords()
+    func updateKeyword(
+        id: String,
+        pattern: String,
+        colorHex: String,
+        enabled: Bool,
+        defaults: UserDefaults = .standard
+    ) {
+        guard let idx = keywordHighlights.firstIndex(where: { $0.id == id }) else { return }
+        if keywordHighlights[idx].isPluginRule {
+            keywordHighlights[idx].enabled = enabled
+            saveKeywords(to: defaults)
+            return
         }
+        let trimmed = pattern.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard KeywordHighlight.validatePattern(trimmed) == nil else { return }
+        let patternChanged = keywordHighlights[idx].pattern != trimmed
+        keywordHighlights[idx] = KeywordHighlight(
+            id: id,
+            pattern: trimmed,
+            colorHex: KeywordHighlight.normalizedHex(colorHex),
+            enabled: enabled
+        )
+        if patternChanged {
+            KeywordInjector.clearRegexCache()
+        }
+        saveKeywords(to: defaults)
     }
 
-    func deleteKeyword(_ id: String) {
+    func deleteKeyword(_ id: String, defaults: UserDefaults = .standard) {
+        guard let existing = keywordHighlights.first(where: { $0.id == id }), !existing.isPluginRule else { return }
         keywordHighlights.removeAll { $0.id == id }
-        saveKeywords()
+        KeywordInjector.clearRegexCache()
+        saveKeywords(to: defaults)
+    }
+
+    func resetKeywordsToDefaults(defaults: UserDefaults = .standard) {
+        let customRules = keywordHighlights.filter(\.isCustomRule)
+        let existingPluginRules = keywordHighlights.filter(\.isPluginRule)
+        keywordHighlights = customRules + KeywordHighlight.defaults + existingPluginRules
+        if let catalog = toolState.pluginCatalog {
+            applyDeclarativePluginContributions(from: catalog)
+        }
+        defaults.set(KeywordHighlight.defaults.map(\.id), forKey: Self.seededKeywordHighlightsDefaultsKey)
+        KeywordInjector.clearRegexCache()
+        saveKeywords(to: defaults)
     }
 
     // MARK: - AI Configuration
@@ -3705,6 +3771,9 @@ class AppState: ObservableObject {
             if !enabled && self.toolState.activePluginPanel?.pluginId == pluginId {
                 self.toolState.activePluginPanel = nil
             }
+            if !enabled {
+                self.closePluginWorkspaceTabs(pluginId: pluginId)
+            }
             self.applyDeclarativePluginContributions(from: catalog)
         }
     }
@@ -3759,6 +3828,7 @@ class AppState: ObservableObject {
             if self.toolState.activePluginPanel?.pluginId == pluginId {
                 self.toolState.activePluginPanel = nil
             }
+            self.closePluginWorkspaceTabs(pluginId: pluginId)
             self.applyDeclarativePluginContributions(from: catalog)
         }
     }
@@ -3772,7 +3842,58 @@ class AppState: ObservableObject {
         return summary
     }
 
+    struct WorkspacePluginEntry: Identifiable {
+        let plugin: InstalledPluginView
+        let panel: PluginPanelContribution
+        var id: String { "\(plugin.id)::\(panel.id)" }
+    }
+
+    var workspaceTabPluginEntries: [WorkspacePluginEntry] {
+        (toolState.pluginCatalog?.installed ?? [])
+            .filter { $0.enabled && $0.loadError == nil }
+            .flatMap { plugin in
+                plugin.manifest.contributes.panels
+                    .filter(\.isWorkspaceTab)
+                    .map { WorkspacePluginEntry(plugin: plugin, panel: $0) }
+            }
+    }
+
+    func openPluginWorkspaceTab(pluginId: String, panelId: String, title: String, icon: String) {
+        if let existing = tabs.first(where: { $0.type == .plugin && $0.pluginId == pluginId && $0.pluginPanelId == panelId }) {
+            requestActivateTab(existing.id)
+            return
+        }
+        let tab = TabItem(
+            id: "plugin-\(pluginId)-\(panelId)",
+            type: .plugin,
+            serverId: nil,
+            connectionTarget: .local,
+            serverName: title,
+            title: title,
+            pluginId: pluginId,
+            pluginPanelId: panelId,
+            pluginIcon: icon
+        )
+        tabs.append(tab)
+        requestActivateTab(tab.id)
+    }
+
+    func closePluginWorkspaceTabs(pluginId: String) {
+        let idsToRemove = tabs.filter { $0.type == .plugin && $0.pluginId == pluginId }.map(\.id)
+        for id in idsToRemove {
+            performRemoveTab(id)
+        }
+    }
+
     func openPluginPanel(pluginId: String, panelId: String, title: String, icon: String) {
+        if let panel = toolState.pluginCatalog?.installed
+            .first(where: { $0.id == pluginId })?
+            .manifest.contributes.panels
+            .first(where: { $0.id == panelId }),
+           panel.isWorkspaceTab {
+            openPluginWorkspaceTab(pluginId: pluginId, panelId: panelId, title: title, icon: icon)
+            return
+        }
         let target = ActivePluginPanel(pluginId: pluginId, panelId: panelId, title: title, icon: icon)
         if toolState.activePluginPanel == target {
             toolState.activePluginPanel = nil
@@ -3786,18 +3907,21 @@ class AppState: ObservableObject {
         toolState.activePluginPanel = nil
     }
 
-    private func applyDeclarativePluginContributions(from catalog: PluginCatalogResponse) {
+    func applyDeclarativePluginContributions(from catalog: PluginCatalogResponse) {
         let enabledPlugins = catalog.installed.filter { $0.enabled && $0.loadError == nil }
-        let pluginHighlightPrefix = "plugin:"
-        var currentHighlights = keywordHighlights.filter { !$0.id.hasPrefix(pluginHighlightPrefix) }
+        let previousPluginStates = Dictionary(
+            uniqueKeysWithValues: keywordHighlights.filter(\.isPluginRule).map { ($0.id, $0.enabled) }
+        )
+        var currentHighlights = keywordHighlights.filter { !$0.isPluginRule }
         for plugin in enabledPlugins {
             for rule in plugin.manifest.contributes.highlights {
+                let ruleID = "\(KeywordHighlight.pluginIDPrefix)\(plugin.id):\(rule.id)"
                 currentHighlights.append(
                     KeywordHighlight(
-                        id: "\(pluginHighlightPrefix)\(plugin.id):\(rule.id)",
+                        id: ruleID,
                         pattern: rule.pattern,
                         colorHex: rule.colorHex,
-                        enabled: true
+                        enabled: previousPluginStates[ruleID] ?? true
                     )
                 )
             }

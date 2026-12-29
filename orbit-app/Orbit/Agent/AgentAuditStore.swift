@@ -11,6 +11,9 @@ final class AgentAuditStore: AgentAuditRecording {
 
     init(logURL: URL) {
         self.logURL = logURL
+        if logURL == AgentPaths.auditLogURL {
+            try? AgentPaths.ensureSupportDirectory()
+        }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         self.encoder = encoder

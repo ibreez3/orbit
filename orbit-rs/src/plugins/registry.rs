@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 
-pub const DEFAULT_REGISTRY_NAME: &str = "Orbit Official Plugins";
+pub const DEFAULT_REGISTRY_NAME: &str = "Hostwren Official Plugins";
 pub const DEFAULT_REGISTRY_URL: &str =
     "https://raw.githubusercontent.com/ibreez3/orbit-plugins/main/registry.json";
 const HOST_STORAGE_KEY: &str = "__orbit_host__";

@@ -62,26 +62,52 @@ pub struct SyncMergeReport {
 }
 
 pub fn monotonic_timestamp(previous: Option<&str>) -> String {
-    let now = Utc::now();
+    let now_ms = chrono::DateTime::from_timestamp_millis(Utc::now().timestamp_millis())
+        .unwrap_or_else(Utc::now);
     if let Some(prev_str) = previous {
         if let Ok(prev) = chrono::DateTime::parse_from_rfc3339(prev_str) {
             let prev_utc = prev.with_timezone(&Utc);
-            if now <= prev_utc {
+            if now_ms <= prev_utc {
                 return (prev_utc + ChronoDuration::milliseconds(1))
                     .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
             }
         }
     }
-    now.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+    now_ms.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
 }
 
-fn is_newer(candidate: &str, baseline: &str) -> bool {
+fn normalize_rfc3339_utc(ts: &str) -> String {
+    match chrono::DateTime::parse_from_rfc3339(ts) {
+        Ok(dt) => dt
+            .with_timezone(&Utc)
+            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+        Err(_) => ts.to_string(),
+    }
+}
+
+pub(crate) fn is_newer(candidate: &str, baseline: &str) -> bool {
+    if baseline.is_empty() {
+        return !candidate.is_empty();
+    }
+    if candidate.is_empty() {
+        return false;
+    }
     match (
         chrono::DateTime::parse_from_rfc3339(candidate),
         chrono::DateTime::parse_from_rfc3339(baseline),
     ) {
         (Ok(a), Ok(b)) => a > b,
         _ => candidate > baseline,
+    }
+}
+
+fn is_before(candidate: &str, cutoff: &str) -> bool {
+    match (
+        chrono::DateTime::parse_from_rfc3339(candidate),
+        chrono::DateTime::parse_from_rfc3339(cutoff),
+    ) {
+        (Ok(a), Ok(b)) => a < b,
+        _ => candidate < cutoff,
     }
 }
 
@@ -92,8 +118,35 @@ fn tombstone_cutoff_rfc3339() -> String {
 
 pub fn prune_expired_tombstones(db: &Database) -> Result<usize> {
     let cutoff = tombstone_cutoff_rfc3339();
-    let conn = db.conn.lock().map_err(|_| anyhow!("数据库锁定失败"))?;
-    let removed = conn.execute("DELETE FROM sync_tombstones WHERE deleted_at < ?1", [&cutoff])?;
+    let mut conn = db.conn.lock().map_err(|_| anyhow!("数据库锁定失败"))?;
+    let tx = conn.transaction()?;
+    let expired: Vec<(String, String)> = {
+        let mut stmt =
+            tx.prepare("SELECT entity_type, entity_id, deleted_at FROM sync_tombstones")?;
+        let rows = stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (etype, eid, deleted_at) = row?;
+            if is_before(&deleted_at, &cutoff) {
+                out.push((etype, eid));
+            }
+        }
+        out
+    };
+    let mut removed = 0usize;
+    for (etype, eid) in expired {
+        removed += tx.execute(
+            "DELETE FROM sync_tombstones WHERE entity_type = ?1 AND entity_id = ?2",
+            rusqlite::params![etype, eid],
+        )?;
+    }
+    tx.commit()?;
     Ok(removed)
 }
 
@@ -101,9 +154,9 @@ pub fn list_tombstones(db: &Database) -> Result<Vec<SyncTombstone>> {
     let cutoff = tombstone_cutoff_rfc3339();
     let conn = db.conn.lock().map_err(|_| anyhow!("数据库锁定失败"))?;
     let mut stmt = conn.prepare(
-        "SELECT entity_type, entity_id, deleted_at FROM sync_tombstones WHERE deleted_at >= ?1 ORDER BY entity_type, entity_id",
+        "SELECT entity_type, entity_id, deleted_at FROM sync_tombstones ORDER BY entity_type, entity_id",
     )?;
-    let rows = stmt.query_map([&cutoff], |row| {
+    let rows = stmt.query_map([], |row| {
         Ok(SyncTombstone {
             entity_type: row.get(0)?,
             entity_id: row.get(1)?,
@@ -112,7 +165,10 @@ pub fn list_tombstones(db: &Database) -> Result<Vec<SyncTombstone>> {
     })?;
     let mut items = Vec::new();
     for row in rows {
-        items.push(row?);
+        let item = row?;
+        if !is_before(&item.deleted_at, &cutoff) {
+            items.push(item);
+        }
     }
     Ok(items)
 }
@@ -233,14 +289,15 @@ pub fn merge_snapshot(db: &Database, remote: &SyncSnapshot) -> Result<SyncMergeR
 
     let mut merged_tombstones: HashMap<(String, String), String> = HashMap::new();
     for t in local.tombstones.iter().chain(remote.tombstones.iter()) {
-        if t.deleted_at < cutoff {
+        if is_before(&t.deleted_at, &cutoff) {
             continue;
         }
+        let normalized_deleted_at = normalize_rfc3339_utc(&t.deleted_at);
         let key = (t.entity_type.clone(), t.entity_id.clone());
         match merged_tombstones.get(&key) {
-            Some(existing) if !is_newer(&t.deleted_at, existing) => {}
+            Some(existing) if !is_newer(&normalized_deleted_at, existing) => {}
             _ => {
-                merged_tombstones.insert(key, t.deleted_at.clone());
+                merged_tombstones.insert(key, normalized_deleted_at);
             }
         }
     }
@@ -260,13 +317,44 @@ pub fn merge_snapshot(db: &Database, remote: &SyncSnapshot) -> Result<SyncMergeR
     let mut conn = db.conn.lock().map_err(|_| anyhow!("数据库锁定失败"))?;
     let tx = conn.transaction()?;
 
-    // Persist merged tombstones
-    tx.execute("DELETE FROM sync_tombstones WHERE deleted_at < ?1", [&cutoff])?;
+    // Persist merged tombstones using RFC3339 instant comparisons rather than SQLite string order
+    let (expired_tombs, existing_tombs): (Vec<(String, String)>, HashMap<(String, String), String>) = {
+        let mut stmt =
+            tx.prepare("SELECT entity_type, entity_id, deleted_at FROM sync_tombstones")?;
+        let rows = stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })?;
+        let mut expired = Vec::new();
+        let mut existing = HashMap::new();
+        for row in rows {
+            let (etype, eid, deleted_at) = row?;
+            if is_before(&deleted_at, &cutoff) {
+                expired.push((etype, eid));
+            } else {
+                existing.insert((etype, eid), deleted_at);
+            }
+        }
+        (expired, existing)
+    };
+    for (etype, eid) in expired_tombs {
+        tx.execute(
+            "DELETE FROM sync_tombstones WHERE entity_type = ?1 AND entity_id = ?2",
+            rusqlite::params![etype, eid],
+        )?;
+    }
     for ((etype, eid), deleted_at) in &merged_tombstones {
+        let winner = match existing_tombs.get(&(etype.clone(), eid.clone())) {
+            Some(prev) if is_newer(prev, deleted_at) => normalize_rfc3339_utc(prev),
+            _ => deleted_at.clone(),
+        };
         tx.execute(
             "INSERT INTO sync_tombstones (entity_type, entity_id, deleted_at) VALUES (?1, ?2, ?3)
-             ON CONFLICT(entity_type, entity_id) DO UPDATE SET deleted_at = CASE WHEN excluded.deleted_at > sync_tombstones.deleted_at THEN excluded.deleted_at ELSE sync_tombstones.deleted_at END",
-            rusqlite::params![etype, eid, deleted_at],
+             ON CONFLICT(entity_type, entity_id) DO UPDATE SET deleted_at = excluded.deleted_at",
+            rusqlite::params![etype, eid, winner],
         )?;
     }
 
@@ -445,11 +533,84 @@ pub fn merge_snapshot(db: &Database, remote: &SyncSnapshot) -> Result<SyncMergeR
             local_newer_count += 1;
         }
     }
+    let local_links: HashMap<(&str, &str), &ServerTagLink> = local
+        .tag_links
+        .iter()
+        .map(|l| ((l.server_id.as_str(), l.tag_id.as_str()), l))
+        .collect();
+    let remote_links: HashMap<(&str, &str), &ServerTagLink> = remote
+        .tag_links
+        .iter()
+        .map(|l| ((l.server_id.as_str(), l.tag_id.as_str()), l))
+        .collect();
+
+    let mut superseded_tag_link_tombs: HashSet<String> = HashSet::new();
     for link in &remote.tag_links {
-        let _ = tx.execute(
-            "INSERT OR IGNORE INTO server_tag_links (server_id, tag_id) VALUES (?1, ?2)",
-            rusqlite::params![link.server_id, link.tag_id],
-        );
+        let tomb_id = format!("{}:{}", link.server_id, link.tag_id);
+        if is_tombstoned("server_tag_link", &tomb_id, &link.updated_at) {
+            continue;
+        }
+        let server_exists: bool = tx
+            .query_row("SELECT 1 FROM servers WHERE id = ?1", [&link.server_id], |_| Ok(true))
+            .unwrap_or(false);
+        let tag_exists: bool = tx
+            .query_row("SELECT 1 FROM server_tags WHERE id = ?1", [&link.tag_id], |_| Ok(true))
+            .unwrap_or(false);
+        if !server_exists || !tag_exists {
+            continue;
+        }
+        if merged_tombstones.contains_key(&("server_tag_link".to_string(), tomb_id.clone())) {
+            tx.execute(
+                "DELETE FROM sync_tombstones WHERE entity_type = 'server_tag_link' AND entity_id = ?1",
+                [&tomb_id],
+            )?;
+            superseded_tag_link_tombs.insert(tomb_id.clone());
+        }
+        let should_apply = match local_links.get(&(link.server_id.as_str(), link.tag_id.as_str())) {
+            None => true,
+            Some(ll) => is_newer(&link.updated_at, &ll.updated_at),
+        };
+        if should_apply {
+            let normalized_ts = if link.updated_at.is_empty() {
+                String::new()
+            } else {
+                normalize_rfc3339_utc(&link.updated_at)
+            };
+            tx.execute(
+                "INSERT INTO server_tag_links (server_id, tag_id, updated_at) VALUES (?1, ?2, ?3)
+                 ON CONFLICT(server_id, tag_id) DO UPDATE SET updated_at = excluded.updated_at",
+                rusqlite::params![link.server_id, link.tag_id, normalized_ts],
+            )?;
+            applied_upserts += 1;
+        }
+    }
+    for ll in &local.tag_links {
+        let tomb_id = format!("{}:{}", ll.server_id, ll.tag_id);
+        if is_tombstoned("server_tag_link", &tomb_id, &ll.updated_at) {
+            if tx.execute(
+                "DELETE FROM server_tag_links WHERE server_id = ?1 AND tag_id = ?2",
+                rusqlite::params![ll.server_id, ll.tag_id],
+            )? > 0
+            {
+                applied_deletes += 1;
+            }
+        } else {
+            if merged_tombstones.contains_key(&("server_tag_link".to_string(), tomb_id.clone())) {
+                tx.execute(
+                    "DELETE FROM sync_tombstones WHERE entity_type = 'server_tag_link' AND entity_id = ?1",
+                    [&tomb_id],
+                )?;
+                superseded_tag_link_tombs.insert(tomb_id);
+            }
+            if !remote_links.contains_key(&(ll.server_id.as_str(), ll.tag_id.as_str()))
+                || remote_links
+                    .get(&(ll.server_id.as_str(), ll.tag_id.as_str()))
+                    .map(|rl| is_newer(&ll.updated_at, &rl.updated_at))
+                    .unwrap_or(false)
+            {
+                local_newer_count += 1;
+            }
+        }
     }
 
     // 5. Database Connections
@@ -587,6 +748,11 @@ pub fn merge_snapshot(db: &Database, remote: &SyncSnapshot) -> Result<SyncMergeR
         .map(|t| (t.entity_type.as_str(), t.entity_id.as_str()))
         .collect();
     for lt in &local.tombstones {
+        if lt.entity_type == "server_tag_link"
+            && superseded_tag_link_tombs.contains(&lt.entity_id)
+        {
+            continue;
+        }
         if !remote_tomb_keys.contains(&(lt.entity_type.as_str(), lt.entity_id.as_str())) {
             local_newer_count += 1;
         }

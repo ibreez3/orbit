@@ -71,6 +71,20 @@ impl DesktopCore {
             .handle_agent_request(&self.app.db, &self.app.pool, redact, action, args)
     }
 
+    pub fn plugins_dir(&self) -> &std::path::Path {
+        self.app.plugins.plugins_dir()
+    }
+
+    pub fn resolve_plugin_webview_asset(
+        &self,
+        plugin_id: &str,
+        relative_path: &str,
+    ) -> Result<crate::plugins::PluginWebviewAssetResult> {
+        self.app
+            .plugins
+            .resolve_webview_asset(&self.app.db, plugin_id, relative_path)
+    }
+
     pub fn start_job(&self, server_id: &str, command: String, timeout_ms: u32, max_bytes: usize) -> Result<Arc<crate::agent::AgentJob>> {
         if command.trim().is_empty() || command.len() > 64 * 1024 { anyhow::bail!("命令为空或过长"); }
         let server = self.app.db.get_server(server_id)?;
@@ -510,7 +524,7 @@ impl DesktopCore {
                 let enabled = args["enabled"].as_bool().unwrap_or(true);
                 let pinned = args["pinned"].as_bool().unwrap_or(false);
                 return Ok(serde_json::to_value(
-                    self.app.plugins.set_state(&self.app.db, pid, enabled, pinned)?,
+                    self.app.plugins.set_state(&self.app.db, pid, enabled, pinned, Some(&self.app.tunnels))?,
                 )?);
             }
             "plugins.save_config" => {
@@ -528,7 +542,7 @@ impl DesktopCore {
             "plugins.uninstall" => {
                 let pid = text("plugin_id")?;
                 return Ok(serde_json::to_value(
-                    self.app.plugins.uninstall(&self.app.db, pid)?,
+                    self.app.plugins.uninstall(&self.app.db, pid, Some(&self.app.tunnels))?,
                 )?);
             }
             "plugins.call" => {
@@ -537,7 +551,7 @@ impl DesktopCore {
                 let params = args.get("params").cloned().unwrap_or_else(|| json!({}));
                 let redact = self.agent_redact_secrets();
                 return Ok(serde_json::to_value(
-                    self.app.plugins.call_plugin(&self.app.db, &self.app.pool, redact, pid, method, params)?,
+                    self.app.plugins.call_plugin_with_tunnels(&self.app.db, &self.app.pool, Some(&self.app.tunnels), redact, pid, method, params)?,
                 )?);
             }
             "plugins.sync_inventory" => {
@@ -620,17 +634,17 @@ impl DesktopCore {
     }
 
     pub fn shutdown(&self) {
+        self.app.plugins.shutdown_all(Some(&self.app.tunnels));
         self.app.tunnels.stop_all();
-        if let Ok(mut ssh) = self.app.ssh.lock() {
-            ssh.shutdown();
+        let shutdown_work = self.app.ssh.lock().ok().map(|mut ssh| ssh.take_shutdown_work());
+        if let Some(work) = shutdown_work {
+            work.finish();
         }
     }
 }
 
 fn redact(mut value: Value) -> Value {
-    if let Some(object) = value.as_object_mut() {
-        for key in ["password", "private_key", "key_passphrase", "proxy_password"] { object.remove(key); }
-    }
+    crate::redact::strip_secret_fields(&mut value);
     value
 }
 
@@ -734,5 +748,86 @@ mod tests {
             assert!(core.add_server(&serde_json::from_value(input).unwrap()).is_err());
         }
         assert!(core.servers().unwrap().is_empty());
+    }
+
+    #[test]
+    fn plugin_disable_uninstall_and_shutdown_stop_plugin_tunnels() {
+        let core = DesktopCore::new(":memory:").unwrap();
+        let plugins_dir = core.app.plugins.plugins_dir().to_path_buf();
+        let plugin_dir = plugins_dir.join("com.test.tclean");
+        std::fs::create_dir_all(&plugin_dir).unwrap();
+        std::fs::write(
+            plugin_dir.join("manifest.yaml"),
+            r#"apiVersion: orbit.plugin/v1
+id: com.test.tclean
+name: Tunnel Clean Test
+version: 1.0.0
+runtime:
+  type: declarative
+permissions: []
+"#,
+        )
+        .unwrap();
+
+        let _ = core.app.tunnels.insert_test_runtime(
+            "t-clean-1",
+            "srv-1",
+            Some("plugin:com.test.tclean"),
+            "dynamic_socks5",
+            "FollowSession",
+            18081,
+            None,
+        );
+        let _ = core.app.tunnels.insert_test_runtime(
+            "t-other-1",
+            "srv-1",
+            Some("plugin:com.test.other"),
+            "dynamic_socks5",
+            "FollowSession",
+            18082,
+            None,
+        );
+
+        core.request(
+            "plugins.set_state",
+            json!({ "plugin_id": "com.test.tclean", "enabled": false, "pinned": false }),
+        )
+        .unwrap();
+        let active = core.app.tunnels.list_active();
+        assert!(!active
+            .iter()
+            .any(|t| t.owner_session.as_deref() == Some("plugin:com.test.tclean")));
+        assert!(active
+            .iter()
+            .any(|t| t.owner_session.as_deref() == Some("plugin:com.test.other")));
+
+        core.request(
+            "plugins.set_state",
+            json!({ "plugin_id": "com.test.tclean", "enabled": true, "pinned": false }),
+        )
+        .unwrap();
+        let _ = core.app.tunnels.insert_test_runtime(
+            "t-clean-2",
+            "srv-1",
+            Some("plugin:com.test.tclean"),
+            "dynamic_socks5",
+            "FollowSession",
+            18083,
+            None,
+        );
+        core.request("plugins.uninstall", json!({ "plugin_id": "com.test.tclean" }))
+            .unwrap();
+        let active = core.app.tunnels.list_active();
+        assert!(!active
+            .iter()
+            .any(|t| t.owner_session.as_deref() == Some("plugin:com.test.tclean")));
+        assert!(active
+            .iter()
+            .any(|t| t.owner_session.as_deref() == Some("plugin:com.test.other")));
+
+        core.shutdown();
+        assert!(core.app.tunnels.list_active().is_empty());
+
+        let _ = std::fs::remove_dir_all(&plugins_dir);
     }
 }

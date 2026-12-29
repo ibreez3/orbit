@@ -19,6 +19,34 @@ public enum AgentCLIError: LocalizedError {
 }
 
 public enum AgentCLI {
+    public static let helpText = """
+        Usage: orbit-cli <command> [options]
+
+        Commands:
+          auth [--client <name>]                  Authenticate and save a local agent session
+          servers [--session <id>]                List exposed SSH servers
+          exec --server <id> [--mode read|write] [--timeout-ms <ms>] [--wait-ms <ms>] [--max-output-bytes <n>] [--idempotency-key <key>] -- <command>
+                                                  Execute an SSH command
+          job <status|output|cancel> --job <id> [--cursor <n>] [--session <id>]
+                                                  Inspect or cancel a background exec job
+          shell <open|exec|close> ...             Manage a persistent remote shell
+          db <list|schema|query> ...              Query exposed read-only database connections
+          tools                                   List available MCP/Agent tools
+          call <tool> [jsonArgs] [--session <id>] Invoke a tool directly with JSON arguments
+          help, -h, --help                        Show this help message without connecting
+
+        Environment:
+          ORBIT_AGENT_SESSION                     Default session ID for authenticated commands
+          HOSTWREN_AGENT_SUPPORT_DIR              Override the local Agent support directory
+        """
+
+    public static func isHelpRequest(_ arguments: [String]) -> Bool {
+        if arguments.isEmpty || arguments.first == "help" {
+            return true
+        }
+        return arguments.prefix { $0 != "--" }.contains { $0 == "--help" || $0 == "-h" }
+    }
+
     public static func run(
         arguments: [String],
         client: AgentGatewayCalling,
@@ -26,6 +54,10 @@ public enum AgentCLI {
         stdout: (String) -> Void,
         stderr: (String) -> Void
     ) throws {
+        if isHelpRequest(arguments) {
+            stdout(helpText)
+            return
+        }
         guard let command = arguments.first else {
             throw AgentCLIError.usage("Usage: orbit-cli <auth|servers|exec|job|shell|db|tools|call> ...")
         }

@@ -39,3 +39,8 @@ orbit-windows/src-tauri/gen/
 !orbit-windows/package-lock.json
 orbit-windows/test-results/
 orbit-windows/playwright-report/
+
+plugins/com.orbit.testing/engine/target/
+plugins/com.orbit.testing/bin/
+plugins/com.orbit.testing/ui/
+!plugins/com.orbit.testing/web/package-lock.json
