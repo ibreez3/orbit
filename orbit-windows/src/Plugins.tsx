@@ -1,7 +1,8 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { open } from '@tauri-apps/plugin-dialog';
 import { message, request } from './api';
+import { AIMarkdown } from './AI';
 
 export type PluginConfigOption = { label: string; value: string };
 export type PluginConfigField = {
@@ -14,8 +15,21 @@ export type PluginConfigField = {
   required?: boolean;
 };
 export type PluginSecretField = { key: string; label: string; placeholder?: string; required?: boolean };
-export type PluginPanelContribution = { id: string; title: string; icon: string; location: string; scope: string };
+export type PluginPanelContribution = { id: string; title: string; icon: string; location: string; scope: string; renderer?: string; entry?: string };
 export type PluginInventoryProvider = { id: string; title: string; icon: string; syncIntervalSec: number };
+
+export function isWorkspaceTabPanel(panel?: { location?: string; renderer?: string }): boolean {
+  return Boolean(panel && (panel.location === 'workspace_tab' || panel.renderer === 'webview'));
+}
+
+export function hasPluginPermission(permissions: string[], required: string): boolean {
+  return permissions.some(perm => {
+    const trimmed = perm.trim();
+    if (trimmed === required) return true;
+    const colon = trimmed.indexOf(':');
+    return colon >= 0 && trimmed.slice(0, colon).trim() === required;
+  });
+}
 
 export type InstalledPluginView = {
   id: string;
@@ -33,7 +47,7 @@ export type InstalledPluginView = {
     version: string;
     author: string;
     description: string;
-    runtime: { type: string; command?: string; args: string[]; timeoutMs: number };
+    runtime: { type: string; command?: string; args: string[]; timeoutMs: number; lifecycle?: string };
     configSchema: PluginConfigField[];
     secrets: PluginSecretField[];
     permissions: string[];
@@ -93,6 +107,54 @@ export type ActivePluginPanel = {
   title: string;
 };
 
+export type ActivePluginWorkspaceTab = {
+  pluginId: string;
+  panelId: string;
+  title: string;
+  icon: string;
+  entry: string;
+  permissions: string[];
+  pluginName: string;
+};
+
+export function buildPluginEntryUrl(pluginId: string, entry: string, token: string): { url: string; origin: string } {
+  const cleanEntry = entry.replace(/^\/+/, '');
+  const encodedPlugin = encodeURIComponent(pluginId);
+  const encodedToken = encodeURIComponent(token);
+  const isTauriCustomScheme = window.location.protocol === 'tauri:' && !/windows/i.test(navigator.userAgent);
+  if (isTauriCustomScheme) {
+    const origin = `orbit-plugin://${encodedPlugin}`;
+    return { origin, url: `${origin}/${cleanEntry}?__orbit_token=${encodedToken}` };
+  }
+  const proto = window.location.protocol === 'https:' ? 'https:' : 'http:';
+  const origin = `${proto}//orbit-plugin.localhost`;
+  return { origin, url: `${origin}/${encodedPlugin}/${cleanEntry}?__orbit_token=${encodedToken}` };
+}
+
+export function readHostThemePayload(colorScheme: 'light' | 'dark'): Record<string, string> {
+  const root = document.querySelector('.app') || document.documentElement;
+  const styles = getComputedStyle(root);
+  const pick = (name: string, fallback: string) => styles.getPropertyValue(name).trim() || fallback;
+  const isDark = colorScheme === 'dark';
+  return {
+    colorScheme,
+    '--orbit-bg': pick('--bg-app', isDark ? '#141416' : '#f5f5f7'),
+    '--orbit-surface': pick('--bg-sidebar', isDark ? '#1b1b1e' : '#f6f6f8'),
+    '--orbit-card': pick('--bg-card', isDark ? '#242437' : '#f2f3f5'),
+    '--orbit-elevated': pick('--bg-elevated', isDark ? '#232327' : '#ffffff'),
+    '--orbit-input': pick('--bg-input', isDark ? '#17171a' : '#ffffff'),
+    '--orbit-border': pick('--border', isDark ? 'rgba(255,255,255,0.10)' : 'rgba(15,23,42,0.10)'),
+    '--orbit-border-strong': pick('--border-strong', isDark ? 'rgba(255,255,255,0.18)' : 'rgba(15,23,42,0.18)'),
+    '--orbit-accent': pick('--accent', isDark ? '#0a84ff' : '#007aff'),
+    '--orbit-on-accent': pick('--accent-fg', '#ffffff'),
+    '--orbit-text': pick('--text', isDark ? '#f3f4f6' : '#1d1d1f'),
+    '--orbit-subtext': pick('--text-secondary', isDark ? '#a1a1aa' : '#6e6e73'),
+    '--orbit-success': pick('--success', isDark ? '#30d158' : '#1b8f48'),
+    '--orbit-warning': pick('--warn', isDark ? '#ff9f0a' : '#c77716'),
+    '--orbit-danger': pick('--danger', isDark ? '#ff453a' : '#e5484d'),
+  };
+}
+
 type PluginActionSpec = {
   id: string;
   label: string;
@@ -146,10 +208,11 @@ type PluginRpcOutcome = {
   toasts: { level: string; message: string }[];
 };
 
-export function PluginSettingsSection({ onCatalogChanged, onSynced, onOpenPanel }: {
+export function PluginSettingsSection({ onCatalogChanged, onSynced, onOpenPanel, onOpenWorkspaceTab }: {
   onCatalogChanged: (catalog: PluginCatalogResponse) => void;
   onSynced: () => void;
   onOpenPanel?: (panel: ActivePluginPanel) => void;
+  onOpenWorkspaceTab?: (tab: ActivePluginWorkspaceTab) => void;
 }) {
   const [catalog, setCatalog] = useState<PluginCatalogResponse | null>(null);
   const [registry, setRegistry] = useState<PluginRegistryResponse | null>(null);
@@ -371,6 +434,26 @@ export function PluginSettingsSection({ onCatalogChanged, onSynced, onOpenPanel 
         </div>
         <div className="toolbar" style={{ flexWrap: 'wrap', marginTop: 8 }}>
           <input aria-label="本地插件路径" placeholder="输入本地插件目录或 .tar.gz / .zip 路径" value={localPath} onChange={e => setLocalPath(e.target.value)} style={{ flex: 1, minWidth: 220 }} />
+          <button
+            type="button"
+            onClick={() => {
+              void open({ directory: true, multiple: false }).then(picked => {
+                if (typeof picked === 'string') setLocalPath(picked);
+              }).catch(err => setError(message(err)));
+            }}
+          >
+            选择目录…
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              void open({ multiple: false, filters: [{ name: '插件压缩包', extensions: ['zip', 'gz', 'tgz'] }] }).then(picked => {
+                if (typeof picked === 'string') setLocalPath(picked);
+              }).catch(err => setError(message(err)));
+            }}
+          >
+            选择压缩包…
+          </button>
           <button type="button" disabled={!localPath.trim() || busyId === '__local__'} onClick={() => void installFromLocalPath()}>本地导入</button>
         </div>
         <div className="toolbar" style={{ flexWrap: 'wrap', marginTop: 8 }}>
@@ -408,14 +491,34 @@ export function PluginSettingsSection({ onCatalogChanged, onSynced, onOpenPanel 
                     更新至 v{remote.version}
                   </button>
                 )}
-                <span className="plugin-tag">{plugin.manifest.runtime.type === 'process' ? 'JSON-RPC' : 'L1 声明式'}</span>
+                <span className="plugin-tag">{plugin.manifest.runtime.lifecycle === 'daemon' ? '守护进程' : (plugin.manifest.runtime.type === 'process' ? 'JSON-RPC' : 'L1 声明式')}</span>
+                {plugin.manifest.contributes.panels.some(isWorkspaceTabPanel) && (
+                  <span className="plugin-tag">工作台</span>
+                )}
                 <p className="muted">{plugin.loadError || plugin.manifest.description}</p>
               </div>
               <div className="toolbar">
-                {firstPanel && plugin.enabled && onOpenPanel && (
+                {firstPanel && plugin.enabled && isWorkspaceTabPanel(firstPanel) && onOpenWorkspaceTab && (
+                  <button
+                    type="button"
+                    className="primary"
+                    onClick={() => onOpenWorkspaceTab({
+                      pluginId: plugin.id,
+                      panelId: firstPanel.id,
+                      title: firstPanel.title,
+                      icon: firstPanel.icon,
+                      entry: firstPanel.entry || 'ui/index.html',
+                      permissions: plugin.manifest.permissions || [],
+                      pluginName: plugin.manifest.name,
+                    })}
+                  >
+                    打开工作台
+                  </button>
+                )}
+                {firstPanel && plugin.enabled && !isWorkspaceTabPanel(firstPanel) && onOpenPanel && (
                   <button type="button" onClick={() => onOpenPanel({ pluginId: plugin.id, panelId: firstPanel.id, title: firstPanel.title })}>打开面板</button>
                 )}
-                {firstPanel && plugin.enabled && (
+                {firstPanel && plugin.enabled && !isWorkspaceTabPanel(firstPanel) && (
                   <button type="button" onClick={() => void setState(plugin, plugin.enabled, !plugin.pinned)}>
                     {plugin.pinned ? '取消固定' : '固定右侧栏'}
                   </button>
@@ -438,6 +541,11 @@ export function PluginSettingsSection({ onCatalogChanged, onSynced, onOpenPanel 
                     <small>已声明权限：</small>
                     {plugin.manifest.permissions.map(p => <code key={p}>{p}</code>)}
                   </div>
+                )}
+                {(plugin.manifest.contributes.highlights.length > 0 || plugin.manifest.contributes.snippets.length > 0) && (
+                  <p className="muted">
+                    贡献：{plugin.manifest.contributes.highlights.length} 条高亮规则 · {plugin.manifest.contributes.snippets.length} 条命令片段
+                  </p>
                 )}
                 {plugin.manifest.configSchema.map(field => {
                   const val = (draftConfigs[plugin.id] ?? plugin.config)?.[field.key] ?? field.default ?? '';
@@ -810,7 +918,7 @@ export function PluginDrawerPanel({ activePanel, catalog, sessionContext, close,
               );
             }
             if (block.type === 'markdown') {
-              return <p className="md-p" key={idx}>{block.content}</p>;
+              return <AIMarkdown key={idx} text={block.content || ''} canRun={false} onInsert={onInsert} />;
             }
             if (block.type === 'form') {
               const fields = block.fields || [];
@@ -911,6 +1019,116 @@ export function PluginDrawerPanel({ activePanel, catalog, sessionContext, close,
           })}
         </div>
       )}
+    </section>
+  );
+}
+
+export function PluginWorkspaceTab({
+  tab,
+  visible,
+  colorScheme,
+  themeKey,
+}: {
+  tab: ActivePluginWorkspaceTab;
+  visible: boolean;
+  colorScheme: 'light' | 'dark';
+  themeKey: string;
+}) {
+  const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const token = useMemo(() => crypto.randomUUID(), [tab.pluginId, tab.panelId]);
+  const { url, origin } = useMemo(
+    () => buildPluginEntryUrl(tab.pluginId, tab.entry, token),
+    [tab.pluginId, tab.entry, token],
+  );
+
+  const postToPlugin = (payload: Record<string, unknown>) => {
+    const target = iframeRef.current?.contentWindow;
+    if (!target) return;
+    target.postMessage({ __orbitBridge: true, token, ...payload }, origin);
+  };
+
+  const pushTheme = () => {
+    postToPlugin({ kind: 'theme', theme: readHostThemePayload(colorScheme) });
+  };
+
+  useEffect(() => {
+    pushTheme();
+  }, [colorScheme, themeKey]);
+
+  useEffect(() => {
+    const onMessage = (event: MessageEvent) => {
+      const frameWin = iframeRef.current?.contentWindow;
+      if (!frameWin || event.source !== frameWin || event.origin !== origin) return;
+      const data = event.data as Record<string, unknown> | null;
+      if (!data || data.__orbitBridge !== true || data.token !== token) return;
+      const kind = String(data.kind || '');
+      if (kind === 'ready') {
+        pushTheme();
+        return;
+      }
+      if (kind === 'open_external') {
+        const targetUrl = String(data.url || '');
+        if (/^https?:\/\//i.test(targetUrl)) {
+          void invoke('open_external_url', { url: targetUrl }).catch(() => {});
+        }
+        return;
+      }
+      const id = typeof data.id === 'string' ? data.id : '';
+      if (!id) return;
+      if (kind === 'clipboard_write') {
+        if (!hasPluginPermission(tab.permissions, 'clipboard.write')) {
+          postToPlugin({ kind: 'resolve', id, ok: false, payload: `插件 ${tab.pluginId} 未声明 clipboard.write 权限` });
+          return;
+        }
+        const text = String(data.text || '');
+        void navigator.clipboard.writeText(text).then(
+          () => postToPlugin({ kind: 'resolve', id, ok: true, payload: true }),
+          err => postToPlugin({ kind: 'resolve', id, ok: false, payload: message(err) }),
+        );
+        return;
+      }
+      if (kind === 'clipboard_read') {
+        if (!hasPluginPermission(tab.permissions, 'clipboard.read')) {
+          postToPlugin({ kind: 'resolve', id, ok: false, payload: `插件 ${tab.pluginId} 未声明 clipboard.read 权限` });
+          return;
+        }
+        void navigator.clipboard.readText().then(
+          text => postToPlugin({ kind: 'resolve', id, ok: true, payload: text }),
+          err => postToPlugin({ kind: 'resolve', id, ok: false, payload: message(err) }),
+        );
+        return;
+      }
+      if (kind === 'rpc') {
+        const method = String(data.method || '');
+        const params = (data.params && typeof data.params === 'object') ? data.params : {};
+        void request<PluginRpcOutcome>('plugins.call', {
+          plugin_id: tab.pluginId,
+          method,
+          params,
+        }).then(
+          outcome => postToPlugin({ kind: 'resolve', id, ok: true, payload: outcome.result }),
+          err => postToPlugin({ kind: 'resolve', id, ok: false, payload: message(err) }),
+        );
+      }
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, [tab.pluginId, tab.permissions, origin, token, colorScheme, themeKey]);
+
+  return (
+    <section
+      className={`plugin-workspace-tab ${visible ? 'active' : ''}`}
+      hidden={!visible}
+      aria-label={tab.title}
+    >
+      <iframe
+        ref={iframeRef}
+        className="plugin-workspace-frame"
+        title={tab.title}
+        src={url}
+        sandbox="allow-scripts allow-same-origin allow-forms allow-downloads"
+        onLoad={pushTheme}
+      />
     </section>
   );
 }

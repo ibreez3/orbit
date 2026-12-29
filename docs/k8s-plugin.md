@@ -1,12 +1,12 @@
 # Kubernetes 集群与 AI 运维插件指南 (`com.orbit.k8s`)
 
-`com.orbit.k8s` 是 Orbit / Hostwren 提供的官方 Kubernetes 插件，基于 OPP v1.0 协议扩展与宿主四层策略引擎，支持 **SSH 远端 `kubectl`** 与 **本机 Kubeconfig / Vault 加密 Token 直连** 两种接入模式，并向外部 AI Agent 暴露受控的 MCP 工具集。
+`com.orbit.k8s` 是 Hostwren 提供的官方 Kubernetes 插件，基于 OPP v1.0 协议扩展与宿主四层策略引擎，支持 **SSH 远端 `kubectl`** 与 **本机 Kubeconfig / Vault 加密 Token 直连** 两种接入模式，并向外部 AI Agent 暴露受控的 MCP 工具集。
 
 ## 1. 安装方式
 
 与 JMeter / Docker 插件一致，走插件目录安装：
 
-1. 打开 Orbit **设置 → 插件 → 从本地目录安装**，选择仓库内的 `plugins/com.orbit.k8s` 目录（后续也可发布至 `ibreez3/orbit-plugins` 插件市场一键安装）。
+1. 打开 Hostwren **设置 → 插件 → 从本地目录安装**，选择仓库内的 `plugins/com.orbit.k8s` 目录（后续也可发布至 `ibreez3/orbit-plugins` 插件市场一键安装）。
 2. 插件仅使用 Python 3.8+ 标准库，macOS 默认调用 `python3`，Windows 默认调用 `python`。
 
 ## 2. 双模式集群接入
@@ -15,7 +15,7 @@
 
 | 模式 | 适用场景 | 凭据存储与执行方式 |
 | :--- | :--- | :--- |
-| **SSH 远端 `kubectl` (`ssh_kubectl`)** | 内网隔离集群、堡垒机后方集群、本机未安装 `kubectl` | 绑定已保存的 Orbit SSH 节点，参数经白名单与 `shlex.quote` 校验后回调 `host.ssh.exec` 执行，不接触 SSH 密码/私钥 |
+| **SSH 远端 `kubectl` (`ssh_kubectl`)** | 内网隔离集群、堡垒机后方集群、本机未安装 `kubectl` | 绑定已保存的 Hostwren SSH 节点，参数经白名单与 `shlex.quote` 校验后回调 `host.ssh.exec` 执行，不接触 SSH 密码/私钥 |
 | **本机 `~/.kube/config` / 内联 Kubeconfig / Token (`local_kube`)** | 公网云 K8s、本机开发集群或配合 SSH 隧道访问的内网 API Server | Token 与内联 Kubeconfig 以 `ORB2` AES-256-GCM 密文存入 `plugin_secrets`；优先使用本机 `kubectl`（临时 `0600` 文件用毕即删），无 `kubectl` 时自动使用标准库 HTTPS REST 兜底 |
 
 > **防绕过最佳实践**：使用 `ssh_kubectl` 模式时，**无需**在「设置 → AI Agent → 服务器暴露」中开放该跳板机给 AI。这样外部 Agent 无法通过 `orbit_exec` / `orbit_shell_open` 绕过 K8s 权限边界执行 `kubectl get secret -A`，只能调用受宿主策略护栏约束的 `orbit_k8s_*` 工具。

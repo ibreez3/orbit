@@ -1,6 +1,6 @@
 # JMeter 压测控制台插件指南 (`com.orbit.jmeter`)
 
-Orbit 官方插件市场 (`ibreez3/orbit-plugins`) 提供的 **JMeter 压测控制台** 插件（在 **设置 → 插件 → 在线市场** 一键安装），基于 OPP v1.0 宿主扩展，通过 SSH 与 SFTP 在远端 Linux 主机上编排 **单机** 与 **分布式（Master-Slave）** 非 GUI 压测，并支持一键将 HTML 报告拉回本机默认浏览器打开。
+Hostwren 官方插件市场 (`ibreez3/orbit-plugins`) 提供的 **JMeter 压测控制台** 插件（在 **设置 → 插件 → 在线市场** 一键安装），基于 OPP v1.0 宿主扩展，通过 SSH 与 SFTP 在远端 Linux 主机上编排 **单机** 与 **分布式（Master-Slave）** 非 GUI 压测，并支持一键将 HTML 报告拉回本机默认浏览器打开。
 
 > 协议细节请参阅 [docs/plugin-protocol.md](plugin-protocol.md) 与 [docs/plugin-guide.md](plugin-guide.md)。
 
@@ -8,7 +8,7 @@ Orbit 官方插件市场 (`ibreez3/orbit-plugins`) 提供的 **JMeter 压测控�
 
 ## 1. 前置条件
 
-- **Master 与所有 Slave 节点**均为 Linux 主机，且已在 Orbit 中保存为正式服务器资产（临时连接不能作为 Master）。
+- **Master 与所有 Slave 节点**均为 Linux 主机，且已在 Hostwren 中保存为正式服务器资产（临时连接不能作为 Master）。
 - **Java 8+ / 17** 与 **Apache JMeter 5.6.x** 已安装在 Master 与所有 Slave 上，且**所有节点的 JMeter 主版本必须保持一致**（可在插件「环境」页签一键检测，并插入安装命令到终端）。
 - 宿主端运行时：macOS 使用 `python3`，Windows 使用 `python`（Python 3.8+ 标准库，无需额外第三方包）。
 - **插件包不包含 JMeter 或 JRE**（OPP 归档包上限为 50 MB）。
@@ -85,7 +85,7 @@ Orbit 官方插件市场 (`ibreez3/orbit-plugins`) 提供的 **JMeter 压测控�
 
 ## 7. 已知限制
 
-- **单次插件 RPC 上限 120 秒**（`host.ssh.exec` 单次上限 60 秒）：超大 CSV/JMX 上传或多节点串行分发可能触发超时，超大文件建议先通过 Orbit SFTP 手动上传。
+- **单次插件 RPC 上限 120 秒**（`host.ssh.exec` 单次上限 60 秒）：超大 CSV/JMX 上传或多节点串行分发可能触发超时，超大文件建议先通过 Hostwren SFTP 手动上传。
 - **`host.ssh.exec` 输出上限 64 KB**：`查看结果` 读取的 `statistics.json` 超过 64 KB 时会截断并给出警告，请改用「打开报告」查看完整 HTML 报告。
 - **临时连接不支持作为 Master**：插件依赖保存的 `serverId` 调起 SSH 与 SFTP 回调。
-- **右侧固定栏上限**：Orbit 默认最多固定 4 个插件图标（`MAX_PINNED_PLUGINS = 4`），若已满可从插件扩展菜单打开。
+- **右侧固定栏上限**：Hostwren 默认最多固定 4 个插件图标（`MAX_PINNED_PLUGINS = 4`），若已满可从插件扩展菜单打开。

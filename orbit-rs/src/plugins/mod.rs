@@ -12,12 +12,14 @@ use crate::plugins::registry::{PluginRegistryResponse, PluginRegistrySource};
 use crate::plugins::rpc::PluginRpcOutcome;
 use crate::server_organization::FolderInput;
 use crate::transport::SessionPool;
+use crate::tunnel::TunnelRegistry;
 use anyhow::{anyhow, bail, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, TryLockError};
+use std::time::Duration;
 
 const MAX_PINNED_PLUGINS: usize = 4;
 const MAX_LOG_LINES: usize = 200;
@@ -27,6 +29,17 @@ const MAX_LOG_LINES: usize = 200;
 pub struct PluginCatalogResponse {
     pub plugins_dir: String,
     pub installed: Vec<InstalledPluginView>,
+}
+
+pub struct PluginWebviewAsset {
+    pub path: PathBuf,
+    pub bytes: Vec<u8>,
+}
+
+pub enum PluginWebviewAssetResult {
+    Found(PluginWebviewAsset),
+    NotFound,
+    Forbidden(String),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -82,9 +95,47 @@ pub struct InventorySyncSummary {
     pub total: usize,
 }
 
+struct DaemonSlot {
+    session: Mutex<Option<rpc::DaemonSession>>,
+    kill_handle: rpc::DaemonKillHandle,
+}
+
+impl DaemonSlot {
+    fn new() -> Self {
+        Self {
+            session: Mutex::new(None),
+            kill_handle: rpc::DaemonKillHandle::new(),
+        }
+    }
+
+    fn stop_now(&self) {
+        match self.session.try_lock() {
+            Ok(mut guard) => {
+                self.kill_handle.mark_cancelled();
+                let session = guard.take();
+                drop(guard);
+                if let Some(session) = session {
+                    session.shutdown();
+                }
+            }
+            Err(TryLockError::WouldBlock) => {
+                self.kill_handle.cancel_and_kill();
+            }
+            Err(TryLockError::Poisoned(p)) => {
+                self.kill_handle.cancel_and_kill();
+                let session = p.into_inner().take();
+                if let Some(session) = session {
+                    session.shutdown();
+                }
+            }
+        }
+    }
+}
+
 pub struct PluginHost {
     plugins_dir: PathBuf,
     logs: Arc<Mutex<HashMap<String, VecDeque<String>>>>,
+    daemons: Mutex<HashMap<String, Arc<DaemonSlot>>>,
 }
 
 impl PluginHost {
@@ -93,6 +144,44 @@ impl PluginHost {
         Self {
             plugins_dir,
             logs: Arc::new(Mutex::new(HashMap::new())),
+            daemons: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn remove_slot_if_same(&self, plugin_id: &str, slot: &Arc<DaemonSlot>) {
+        if let Ok(mut map) = self.daemons.lock() {
+            if map.get(plugin_id).is_some_and(|cur| Arc::ptr_eq(cur, slot)) {
+                map.remove(plugin_id);
+            }
+        }
+    }
+
+    pub fn stop_daemon(&self, plugin_id: &str, tunnels: Option<&TunnelRegistry>) {
+        let slot = self
+            .daemons
+            .lock()
+            .ok()
+            .and_then(|mut map| map.remove(plugin_id));
+        if let Some(slot) = slot {
+            slot.stop_now();
+        }
+        if let Some(registry) = tunnels {
+            registry.stop_tunnels_for_session(&format!("plugin:{}", plugin_id));
+        }
+    }
+
+    pub fn shutdown_all(&self, tunnels: Option<&TunnelRegistry>) {
+        let entries: Vec<(String, Arc<DaemonSlot>)> = self
+            .daemons
+            .lock()
+            .ok()
+            .map(|mut map| map.drain().collect())
+            .unwrap_or_default();
+        for (pid, slot) in entries {
+            slot.stop_now();
+            if let Some(registry) = tunnels {
+                registry.stop_tunnels_for_session(&format!("plugin:{}", pid));
+            }
         }
     }
 
@@ -124,6 +213,84 @@ impl PluginHost {
             }
             entry.push_back(line);
         }
+    }
+
+    pub fn resolve_webview_asset(
+        &self,
+        db: &Database,
+        plugin_id: &str,
+        relative_path: &str,
+    ) -> Result<PluginWebviewAssetResult> {
+        if plugin_id.trim().is_empty()
+            || !plugin_id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_')
+        {
+            return Ok(PluginWebviewAssetResult::Forbidden("无效的插件 ID".into()));
+        }
+
+        let catalog = self.list_catalog(db)?;
+        let Some(plugin) = catalog.installed.into_iter().find(|p| p.id == plugin_id) else {
+            return Ok(PluginWebviewAssetResult::NotFound);
+        };
+        if !plugin.enabled || plugin.load_error.is_some() {
+            return Ok(PluginWebviewAssetResult::Forbidden(
+                "插件未启用或加载异常".into(),
+            ));
+        }
+        let Some(panel) = plugin
+            .manifest
+            .contributes
+            .panels
+            .iter()
+            .find(|p| p.renderer == "webview")
+        else {
+            return Ok(PluginWebviewAssetResult::Forbidden(
+                "插件未声明 webview 面板".into(),
+            ));
+        };
+
+        let trimmed = relative_path.trim_matches('/');
+        let rel = if trimmed.is_empty() {
+            panel.entry.as_deref().unwrap_or("ui/index.html").trim_matches('/')
+        } else {
+            trimmed
+        };
+        if rel.is_empty() || rel.contains('\0') || rel.contains('\\') || rel.starts_with('/') {
+            return Ok(PluginWebviewAssetResult::Forbidden("非法的资源路径".into()));
+        }
+        for comp in Path::new(rel).components() {
+            match comp {
+                std::path::Component::Normal(_) | std::path::Component::CurDir => {}
+                _ => {
+                    return Ok(PluginWebviewAssetResult::Forbidden(
+                        "不允许路径穿越".into(),
+                    ));
+                }
+            }
+        }
+
+        let root = match std::fs::canonicalize(&plugin.path) {
+            Ok(p) => p,
+            Err(_) => return Ok(PluginWebviewAssetResult::NotFound),
+        };
+        let candidate = match std::fs::canonicalize(root.join(rel)) {
+            Ok(p) => p,
+            Err(_) => return Ok(PluginWebviewAssetResult::NotFound),
+        };
+        if !candidate.starts_with(&root) {
+            return Ok(PluginWebviewAssetResult::Forbidden(
+                "不允许越界访问符号链接".into(),
+            ));
+        }
+        if !candidate.is_file() {
+            return Ok(PluginWebviewAssetResult::NotFound);
+        }
+        let bytes = std::fs::read(&candidate)?;
+        Ok(PluginWebviewAssetResult::Found(PluginWebviewAsset {
+            path: candidate,
+            bytes,
+        }))
     }
 
     pub fn get_logs(&self, plugin_id: &str) -> Vec<String> {
@@ -218,6 +385,7 @@ impl PluginHost {
         plugin_id: &str,
         enabled: bool,
         pinned: bool,
+        tunnels: Option<&TunnelRegistry>,
     ) -> Result<PluginCatalogResponse> {
         let final_pinned = pinned && enabled;
         if final_pinned {
@@ -232,6 +400,9 @@ impl PluginHost {
             }
         }
         db.upsert_plugin_state(plugin_id, enabled, final_pinned)?;
+        if !enabled {
+            self.stop_daemon(plugin_id, tunnels);
+        }
         self.list_catalog(db)
     }
 
@@ -248,6 +419,7 @@ impl PluginHost {
                 db.set_plugin_secret(plugin_id, key, value)?;
             }
         }
+        self.stop_daemon(plugin_id, None);
         self.list_catalog(db)
     }
 
@@ -298,6 +470,7 @@ impl PluginHost {
             .map(|p| p.id)
             .collect();
         let manifest = registry::install_from_url(&self.plugins_dir, url, expected_sha256)?;
+        self.stop_daemon(&manifest.id, None);
         self.apply_post_install_state(db, &manifest, existing_ids.contains(&manifest.id))?;
         self.list_catalog(db)
     }
@@ -314,6 +487,7 @@ impl PluginHost {
             .map(|p| p.id)
             .collect();
         let manifest = registry::install_from_local(&self.plugins_dir, path)?;
+        self.stop_daemon(&manifest.id, None);
         self.apply_post_install_state(db, &manifest, existing_ids.contains(&manifest.id))?;
         self.list_catalog(db)
     }
@@ -341,10 +515,16 @@ impl PluginHost {
         Ok(())
     }
 
-    pub fn uninstall(&self, db: &Database, plugin_id: &str) -> Result<PluginCatalogResponse> {
+    pub fn uninstall(
+        &self,
+        db: &Database,
+        plugin_id: &str,
+        tunnels: Option<&TunnelRegistry>,
+    ) -> Result<PluginCatalogResponse> {
         if plugin_id.contains('/') || plugin_id.contains('\\') || plugin_id.contains("..") {
             bail!("非法的插件 ID");
         }
+        self.stop_daemon(plugin_id, tunnels);
         let target = self.plugins_dir.join(plugin_id);
         if target.is_dir() {
             std::fs::remove_dir_all(&target)?;
@@ -368,6 +548,20 @@ impl PluginHost {
         method: &str,
         params: Value,
     ) -> Result<PluginRpcOutcome> {
+        self.call_plugin_with_tunnels(db, pool, None, redact_secrets, plugin_id, method, params)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn call_plugin_with_tunnels(
+        &self,
+        db: &Database,
+        pool: &SessionPool,
+        tunnels: Option<&TunnelRegistry>,
+        redact_secrets: bool,
+        plugin_id: &str,
+        method: &str,
+        params: Value,
+    ) -> Result<PluginRpcOutcome> {
         registry::validate_safe_plugin_id(plugin_id)?;
         let catalog = self.list_catalog(db)?;
         let plugin = catalog
@@ -385,28 +579,144 @@ impl PluginHost {
         let data_dir = self.data_dir_for(&plugin.id);
         std::fs::create_dir_all(&data_dir)?;
 
-        let logs_ref = Arc::clone(&self.logs);
-        let pid_owned = plugin.id.clone();
-        let mut outcome = rpc::invoke_plugin(
-            Path::new(&plugin.path),
-            &plugin.manifest,
-            &plugin.config,
-            &data_dir,
-            method,
-            params,
-            db,
-            pool,
-            redact_secrets,
-            move |line| {
-                if let Ok(mut guard) = logs_ref.lock() {
-                    let entry = guard.entry(pid_owned.clone()).or_default();
-                    if entry.len() >= MAX_LOG_LINES {
-                        entry.pop_front();
-                    }
-                    entry.push_back(line);
+        let mut outcome = if plugin.manifest.runtime.kind == "process"
+            && plugin.manifest.runtime.lifecycle == "daemon"
+        {
+            let slot = self
+                .daemons
+                .lock()
+                .map_err(|_| anyhow!("守护插件注册表锁定失败"))?
+                .entry(plugin.id.clone())
+                .or_insert_with(|| Arc::new(DaemonSlot::new()))
+                .clone();
+            let mut guard = slot
+                .session
+                .lock()
+                .map_err(|_| anyhow!("守护插件会话锁定失败"))?;
+            let still_enabled = !slot.kill_handle.is_cancelled()
+                && Path::new(&plugin.path).is_dir()
+                && db.get_plugin_state(&plugin.id)?.enabled;
+            if !still_enabled {
+                if let Some(old) = guard.take() {
+                    old.shutdown();
                 }
-            },
-        )?;
+                slot.kill_handle.clear();
+                drop(guard);
+                self.remove_slot_if_same(&plugin.id, &slot);
+                bail!("插件 {} 当前已禁用", plugin.manifest.name);
+            }
+            let needs_spawn = match guard.as_mut() {
+                Some(session) => !session.is_alive(),
+                None => true,
+            };
+            if needs_spawn {
+                if let Some(old) = guard.take() {
+                    old.shutdown();
+                }
+                slot.kill_handle.clear();
+                let logs_ref = Arc::clone(&self.logs);
+                let pid_owned = plugin.id.clone();
+                let spawned = rpc::DaemonSession::spawn_and_init(
+                    Path::new(&plugin.path),
+                    &plugin.manifest,
+                    &plugin.config,
+                    &data_dir,
+                    db,
+                    pool,
+                    tunnels,
+                    redact_secrets,
+                    Some(&slot.kill_handle),
+                    move |line| {
+                        if let Ok(mut g) = logs_ref.lock() {
+                            let entry = g.entry(pid_owned.clone()).or_default();
+                            if entry.len() >= MAX_LOG_LINES {
+                                entry.pop_front();
+                            }
+                            entry.push_back(line);
+                        }
+                    },
+                )?;
+                if slot.kill_handle.is_cancelled() {
+                    spawned.shutdown();
+                    slot.kill_handle.clear();
+                    drop(guard);
+                    self.remove_slot_if_same(&plugin.id, &slot);
+                    bail!("插件 {} 当前已禁用", plugin.manifest.name);
+                }
+                *guard = Some(spawned);
+            }
+            let timeout = Duration::from_millis(plugin.manifest.runtime.timeout_ms.clamp(1_000, 120_000));
+            let res = guard
+                .as_mut()
+                .expect("daemon initialized")
+                .call(
+                    &plugin.manifest,
+                    &data_dir,
+                    method,
+                    params,
+                    timeout,
+                    db,
+                    pool,
+                    tunnels,
+                    redact_secrets,
+                );
+            match res {
+                Ok(out) => {
+                    if slot.kill_handle.is_cancelled() {
+                        if let Some(old) = guard.take() {
+                            old.shutdown();
+                        }
+                        slot.kill_handle.clear();
+                        drop(guard);
+                        self.remove_slot_if_same(&plugin.id, &slot);
+                    }
+                    out
+                }
+                Err(err) => {
+                    let cancelled = slot.kill_handle.is_cancelled();
+                    let should_drop = cancelled
+                        || guard
+                            .as_mut()
+                            .map(|s| !s.is_alive())
+                            .unwrap_or(true);
+                    if should_drop {
+                        if let Some(dead) = guard.take() {
+                            dead.shutdown();
+                        }
+                        slot.kill_handle.clear();
+                    }
+                    drop(guard);
+                    if cancelled {
+                        self.remove_slot_if_same(&plugin.id, &slot);
+                    }
+                    return Err(err);
+                }
+            }
+        } else {
+            let logs_ref = Arc::clone(&self.logs);
+            let pid_owned = plugin.id.clone();
+            rpc::invoke_plugin(
+                Path::new(&plugin.path),
+                &plugin.manifest,
+                &plugin.config,
+                &data_dir,
+                method,
+                params,
+                db,
+                pool,
+                tunnels,
+                redact_secrets,
+                move |line| {
+                    if let Ok(mut guard) = logs_ref.lock() {
+                        let entry = guard.entry(pid_owned.clone()).or_default();
+                        if entry.len() >= MAX_LOG_LINES {
+                            entry.pop_front();
+                        }
+                        entry.push_back(line);
+                    }
+                },
+            )?
+        };
 
         if method == "panel.action" {
             if let Some(open_path) = outcome
@@ -843,7 +1153,7 @@ for line in sys.stdin:
             .unwrap();
         assert_eq!(action.result["insertCommand"], "echo demo");
 
-        host.set_state(&db, "com.test.panel", true, false).unwrap();
+        host.set_state(&db, "com.test.panel", true, false, None).unwrap();
         let reinstalled = host.install_from_local(&db, src_dir.to_str().unwrap()).unwrap();
         let after = reinstalled.installed.iter().find(|p| p.id == "com.test.panel").unwrap();
         assert!(after.enabled);
@@ -1112,9 +1422,363 @@ permissions:
         assert_eq!(res_open_bad.toasts[0].level, "error");
 
         assert!(expected_data_dir.is_dir());
-        host.uninstall(&db, "com.test.permok").unwrap();
+        host.uninstall(&db, "com.test.permok", None).unwrap();
         assert!(!expected_data_dir.exists());
 
         let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn opp_v1_1_manifest_validates_workspace_webview_and_rejects_traversal() {
+        let valid_yaml = r#"
+apiVersion: orbit.plugin/v1.1
+id: com.orbit.testing
+name: Testing Workbench
+version: 0.1.0
+runtime:
+  type: process
+  lifecycle: daemon
+  command: bin/orbit-testing-engine
+  timeoutMs: 60000
+permissions:
+  - panel.render
+  - ssh.tunnel
+contributes:
+  panels:
+    - id: testing-workbench
+      title: 测试工作台
+      icon: flask
+      location: workspace_tab
+      renderer: webview
+      entry: ui/index.html
+      scope: any
+"#;
+        let val = parse_yaml_document(valid_yaml).expect("parse valid v1.1 yaml");
+        let manifest: PluginManifest = serde_json::from_value(val).expect("deserialize v1.1 manifest");
+        manifest.validate().expect("validate v1.1 manifest");
+        assert_eq!(manifest.runtime.lifecycle, "daemon");
+        assert_eq!(manifest.contributes.panels[0].location, "workspace_tab");
+        assert_eq!(manifest.contributes.panels[0].renderer, "webview");
+        assert_eq!(manifest.contributes.panels[0].entry.as_deref(), Some("ui/index.html"));
+
+        let traversal_yaml = valid_yaml.replace("ui/index.html", "../outside.html");
+        let bad_val = parse_yaml_document(&traversal_yaml).expect("parse traversal yaml");
+        let bad_manifest: PluginManifest = serde_json::from_value(bad_val).expect("deserialize bad manifest");
+        assert!(bad_manifest.validate().is_err());
+
+        let bad_lifecycle_yaml = valid_yaml.replace("daemon", "forever");
+        let bad_lc_val = parse_yaml_document(&bad_lifecycle_yaml).expect("parse bad lifecycle yaml");
+        let bad_lc_manifest: PluginManifest = serde_json::from_value(bad_lc_val).expect("deserialize bad lc");
+        assert!(bad_lc_manifest.validate().is_err());
+    }
+
+    #[test]
+    fn manifest_validates_known_and_clipboard_permissions() {
+        let base = r#"
+apiVersion: orbit.plugin/v1.1
+id: com.example.perms
+name: Perms Test
+version: 0.1.0
+runtime:
+  type: declarative
+permissions:
+"#;
+        let make = |perms: &str| -> PluginManifest {
+            let yaml = format!("{}{}", base, perms);
+            let val = parse_yaml_document(&yaml).expect("parse yaml");
+            serde_json::from_value(val).expect("deserialize")
+        };
+
+        let write_only = make("  - clipboard.write\n  - network:api.example.com\n");
+        write_only.validate().expect("clipboard.write and scoped network should be valid");
+        assert!(write_only.has_permission("clipboard.write"));
+        assert!(!write_only.has_permission("clipboard.read"));
+        assert!(write_only.has_permission("network"));
+
+        let read_only = make("  - clipboard.read\n");
+        read_only.validate().expect("clipboard.read should be valid");
+        assert!(read_only.has_permission("clipboard.read"));
+        assert!(!read_only.has_permission("clipboard.write"));
+
+        for invalid in [
+            "  - clipboard.all\n",
+            "  - unknown.perm\n",
+            "  - \"*\"\n",
+            "  - \"\"\n",
+            "  - \"network:\"\n",
+        ] {
+            let m = make(invalid);
+            assert!(m.validate().is_err(), "expected invalid permissions: {}", invalid);
+        }
+    }
+
+    #[test]
+    fn daemon_plugin_persists_process_across_calls_and_stops_on_disable() {
+        let db = Database::new(":memory:").unwrap();
+        let pool = SessionPool::new();
+        let root = std::env::temp_dir().join(format!("orbit-daemon-test-{}", uuid::Uuid::new_v4()));
+        let plugins_dir = root.join("plugins");
+        let src_dir = root.join("src");
+        std::fs::create_dir_all(&src_dir).unwrap();
+        std::fs::write(
+            src_dir.join("manifest.yaml"),
+            r#"apiVersion: orbit.plugin/v1.1
+id: com.test.daemon
+name: Daemon Test
+version: 1.0.0
+runtime:
+  type: process
+  lifecycle: daemon
+  command: python3
+  args: ["main.py"]
+permissions:
+  - panel.render
+"#,
+        )
+        .unwrap();
+        std::fs::write(
+            src_dir.join("main.py"),
+            r#"import json, sys
+count = 0
+def send(o):
+    sys.stdout.write(json.dumps(o) + "\n")
+    sys.stdout.flush()
+for line in sys.stdin:
+    msg = json.loads(line)
+    m = msg.get("method")
+    if m == "shutdown":
+        break
+    if m == "initialize":
+        send({"jsonrpc": "2.0", "id": msg["id"], "result": {"ok": True}})
+    elif m == "counter.inc":
+        count += 1
+        send({"jsonrpc": "2.0", "id": msg["id"], "result": {"count": count}})
+"#,
+        )
+        .unwrap();
+
+        let host = PluginHost::new(plugins_dir);
+        host.install_from_local(&db, src_dir.to_str().unwrap()).unwrap();
+
+        let r1 = host.call_plugin(&db, &pool, true, "com.test.daemon", "counter.inc", json!({})).unwrap();
+        let r2 = host.call_plugin(&db, &pool, true, "com.test.daemon", "counter.inc", json!({})).unwrap();
+        let r3 = host.call_plugin(&db, &pool, true, "com.test.daemon", "counter.inc", json!({})).unwrap();
+        assert_eq!(r1.result["count"], 1);
+        assert_eq!(r2.result["count"], 2);
+        assert_eq!(r3.result["count"], 3);
+
+        host.set_state(&db, "com.test.daemon", false, false, None).unwrap();
+        host.set_state(&db, "com.test.daemon", true, false, None).unwrap();
+        let r4 = host.call_plugin(&db, &pool, true, "com.test.daemon", "counter.inc", json!({})).unwrap();
+        assert_eq!(r4.result["count"], 1);
+
+        host.shutdown_all(None);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn daemon_disable_kills_inflight_call_within_one_second_and_prevents_respawn() {
+        use std::time::Instant;
+
+        let db = Arc::new(Database::new(":memory:").unwrap());
+        let pool = Arc::new(SessionPool::new());
+        let root = std::env::temp_dir().join(format!("orbit-daemon-kill-{}", uuid::Uuid::new_v4()));
+        let plugins_dir = root.join("plugins");
+        let src_dir = root.join("src");
+        std::fs::create_dir_all(&src_dir).unwrap();
+        std::fs::write(
+            src_dir.join("manifest.yaml"),
+            r#"apiVersion: orbit.plugin/v1.1
+id: com.test.slow
+name: Slow Daemon
+version: 1.0.0
+runtime:
+  type: process
+  lifecycle: daemon
+  command: python3
+  args: ["main.py"]
+  timeoutMs: 15000
+permissions:
+  - panel.render
+"#,
+        )
+        .unwrap();
+        std::fs::write(
+            src_dir.join("main.py"),
+            r#"import json, os, sys, time
+def send(o):
+    sys.stdout.write(json.dumps(o) + "\n")
+    sys.stdout.flush()
+for line in sys.stdin:
+    msg = json.loads(line)
+    m = msg.get("method")
+    if m == "shutdown":
+        break
+    if m == "initialize":
+        send({"jsonrpc": "2.0", "id": msg["id"], "result": {"ok": True}})
+    elif m == "slow.sleep":
+        marker = os.path.join(os.environ.get("ORBIT_PLUGIN_DATA_DIR", ""), "started")
+        with open(marker, "w", encoding="utf-8") as fh:
+            fh.write("1")
+            fh.flush()
+        time.sleep(5)
+        send({"jsonrpc": "2.0", "id": msg["id"], "result": {"ok": True}})
+"#,
+        )
+        .unwrap();
+
+        let host = Arc::new(PluginHost::new(plugins_dir));
+        host.install_from_local(&db, src_dir.to_str().unwrap()).unwrap();
+        let marker = host.data_dir_for("com.test.slow").join("started");
+
+        let (h1, d1, p1) = (Arc::clone(&host), Arc::clone(&db), Arc::clone(&pool));
+        let t1 = std::thread::spawn(move || {
+            h1.call_plugin(&d1, &p1, true, "com.test.slow", "slow.sleep", json!({}))
+        });
+
+        let wait_deadline = Instant::now() + Duration::from_secs(3);
+        while !marker.exists() && Instant::now() < wait_deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(marker.exists(), "slow daemon did not start handling request");
+
+        let (h2, d2, p2) = (Arc::clone(&host), Arc::clone(&db), Arc::clone(&pool));
+        let t2 = std::thread::spawn(move || {
+            h2.call_plugin(&d2, &p2, true, "com.test.slow", "slow.sleep", json!({}))
+        });
+        std::thread::sleep(Duration::from_millis(100));
+
+        let t0 = Instant::now();
+        host.set_state(&db, "com.test.slow", false, false, None).unwrap();
+        let disable_elapsed = t0.elapsed();
+        assert!(
+            disable_elapsed < Duration::from_secs(1),
+            "set_state(enabled=false) blocked for {:?}",
+            disable_elapsed
+        );
+
+        let r1 = t1.join().unwrap();
+        let r2 = t2.join().unwrap();
+        let total_elapsed = t0.elapsed();
+        assert!(r1.is_err(), "inflight call should fail after daemon kill");
+        assert!(r2.is_err(), "queued call should fail after disable recheck");
+        assert!(
+            total_elapsed < Duration::from_secs(2),
+            "threads took too long to finish after disable: {:?}",
+            total_elapsed
+        );
+        assert!(
+            host.daemons.lock().unwrap().is_empty(),
+            "daemons map must not retain a session after disable"
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn resolve_webview_asset_enforces_sandbox_and_state() {
+        let root = std::env::temp_dir().join(format!("orbit-webview-test-{}", uuid::Uuid::new_v4()));
+        let plugins_dir = root.join("plugins");
+        let src_dir = root.join("src-webview");
+        let ui_dir = src_dir.join("ui");
+        std::fs::create_dir_all(&ui_dir).unwrap();
+        std::fs::write(
+            src_dir.join("manifest.yaml"),
+            r#"
+apiVersion: orbit.plugin/v1.1
+id: com.test.webview
+name: WebView Test
+version: 1.0.0
+runtime:
+  type: declarative
+permissions:
+  - panel.render
+contributes:
+  panels:
+    - id: bench
+      title: Workbench
+      icon: flask
+      location: workspace_tab
+      renderer: webview
+      entry: ui/index.html
+      scope: any
+"#,
+        )
+        .unwrap();
+        std::fs::write(ui_dir.join("index.html"), "<html><head></head><body>ok</body></html>").unwrap();
+        std::fs::write(ui_dir.join("app.js"), "console.log('hi')").unwrap();
+        let outside = root.join("secret.txt");
+        std::fs::write(&outside, "secret").unwrap();
+
+        let decl_dir = root.join("src-decl");
+        std::fs::create_dir_all(&decl_dir).unwrap();
+        std::fs::write(
+            decl_dir.join("manifest.yaml"),
+            r#"
+apiVersion: orbit.plugin/v1
+id: com.test.decl
+name: Decl Test
+version: 1.0.0
+runtime:
+  type: declarative
+permissions: []
+contributes:
+  panels: []
+"#,
+        )
+        .unwrap();
+
+        let db = Database::new(":memory:").unwrap();
+        let host = PluginHost::new(plugins_dir.clone());
+        host.install_from_local(&db, src_dir.to_str().unwrap()).unwrap();
+        host.install_from_local(&db, decl_dir.to_str().unwrap()).unwrap();
+
+        // Default entry fallback
+        match host.resolve_webview_asset(&db, "com.test.webview", "").unwrap() {
+            PluginWebviewAssetResult::Found(asset) => {
+                assert!(String::from_utf8_lossy(&asset.bytes).contains("ok"));
+            }
+            _ => panic!("expected default entry found"),
+        }
+
+        // Explicit asset
+        match host.resolve_webview_asset(&db, "com.test.webview", "ui/app.js").unwrap() {
+            PluginWebviewAssetResult::Found(asset) => {
+                assert_eq!(String::from_utf8_lossy(&asset.bytes), "console.log('hi')");
+            }
+            _ => panic!("expected app.js found"),
+        }
+
+        // Path traversal rejected
+        assert!(matches!(
+            host.resolve_webview_asset(&db, "com.test.webview", "../secret.txt").unwrap(),
+            PluginWebviewAssetResult::Forbidden(_)
+        ));
+
+        // Symlink escape rejected (unix)
+        #[cfg(unix)]
+        {
+            let link_path = plugins_dir.join("com.test.webview").join("ui").join("escape.txt");
+            std::os::unix::fs::symlink(&outside, &link_path).unwrap();
+            assert!(matches!(
+                host.resolve_webview_asset(&db, "com.test.webview", "ui/escape.txt").unwrap(),
+                PluginWebviewAssetResult::Forbidden(_)
+            ));
+        }
+
+        // Non-webview plugin rejected
+        assert!(matches!(
+            host.resolve_webview_asset(&db, "com.test.decl", "ui/index.html").unwrap(),
+            PluginWebviewAssetResult::Forbidden(_)
+        ));
+
+        // Disabled plugin rejected
+        host.set_state(&db, "com.test.webview", false, false, None).unwrap();
+        assert!(matches!(
+            host.resolve_webview_asset(&db, "com.test.webview", "").unwrap(),
+            PluginWebviewAssetResult::Forbidden(_)
+        ));
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

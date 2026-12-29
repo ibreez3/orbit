@@ -2,11 +2,11 @@
 
 <img src="app-icon.png" width="128" height="128" alt="Hostwren app icon" />
 
-# Hostwren (Orbit)
+# Hostwren
 
 原生跨平台 SSH 工作台（macOS & Windows），面向开发者与运维人员。
 
-> **命名说明：** 桌面端产品品牌为 **Hostwren**；开源仓库（`ibreez3/orbit`）、安装包前缀（`Orbit-v*`）、CLI/MCP 工具（`orbit-cli` / `orbit-mcp`）以及插件生态（[ibreez3/orbit-plugins](https://github.com/ibreez3/orbit-plugins)、OPP v1.0 协议）统一沿用 **Orbit** 命名。
+> **命名说明：** macOS 与 Windows 双端产品品牌统一为 **Hostwren**；开源仓库地址（`ibreez3/orbit`）、安装包文件名（`Orbit-v*`）、CLI/MCP 工具（`orbit-cli` / `orbit-mcp`）、本地数据目录及插件协议标识（[ibreez3/orbit-plugins](https://github.com/ibreez3/orbit-plugins)、OPP v1.0/v1.1）沿用 `orbit` 以保障生态与升级兼容。
 
 [![Release](https://img.shields.io/github/v/release/ibreez3/orbit?include_prereleases&label=release)](https://github.com/ibreez3/orbit/releases)
 [![CI](https://github.com/ibreez3/orbit/actions/workflows/ci.yml/badge.svg)](https://github.com/ibreez3/orbit/actions/workflows/ci.yml)
@@ -72,7 +72,7 @@ Hostwren 内置跨平台 Rust 插件宿主（macOS 与 Windows 同步支持）�
 
 - **在线插件市场** —— 默认对接 [ibreez3/orbit-plugins](https://github.com/ibreez3/orbit-plugins)，支持版本更新检测、一键热更新、SHA-256 完整性校验、防路径穿越/符号链接安全检查与离线缓存兜底。
 - **官方标杆插件** —— **Docker 运维工作台**（容器/镜像/Compose/卷与网络/系统磁盘清理与全模块批量操作）、**阿里云 ECS 与安全组**、**腾讯云 CVM**、**JMeter 压测控制台**、**日志高亮与排查片段包**（全部托管于 GitHub，客户端本地不内置插件）。
-- **自定义插件与企业私有源** —— 支持粘贴 GitHub 仓库链接、`.tar.gz`/`.zip` 直链、导入本地插件目录，或添加企业内网 `registry.json` 私有源；插件凭据按命名空间独立加密存储在 Orbit Vault。
+- **自定义插件与企业私有源** —— 支持粘贴 GitHub 仓库链接、`.tar.gz`/`.zip` 直链、导入本地插件目录，或添加企业内网 `registry.json` 私有源；插件凭据按命名空间独立加密存储在 Hostwren Vault。
 
 完整接入与开发流程请参阅：[插件接入与开发手册](docs/plugin-guide.md)｜[OPP v1.0 协议规范](docs/plugin-protocol.md)。
 
@@ -83,7 +83,7 @@ Hostwren 可以把指定服务器开放给本机 AI Agent，例如 Claude Code�
 - **MCP bridge** —— `orbit-mcp` 提供服务器列表、读写执行、长任务、持久 shell 和授权状态等工具。
 - **CLI** —— `orbit-cli` 提供 `auth`、`servers`、`exec`、`job` 和 `shell` 子命令，供不支持 MCP 的 Agent 使用。
 - **仅本机访问** —— 网关只监听 Unix socket（`agent.sock`，权限 `0600`），不开放 TCP 端口。
-- **授权与审计** —— 新会话需要用户批准；服务器逐台开放；写操作需要会话级授权；会话可随时撤销；调用记录写入 `~/Library/Application Support/Orbit/agent/audit.log`。
+- **授权与审计** —— 新会话需要用户批准；服务器逐台开放；写操作需要会话级授权；会话可随时撤销；调用记录写入 `~/Library/Application Support/Hostwren/agent/audit.log`。
 
 完整接入方式与安全模型见 [docs/agent-mcp-setup.md](docs/agent-mcp-setup.md)。
 

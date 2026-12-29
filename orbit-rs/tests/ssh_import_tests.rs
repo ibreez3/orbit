@@ -7,6 +7,7 @@ use orbit_core::ssh_import::{
     apply_ssh_import, apply_xshell_import, preview_ssh_config, preview_xshell_import,
     ConflictAction, SshCandidateStatus, SshImportApplyRequest, SshImportSelectionItem,
 };
+use orbit_core::sync::merge::{extract_snapshot, list_tombstones, merge_snapshot};
 
 fn temp_dir(label: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
@@ -146,6 +147,7 @@ fn links_three_hop_proxy_jump_and_preserves_existing_secrets() {
             folder_id: None,
             create_folder_name: Some("SSH Config 导入".into()),
             tag_name: Some("ssh-config".into()),
+            tag_names: vec![],
             preserve_folders: None,
         },
     )
@@ -200,11 +202,86 @@ fn rejects_proxy_jump_cycle() {
             folder_id: None,
             create_folder_name: None,
             tag_name: None,
+            tag_names: vec![],
             preserve_folders: None,
         },
     )
     .unwrap_err();
     assert!(err.to_string().contains("循环引用"));
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn ssh_import_reattach_tag_sets_updated_at_and_clears_obsolete_tombstone() {
+    let dir = temp_dir("tag-reattach");
+    let dev_a = Database::new(dir.join("a.db").to_str().unwrap()).unwrap();
+    let dev_b = Database::new(dir.join("b.db").to_str().unwrap()).unwrap();
+
+    let srv = dev_a
+        .add_server(&ServerInput {
+            name: "web-1".into(),
+            host: "10.9.0.1".into(),
+            port: Some(22),
+            auth_type: Some("password".into()),
+            username: "ops".into(),
+            password: Some("pw".into()),
+            ..Default::default()
+        })
+        .unwrap();
+    let tag = dev_a.create_server_tag("ssh-reattach").unwrap();
+    dev_a.set_server_tags(&srv.id, &[tag.id.clone()]).unwrap();
+    merge_snapshot(&dev_b, &extract_snapshot(&dev_a).unwrap()).unwrap();
+
+    // Remove the tag on dev_a (writes server_tag_link tombstone) and sync to dev_b
+    dev_a.set_server_tags(&srv.id, &[]).unwrap();
+    merge_snapshot(&dev_b, &extract_snapshot(&dev_a).unwrap()).unwrap();
+    assert!(dev_b.server_tag_ids(&srv.id).unwrap().is_empty());
+
+    // Re-import the same host with UpdateNonSecretFields and the same tag name
+    let config_path = dir.join("config");
+    fs::write(
+        &config_path,
+        "Host web-1\n  HostName 10.9.0.1\n  User ops\n  Port 22\n",
+    )
+    .unwrap();
+    let applied = apply_ssh_import(
+        &dev_a,
+        &SshImportApplyRequest {
+            source_path: Some(config_path.to_string_lossy().to_string()),
+            selections: vec![SshImportSelectionItem {
+                candidate_key: "alias:web-1".into(),
+                selected: true,
+                conflict_action: ConflictAction::UpdateNonSecretFields,
+            }],
+            folder_id: None,
+            create_folder_name: None,
+            tag_name: Some("ssh-reattach".into()),
+            tag_names: vec![],
+            preserve_folders: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(applied.updated_count, 1);
+
+    let org = dev_a.server_organization().unwrap();
+    let link = org
+        .tag_links
+        .iter()
+        .find(|l| l.server_id == srv.id && l.tag_id == tag.id)
+        .expect("re-imported tag link must exist");
+    assert!(!link.updated_at.is_empty(), "ssh_import must stamp updated_at on server_tag_links");
+    assert!(
+        !list_tombstones(&dev_a)
+            .unwrap()
+            .iter()
+            .any(|t| t.entity_type == "server_tag_link" && t.entity_id == format!("{}:{}", srv.id, tag.id)),
+        "ssh_import must clear obsolete server_tag_link tombstone"
+    );
+
+    // Sync to dev_b: the re-attached tag must survive and propagate to dev_b
+    merge_snapshot(&dev_b, &extract_snapshot(&dev_a).unwrap()).unwrap();
+    assert_eq!(dev_b.server_tag_ids(&srv.id).unwrap(), vec![tag.id]);
 
     let _ = fs::remove_dir_all(&dir);
 }
@@ -343,6 +420,7 @@ fn imports_xshell_utf16_directory_preserving_hierarchy_within_three_levels() {
             folder_id: None,
             create_folder_name: Some("Xshell 导入".into()),
             tag_name: Some("xshell".into()),
+            tag_names: vec![],
             preserve_folders: Some(true),
         },
     )
@@ -393,6 +471,7 @@ fn imports_xshell_xts_zip_archive() {
             folder_id: None,
             create_folder_name: None,
             tag_name: Some("xshell".into()),
+            tag_names: vec![],
             preserve_folders: Some(true),
         },
     )
@@ -532,6 +611,7 @@ fn real_xshell_xts_smoke_from_env_or_downloads() {
             folder_id: None,
             create_folder_name: Some("Xshell 导入".into()),
             tag_name: Some("xshell".into()),
+            tag_names: vec![],
             preserve_folders: Some(true),
         },
     )

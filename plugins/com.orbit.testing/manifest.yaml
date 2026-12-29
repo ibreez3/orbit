@@ -1,0 +1,40 @@
+apiVersion: orbit.plugin/v1.1
+id: com.orbit.testing
+name: 接口与功能测试工作台
+version: 0.1.0
+minOrbitVersion: 0.1.17
+author: Hostwren Official
+description: 支持 SSH 隧道内网直达的原子 API 调试与无限画布功能编排工作台（并行准备容器、全局上下文跨级取值、条件门禁、原生定时轮询与断点续跑）
+homepage: https://github.com/ibreez3/orbit
+runtime:
+  type: process
+  lifecycle: daemon
+  command: bin/orbit-testing-engine
+  timeoutMs: 60000
+  platforms:
+    windows-x64:
+      command: bin/orbit-testing-engine.exe
+      args: []
+    windows-arm64:
+      command: bin/orbit-testing-engine.exe
+      args: []
+permissions:
+  - panel.render
+  - network
+  - servers.read
+  - ssh.tunnel
+  - ssh.exec
+  - clipboard.write
+secrets:
+  - key: defaultBearerToken
+    label: 默认调试 Token ({{secret.defaultBearerToken}})
+    placeholder: 可选，供画布与接口通过 {{secret.defaultBearerToken}} 引用
+contributes:
+  panels:
+    - id: testing-workbench
+      title: 测试工作台
+      icon: flask
+      location: workspace_tab
+      renderer: webview
+      entry: ui/index.html
+      scope: any

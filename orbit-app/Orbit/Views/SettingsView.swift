@@ -555,51 +555,314 @@ private struct KeybindingsPane: View {
 
 // MARK: - Keywords Pane
 
+private struct KeywordEditorDraft: Identifiable {
+    let id = UUID()
+    let editingId: String?
+    var pattern: String
+    var colorHex: String
+    var enabled: Bool
+}
+
 private struct KeywordsPane: View {
     let appState: AppState
     @EnvironmentObject var themeState: ThemeState
+    @State private var editorDraft: KeywordEditorDraft?
+
+    private var customHighlights: [KeywordHighlight] {
+        themeState.keywordHighlights.filter(\.isCustomRule)
+    }
+
+    private var builtInHighlights: [KeywordHighlight] {
+        themeState.keywordHighlights.filter(\.isBuiltInRule)
+    }
+
+    private var pluginHighlights: [KeywordHighlight] {
+        themeState.keywordHighlights.filter(\.isPluginRule)
+    }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                SettingsHeader("关键词高亮", "在终端输出中高亮匹配的关键词")
+                HStack(alignment: .top, spacing: 12) {
+                    SettingsHeader("关键词高亮", "在终端输出中高亮匹配的关键词或正则表达式（忽略大小写）")
+                    Spacer(minLength: 12)
+                    HStack(spacing: 8) {
+                        Button("恢复默认关键词") {
+                            appState.resetKeywordsToDefaults()
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
 
-                SettingsGroup("已启用的关键词") {
-                    VStack(alignment: .leading, spacing: 6) {
-                        ForEach(Array(themeState.keywordHighlights.enumerated()), id: \.element.id) { _, kw in
-                            HStack {
-                                Circle()
-                                    .fill(Color(hex: kw.colorHex) ?? .yellow)
-                                    .frame(width: 10, height: 10)
-                                Text(kw.pattern)
-                                    .font(.system(size: 12, design: .monospaced))
-                                    .frame(width: 120, alignment: .leading)
-                                Spacer()
-                                Toggle("", isOn: Binding(
-                                    get: { kw.enabled },
-                                    set: { appState.updateKeyword(id: kw.id, pattern: kw.pattern, colorHex: kw.colorHex, enabled: $0) }
-                                ))
-                                .toggleStyle(.switch)
+                        Button(action: {
+                            editorDraft = KeywordEditorDraft(
+                                editingId: nil,
+                                pattern: "",
+                                colorHex: KeywordHighlight.presetColorHexes[0],
+                                enabled: true
+                            )
+                        }) {
+                            Label("新增关键词", systemImage: "plus")
+                                .font(.system(size: 12, weight: .medium))
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                    }
+                    .padding(.top, 2)
+                }
+
+                SettingsGroup("自定义关键词 (\(customHighlights.count))") {
+                    if customHighlights.isEmpty {
+                        Text("暂无自定义关键词，点击右上角「新增关键词」添加正则模式与颜色")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                            .padding(.vertical, 2)
+                    } else {
+                        VStack(alignment: .leading, spacing: 6) {
+                            ForEach(customHighlights) { kw in
+                                keywordRow(kw, editable: true)
                             }
-                            .frame(height: 24)
                         }
                     }
                 }
 
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("自定义关键词可在 UserDefaults \"keywordHighlights\" 中配置正则模式与颜色")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-
-                    Button("恢复默认关键词") {
-                        themeState.keywordHighlights = KeywordHighlight.defaults
-                        appState.saveKeywords()
+                SettingsGroup("默认关键词 (\(builtInHighlights.count))") {
+                    if builtInHighlights.isEmpty {
+                        Text("已移除全部默认关键词，点击右上角「恢复默认关键词」可一键还原")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                            .padding(.vertical, 2)
+                    } else {
+                        VStack(alignment: .leading, spacing: 6) {
+                            ForEach(builtInHighlights) { kw in
+                                keywordRow(kw, editable: true)
+                            }
+                        }
                     }
-                    .font(.system(size: 11))
                 }
+
+                if !pluginHighlights.isEmpty {
+                    SettingsGroup("插件关键词 (\(pluginHighlights.count))") {
+                        VStack(alignment: .leading, spacing: 6) {
+                            ForEach(pluginHighlights) { kw in
+                                keywordRow(kw, editable: false)
+                            }
+                        }
+                    }
+                }
+
+                Text("支持正则表达式（忽略大小写），自定义关键词优先于默认规则匹配。")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
             }
             .padding(24)
         }
+        .sheet(item: $editorDraft) { draft in
+            KeywordEditorSheet(draft: draft) { pattern, colorHex in
+                if let editingId = draft.editingId {
+                    appState.updateKeyword(
+                        id: editingId,
+                        pattern: pattern,
+                        colorHex: colorHex,
+                        enabled: draft.enabled
+                    )
+                } else {
+                    appState.addKeyword(pattern: pattern, colorHex: colorHex)
+                }
+            }
+        }
+    }
+
+    private func keywordRow(_ kw: KeywordHighlight, editable: Bool) -> some View {
+        HStack(spacing: 10) {
+            Circle()
+                .fill(Color(hex: kw.colorHex) ?? .yellow)
+                .frame(width: 10, height: 10)
+
+            Text(kw.pattern)
+                .font(.system(size: 12, design: .monospaced))
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .help(kw.pattern)
+
+            if !editable {
+                Text(pluginDisplayName(for: kw))
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Color.primary.opacity(0.06))
+                    .clipShape(RoundedRectangle(cornerRadius: 4))
+                    .help("由已启用插件提供，可在插件设置中管理")
+            } else {
+                Button(action: {
+                    editorDraft = KeywordEditorDraft(
+                        editingId: kw.id,
+                        pattern: kw.pattern,
+                        colorHex: KeywordHighlight.normalizedHex(kw.colorHex),
+                        enabled: kw.enabled
+                    )
+                }) {
+                    Image(systemName: "pencil")
+                        .font(.system(size: 11))
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .help("编辑关键词")
+
+                Button(action: { appState.deleteKeyword(kw.id) }) {
+                    Image(systemName: "trash")
+                        .font(.system(size: 11))
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .help("删除关键词")
+            }
+
+            Toggle("", isOn: Binding(
+                get: { kw.enabled },
+                set: { appState.updateKeyword(id: kw.id, pattern: kw.pattern, colorHex: kw.colorHex, enabled: $0) }
+            ))
+            .labelsHidden()
+            .toggleStyle(.switch)
+            .controlSize(.small)
+        }
+        .frame(height: 24)
+    }
+
+    private func pluginDisplayName(for kw: KeywordHighlight) -> String {
+        guard kw.isPluginRule else { return "插件" }
+        let suffix = kw.id.dropFirst(KeywordHighlight.pluginIDPrefix.count)
+        guard let separator = suffix.firstIndex(of: ":") else { return "插件" }
+        let pluginId = String(suffix[..<separator])
+        return appState.toolState.pluginCatalog?.installed
+            .first(where: { $0.id == pluginId })?
+            .manifest.name ?? "插件"
+    }
+}
+
+private struct KeywordEditorSheet: View {
+    let draft: KeywordEditorDraft
+    let onSave: (String, String) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var pattern: String
+    @State private var colorHex: String
+
+    init(draft: KeywordEditorDraft, onSave: @escaping (String, String) -> Void) {
+        self.draft = draft
+        self.onSave = onSave
+        _pattern = State(initialValue: draft.pattern)
+        _colorHex = State(initialValue: KeywordHighlight.normalizedHex(draft.colorHex))
+    }
+
+    private var validationError: String? {
+        KeywordHighlight.validatePattern(pattern)
+    }
+
+    private var colorBinding: Binding<Color> {
+        Binding(
+            get: { Color(hex: colorHex) ?? .red },
+            set: { newColor in
+                if let hex = newColor.hexRGBString {
+                    colorHex = hex
+                }
+            }
+        )
+    }
+
+    private var previewText: String {
+        let trimmed = pattern.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "Sample Keyword" : trimmed
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(draft.editingId == nil ? "新增关键词高亮" : "编辑关键词高亮")
+                .font(.system(size: 15, weight: .semibold))
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("关键词 / 正则表达式")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                TextField(#"例如：ORDER_ID|timeout|\b5\d{2}\b"#, text: $pattern)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 12, design: .monospaced))
+                    .onSubmit { submit() }
+                if !pattern.isEmpty, let validationError {
+                    Text(validationError)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.red)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("高亮颜色")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                HStack(spacing: 8) {
+                    ForEach(KeywordHighlight.presetColorHexes, id: \.self) { hex in
+                        let isSelected = KeywordHighlight.normalizedHex(colorHex) == hex
+                        Button(action: { colorHex = hex }) {
+                            Circle()
+                                .fill(Color(hex: hex) ?? .yellow)
+                                .frame(width: 18, height: 18)
+                                .overlay(
+                                    Circle()
+                                        .stroke(isSelected ? Color.primary : Color.clear, lineWidth: 2)
+                                        .padding(-2)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .help(hex)
+                    }
+
+                    ColorPicker("", selection: colorBinding, supportsOpacity: false)
+                        .labelsHidden()
+                        .frame(width: 26, height: 22)
+
+                    Text(KeywordHighlight.normalizedHex(colorHex))
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                }
+            }
+
+            HStack(spacing: 6) {
+                Text("预览:")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                Text(previewText)
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundStyle(Color(hex: colorHex) ?? .red)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Color.black.opacity(0.75))
+                    .clipShape(RoundedRectangle(cornerRadius: 4))
+                Spacer()
+            }
+
+            HStack {
+                Spacer()
+                Button("取消") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                Button(draft.editingId == nil ? "添加" : "保存") { submit() }
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(validationError != nil)
+            }
+        }
+        .padding(20)
+        .frame(width: 440)
+    }
+
+    private func submit() {
+        let trimmed = pattern.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard KeywordHighlight.validatePattern(trimmed) == nil else { return }
+        onSave(trimmed, KeywordHighlight.normalizedHex(colorHex))
+        dismiss()
     }
 }
 
@@ -879,6 +1142,7 @@ private struct DatabasePane: View {
 
 private struct ExportImportPane: View {
     let appState: AppState
+    @State private var includeSecretsOnExport: Bool = false
     @State private var exportResult: String = ""
     @State private var importResult: String = ""
     @State private var strategy: ImportStrategy = .skipExisting
@@ -902,9 +1166,16 @@ private struct ExportImportPane: View {
 
                 SettingsGroup("导出配置") {
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("将当前所有服务器与凭据分组导出为 JSON 文件。密码和私钥以解密后的明文导出，请注意安全保管。")
+                        Text(includeSecretsOnExport
+                            ? "已勾选导出敏感凭据：密码、私钥、口令与代理密码将以解密后的明文写入 JSON 文件，请务必妥善保管。"
+                            : "默认导出所有服务器与凭据分组结构，不包含密码、私钥、口令与代理密码。如需完整明文迁移，请勾选下方选项。"
+                        )
                             .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(includeSecretsOnExport ? .orange : .secondary)
+
+                        Toggle("导出时包含敏感凭据（明文）", isOn: $includeSecretsOnExport)
+                            .toggleStyle(.checkbox)
+                            .font(.system(size: 12))
 
                         HStack {
                             Button(action: performExport) {
@@ -973,7 +1244,7 @@ private struct ExportImportPane: View {
         panel.beginSheetModal(for: NSApp.keyWindow!) { response in
             guard response == .OK, let url = panel.url else { return }
             do {
-                let json = try appState.bridge.exportConfig()
+                let json = try appState.bridge.exportConfig(includeSecrets: includeSecretsOnExport)
                 let prettyData = try JSONSerialization.jsonObject(with: Data(json.utf8))
                 let pretty = try JSONSerialization.data(withJSONObject: prettyData, options: [.prettyPrinted, .sortedKeys])
                 try pretty.write(to: url)

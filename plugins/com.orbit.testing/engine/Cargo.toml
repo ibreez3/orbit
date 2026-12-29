@@ -1,0 +1,21 @@
+[package]
+name = "orbit-testing-engine"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+aes = "0.8"
+anyhow = "1"
+base64 = "0.22"
+chrono = { version = "0.4", features = ["serde"] }
+mysql = "25"
+postgres = "0.19"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "rustls-tls-native-roots", "socks", "json", "gzip", "multipart"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+shell-words = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "net", "io-util"] }
+url = "2"
+uuid = { version = "1", features = ["v4"] }

@@ -1,0 +1,394 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Hostwren | 面向多台服务器的原生 SSH 工作台</title>
+  <meta name="description" content="Hostwren (Orbit) 将原生 SSH 终端、SFTP、实时资源监控、数据库、OPP v1.0 插件生态与可控 AI Agent 收进同一套 Rust 驱动的桌面应用。" />
+  <link rel="icon" type="image/svg+xml" href="assets/hostwren.svg" />
+  <link rel="apple-touch-icon" href="assets/app-icon.png" />
+  <meta property="og:title" content="Hostwren | 面向多台服务器的原生 SSH 工作台" />
+  <meta property="og:description" content="将终端、SFTP、实时监控、数据库、插件与可控 AI 收进同一套 Rust 驱动的桌面应用。" />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://hostwren.ibreez3.top/" />
+  <meta property="og:image" content="https://hostwren.ibreez3.top/assets/screenshots/workspace-sftp.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Noto+Sans+SC:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="site-header" id="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="#top" aria-label="Hostwren Home">
+        <img src="assets/hostwren.svg" alt="" width="28" height="28" />
+        <span class="brand-wordmark">Hostwren</span>
+      </a>
+
+      <nav class="site-nav" aria-label="Primary">
+        <a href="#workbenches" data-i18n="nav.workbenches">工作台</a>
+        <a href="#ai" data-i18n="nav.ai">AI 与 MCP</a>
+        <a href="#plugins" data-i18n="nav.plugins">插件</a>
+        <a href="#security" data-i18n="nav.security">安全</a>
+        <a href="#download" data-i18n="nav.download">下载</a>
+        <a href="https://github.com/ibreez3/orbit" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </nav>
+
+      <div class="header-actions">
+        <button type="button" class="lang-toggle" id="lang-toggle" aria-label="Switch language">EN</button>
+        <button type="button" class="menu-toggle" id="menu-toggle" aria-expanded="false" aria-controls="mobile-nav" aria-label="Toggle navigation">
+          <span></span>
+          <span></span>
+        </button>
+      </div>
+    </div>
+
+    <nav class="mobile-nav" id="mobile-nav" aria-label="Mobile" hidden>
+      <a href="#workbenches" data-i18n="nav.workbenches">工作台</a>
+      <a href="#ai" data-i18n="nav.ai">AI 与 MCP</a>
+      <a href="#plugins" data-i18n="nav.plugins">插件</a>
+      <a href="#security" data-i18n="nav.security">安全</a>
+      <a href="#download" data-i18n="nav.download">下载</a>
+      <a href="https://github.com/ibreez3/orbit" target="_blank" rel="noopener noreferrer">GitHub</a>
+    </nav>
+  </header>
+
+  <main id="top">
+    <section class="hero-stage">
+      <div class="container hero-copy">
+        <h1 class="hero-title" data-i18n="hero.title">面向多台服务器的原生 SSH 工作台</h1>
+        <p class="hero-subtitle" data-i18n="hero.subtitle">将终端、SFTP、实时监控、数据库、插件与可控 AI 收进同一套 Rust 驱动的桌面应用。</p>
+        <div class="hero-cta-wrap">
+          <a class="btn-primary" href="#download" id="hero-download-btn" data-i18n="hero.cta">下载 Hostwren</a>
+        </div>
+        <p class="hero-meta" data-i18n="hero.meta">GitHub Releases 最新版 · macOS Apple Silicon 与 Windows x64 · MIT 开源</p>
+      </div>
+
+      <div class="container showcase-wrap">
+        <div class="showcase-controls">
+          <div class="segmented-tabs" role="tablist" aria-label="Workspace Showcase" id="hero-tabs">
+            <button type="button" role="tab" aria-selected="true" class="seg-tab is-active" data-showcase="workspace" data-i18n="showcase.tabs.workspace">SSH 与 SFTP</button>
+            <button type="button" role="tab" aria-selected="false" class="seg-tab" data-showcase="ai" data-i18n="showcase.tabs.ai">AI Agent</button>
+            <button type="button" role="tab" aria-selected="false" class="seg-tab" data-showcase="docker" data-i18n="showcase.tabs.docker">Docker 插件</button>
+            <button type="button" role="tab" aria-selected="false" class="seg-tab" data-showcase="monitor" data-i18n="showcase.tabs.monitor">资源监控</button>
+            <button type="button" role="tab" aria-selected="false" class="seg-tab" data-showcase="snippets" data-i18n="showcase.tabs.snippets">命令片段</button>
+          </div>
+        </div>
+
+        <figure class="app-frame">
+          <div class="app-chrome" aria-hidden="true">
+            <span class="traffic-dots"><i></i><i></i><i></i></span>
+            <span class="app-chrome-title" id="hero-frame-title">Hostwren · SSH Workspace &amp; SFTP Drawer</span>
+          </div>
+          <div class="app-screen">
+            <img id="hero-showcase-img" src="assets/screenshots/workspace-sftp.png" width="1024" height="521" alt="Hostwren 原生 SSH 工作台与 SFTP 侧栏抽屉" />
+          </div>
+          <figcaption class="showcase-caption" id="hero-showcase-caption" data-i18n="showcase.captions.workspace">同一窗口内并行管理多台服务器终端、分屏会话与右侧 SFTP 文件抽屉。</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section class="section-surface-tinted" id="architecture">
+      <div class="container arch-grid">
+        <div class="arch-copy">
+          <h2 class="section-heading" data-i18n="arch.heading">原生桌面性能，一套 Rust 核心驱动双端</h2>
+          <p class="body-copy" data-i18n="arch.intro">告别沉重的 Electron 封装。macOS 与 Windows 各自采用原生界面层，底层 SSH、SFTP、本地加密存储、插件宿主与数据库引擎全部共享同一套 Rust 核心。</p>
+
+          <div class="ledger-list">
+            <div class="ledger-row">
+              <h3 class="row-title" data-i18n="arch.rows.macos.title">macOS 原生体验</h3>
+              <p class="body-copy" data-i18n="arch.rows.macos.desc">基于 SwiftUI、AppKit 与 Metal GPU 加速的 SwiftTerm 终端，高吞吐日志输出依然跟手。</p>
+            </div>
+            <div class="ledger-row">
+              <h3 class="row-title" data-i18n="arch.rows.windows.title">Windows 跨端同步</h3>
+              <p class="body-copy" data-i18n="arch.rows.windows.desc">基于 Tauri 与 React 构建轻量客户端，直接复用同一套 Rust 引擎、插件协议与安全模型。</p>
+            </div>
+            <div class="ledger-row">
+              <h3 class="row-title" data-i18n="arch.rows.rust.title">orbit-core 统一核心</h3>
+              <p class="body-copy" data-i18n="arch.rows.rust.desc">通过 C ABI 桥接会话池、跳板机隧道、SQLite 加密仓库、OPP v1.0 插件运行时与 Agent 网关。</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="arch-diagram-wrap">
+          <svg class="arch-diagram" viewBox="0 0 560 440" role="img" aria-label="Hostwren dual-client and shared Rust engine architecture diagram">
+            <rect x="0" y="0" width="560" height="440" rx="16" fill="#102B38" />
+            <g stroke="#29545E" stroke-width="1">
+              <line x1="28" y1="126" x2="532" y2="126" />
+              <line x1="28" y1="268" x2="532" y2="268" />
+            </g>
+
+            <rect x="28" y="28" width="242" height="74" rx="10" fill="#183B45" stroke="#2F6670" />
+            <text x="46" y="56" fill="#F6F3EB" font-size="15" font-weight="700">macOS Client</text>
+            <text x="46" y="80" fill="#B6C9C8" font-size="13">SwiftUI · AppKit · SwiftTerm</text>
+
+            <rect x="290" y="28" width="242" height="74" rx="10" fill="#183B45" stroke="#2F6670" />
+            <text x="308" y="56" fill="#F6F3EB" font-size="15" font-weight="700">Windows Client</text>
+            <text x="308" y="80" fill="#B6C9C8" font-size="13">Tauri · React · xterm.js</text>
+
+            <path d="M149 102 V150 M411 102 V150" stroke="#79D7B0" stroke-width="2" stroke-dasharray="4 4" />
+            <rect x="170" y="114" width="220" height="24" rx="4" fill="#0F2631" stroke="#366E76" />
+            <text x="280" y="130" text-anchor="middle" fill="#79D7B0" font-size="12" font-family="'JetBrains Mono', monospace">C ABI / Tauri Commands</text>
+
+            <rect x="28" y="150" width="504" height="94" rx="12" fill="#163E47" stroke="#79D7B0" stroke-width="1.5" />
+            <text x="48" y="180" fill="#F6F3EB" font-size="16" font-weight="700">orbit-core (Rust Engine)</text>
+            <text x="48" y="203" fill="#B6C9C8" font-size="12">SSH2 Pool · Bastion Tunnel · SFTP · SQLite + AES-256-GCM</text>
+            <text x="48" y="226" fill="#79D7B0" font-size="12.5" font-family="'JetBrains Mono', monospace">OPP v1.0 PluginHost · AI Agent Safety Classifier</text>
+
+            <path d="M110 244 V290 M280 244 V290 M450 244 V290" stroke="#538D8B" stroke-width="1.5" />
+
+            <rect x="28" y="290" width="156" height="118" rx="10" fill="#14323D" stroke="#2B5B66" />
+            <text x="44" y="320" fill="#F6F3EB" font-size="14" font-weight="600">Linux Servers</text>
+            <text x="44" y="346" fill="#B6C9C8" font-size="13">Direct &amp; Jump Hosts</text>
+            <text x="44" y="368" fill="#B6C9C8" font-size="13">-L / -R / -D Tunnels</text>
+            <text x="44" y="390" fill="#79D7B0" font-size="12" font-family="'JetBrains Mono', monospace">SHA256 Verified</text>
+
+            <rect x="202" y="290" width="156" height="118" rx="10" fill="#14323D" stroke="#2B5B66" />
+            <text x="218" y="320" fill="#F6F3EB" font-size="14" font-weight="600">OPP v1.0 Plugins</text>
+            <text x="218" y="346" fill="#B6C9C8" font-size="13">L1 YAML Packs</text>
+            <text x="218" y="368" fill="#B6C9C8" font-size="13">L2 JSON-RPC 2.0</text>
+            <text x="218" y="390" fill="#79D7B0" font-size="12" font-family="'JetBrains Mono', monospace">Isolated Vault</text>
+
+            <rect x="376" y="290" width="156" height="118" rx="10" fill="#14323D" stroke="#2B5B66" />
+            <text x="392" y="320" fill="#F6F3EB" font-size="14" font-weight="600">Local AI Gateway</text>
+            <text x="392" y="346" fill="#B6C9C8" font-size="13">orbit-mcp / orbit-cli</text>
+            <text x="392" y="368" fill="#B6C9C8" font-size="13">Unix Socket 0600</text>
+            <text x="392" y="390" fill="#79D7B0" font-size="12" font-family="'JetBrains Mono', monospace">Session Grants</text>
+          </svg>
+        </div>
+      </div>
+    </section>
+
+    <section class="section-surface-light" id="workbenches">
+      <div class="container">
+        <h2 class="section-heading section-heading-wide" data-i18n="workbenches.heading">日常运维所需的工具，都在同一个窗口里</h2>
+
+        <div class="feature-spread">
+          <div class="spread-media">
+            <figure class="screenshot-frame">
+              <img src="assets/screenshots/sftp-tab.png" width="1024" height="521" loading="lazy" alt="Hostwren 独立标签页 SFTP 文件管理器" />
+            </figure>
+          </div>
+          <div class="spread-copy">
+            <h3 class="sub-heading" data-i18n="workbenches.sftp.title">SFTP 文件管理与远程编辑</h3>
+            <p class="body-copy" data-i18n="workbenches.sftp.desc">支持侧栏抽屉或独立标签页切换，内置目录缓存、打包传输、拖拽上传与实时进度条。双击配置或脚本文件即可直接在内置编辑器中修改并经 SFTP 写回服务器。</p>
+            <ul class="plain-list">
+              <li data-i18n="workbenches.sftp.b1">右侧与底部抽屉自由切换，终端操作与文件管理同步对照</li>
+              <li data-i18n="workbenches.sftp.b2">流式传输引擎处理大目录打包上传与断点清理</li>
+              <li data-i18n="workbenches.sftp.b3">内置文本编辑器支持常见代码与配置文件高亮</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="feature-spread is-reversed">
+          <div class="spread-media">
+            <div class="spread-toolbar">
+              <div class="segmented-tabs segmented-tabs-light" role="tablist" aria-label="Monitor Views" id="monitor-tabs">
+                <button type="button" role="tab" aria-selected="true" class="seg-tab is-active" data-monitor="overview" data-i18n="workbenches.monitor.tabs.overview">概览与磁盘</button>
+                <button type="button" role="tab" aria-selected="false" class="seg-tab" data-monitor="ports" data-i18n="workbenches.monitor.tabs.ports">端口监听</button>
+                <button type="button" role="tab" aria-selected="false" class="seg-tab" data-monitor="network" data-i18n="workbenches.monitor.tabs.network">网络诊断</button>
+              </div>
+            </div>
+            <figure class="screenshot-frame">
+              <img id="monitor-img" src="assets/screenshots/monitor-overview.png" width="1024" height="611" loading="lazy" alt="Hostwren 服务器资源监控面板" />
+            </figure>
+          </div>
+          <div class="spread-copy">
+            <h3 class="sub-heading" data-i18n="workbenches.monitor.title">四页签服务器监控与诊断</h3>
+            <p class="body-copy" data-i18n="workbenches.monitor.desc">无需在远端安装任何守护进程或 Agent。直接通过既有 SSH 通道采集 Linux 主机的 CPU、内存、全磁盘分区、进程排行、监听端口以及 Ping / Traceroute 诊断数据。</p>
+            <ul class="plain-list">
+              <li data-i18n="workbenches.monitor.b1">CPU、内存与网络实时趋势图，异常波动一眼定位</li>
+              <li data-i18n="workbenches.monitor.b2">端口监听列表清晰呈现进程名、PID 与监听地址</li>
+              <li data-i18n="workbenches.monitor.b3">内置网络连通性排查，快速区分本机与远端链路故障</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="feature-spread">
+          <div class="spread-media">
+            <div class="spread-toolbar">
+              <div class="segmented-tabs segmented-tabs-light" role="tablist" aria-label="Workspace Customization" id="settings-tabs">
+                <button type="button" role="tab" aria-selected="true" class="seg-tab is-active" data-settings="themes" data-i18n="workbenches.custom.tabs.themes">8 套主题与导入</button>
+                <button type="button" role="tab" aria-selected="false" class="seg-tab" data-settings="highlights" data-i18n="workbenches.custom.tabs.highlights">关键词正则高亮</button>
+              </div>
+            </div>
+            <figure class="screenshot-frame">
+              <img id="settings-img" src="assets/screenshots/settings-themes.jpg" width="1024" height="777" loading="lazy" alt="Hostwren 外观主题与关键词高亮设置" />
+            </figure>
+          </div>
+          <div class="spread-copy">
+            <h3 class="sub-heading" data-i18n="workbenches.custom.title">批量运维、数据库与高度可定制终端</h3>
+            <p class="body-copy" data-i18n="workbenches.custom.desc">把常用运维动作沉淀在同一个工作台里，既有工程化效率，也有趁手的终端细节。</p>
+            <div class="ledger-list">
+              <div class="ledger-row">
+                <h4 class="row-title" data-i18n="workbenches.custom.r1.title">多会话广播、批量执行与动态片段</h4>
+                <p class="body-copy" data-i18n="workbenches.custom.r1.desc">支持跨服务器并发执行与超时取消；命令片段支持 {{host}}、{{user}}、{{port}}、{{server_name}} 与 {{group}} 变量替换。</p>
+              </div>
+              <div class="ledger-row">
+                <h4 class="row-title" data-i18n="workbenches.custom.r2.title">远程数据库、跳板机与端口转发</h4>
+                <p class="body-copy" data-i18n="workbenches.custom.r2.desc">内置 SQLite（经 SSH）、MySQL、PostgreSQL 只读查询与导入备份；支持堡垒机链路和 -L / -R / -D 隧道规则。</p>
+              </div>
+              <div class="ledger-row">
+                <h4 class="row-title" data-i18n="workbenches.custom.r3.title">主题导入与正则表达式日志高亮</h4>
+                <p class="body-copy" data-i18n="workbenches.custom.r3.desc">内置 8 套主题配色，支持直接导入 Ghostty 与 iTerm2 配色方案，并用正则为终端日志错误与状态关键字着色。</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section-surface-dark" id="ai">
+      <div class="container">
+        <div class="ai-header-grid">
+          <div class="ai-copy">
+            <h2 class="section-heading section-heading-light" data-i18n="ai.heading">AI 协助运维，权限与凭据始终在你手里</h2>
+            <p class="body-copy body-copy-light" data-i18n="ai.desc">内置流式 AI Agent 工作台支持任意兼容 OpenAI 的模型端点（OpenAI、DeepSeek、Qwen、Kimi、Ollama），并在本地通过多段 Shell 安全分类器隔离执行；也可按服务器开启本地网关，让 Claude Code 与 Codex 在不接触密码与私钥的前提下协同排障。</p>
+
+            <div class="ledger-list ledger-list-dark">
+              <div class="ledger-row">
+                <h3 class="row-title row-title-light" data-i18n="ai.policies.title">三档执行策略与多段命令分类</h3>
+                <p class="body-copy body-copy-light" data-i18n="ai.policies.desc">在「每次询问」「自动审批只读」与「完全执行」之间按会话切换，思考过程与命令执行结果以折叠卡片呈现并记入审计轨迹。</p>
+              </div>
+              <div class="ledger-row">
+                <h3 class="row-title row-title-light" data-i18n="ai.gateway.title">仅本机 Unix Socket 网关</h3>
+                <p class="body-copy body-copy-light" data-i18n="ai.gateway.desc">网关监听权限为 0600 的本机 agent.sock，不开放任何 TCP 端口。写操作需单次确认的会话级授权，且可随时撤销。</p>
+              </div>
+            </div>
+          </div>
+
+          <div class="gateway-panel">
+            <div class="gateway-toolbar">
+              <div class="segmented-tabs" role="tablist" aria-label="Agent Integration" id="agent-tabs">
+                <button type="button" role="tab" aria-selected="true" class="seg-tab is-active" data-agent="claude">Claude Code</button>
+                <button type="button" role="tab" aria-selected="false" class="seg-tab" data-agent="codex">Codex</button>
+                <button type="button" role="tab" aria-selected="false" class="seg-tab" data-agent="cli">orbit-cli</button>
+              </div>
+              <button type="button" class="copy-btn" id="agent-copy-btn" data-i18n="common.copy">复制</button>
+            </div>
+            <pre class="code-block"><code id="agent-code">claude mcp add hostwren -- /Applications/Hostwren.app/Contents/MacOS/orbit-mcp</code></pre>
+            <p class="gateway-note" id="agent-note" data-i18n="ai.notes.claude">先在 Hostwren「设置 → AI Agent」开启网关并逐台授权服务器，首次接入会弹出人工确认框。</p>
+          </div>
+        </div>
+
+        <figure class="app-frame ai-screenshot-frame">
+          <div class="app-screen">
+            <img src="assets/screenshots/ai-agent.jpg" width="1024" height="611" loading="lazy" alt="Hostwren 内置 AI Agent 运维工作台" />
+          </div>
+        </figure>
+      </div>
+    </section>
+
+    <section class="section-surface-tinted" id="plugins">
+      <div class="container">
+        <h2 class="section-heading section-heading-wide" data-i18n="plugins.heading">跨平台插件生态，从 Docker 到云主机开箱即用</h2>
+
+        <div class="feature-spread">
+          <div class="spread-media">
+            <figure class="screenshot-frame">
+              <img src="assets/screenshots/plugin-docker.jpg" width="1024" height="611" loading="lazy" alt="Hostwren OPP v1.0 Docker 运维插件工作台" />
+            </figure>
+          </div>
+          <div class="spread-copy">
+            <p class="body-copy" data-i18n="plugins.intro">由 Rust 宿主统一承载的 OPP v1.0 协议同时支持 macOS 与 Windows。既可以通过零代码 YAML 扩展日志高亮与命令片段，也能用任意语言编写进程外 JSON-RPC 2.0 插件并通过原生表格、多选批量栏和表单块直接渲染。</p>
+
+            <div class="ledger-list">
+              <div class="ledger-row">
+                <h3 class="row-title" data-i18n="plugins.items.official.title">官方插件集合</h3>
+                <p class="body-copy" data-i18n="plugins.items.official.desc">内置 Docker 运维工作台（容器、镜像、Compose、卷与网络、系统清理）、阿里云 ECS 与安全组、腾讯云 CVM、日志高亮与排查片段包。</p>
+              </div>
+              <div class="ledger-row">
+                <h3 class="row-title" data-i18n="plugins.items.security.title">完整校验与私有源</h3>
+                <p class="body-copy" data-i18n="plugins.items.security.desc">在线市场接入 ibreez3/orbit-plugins，强制执行 SHA-256 校验与防 Zip-Slip 检查；支持 GitHub 链接、本地目录及企业内网 registry.json 私有源，插件密钥独立存于 AES-256-GCM Vault。</p>
+              </div>
+            </div>
+
+            <div class="text-links-row">
+              <a class="inline-link" href="https://github.com/ibreez3/orbit-plugins" target="_blank" rel="noopener noreferrer" data-i18n="plugins.links.marketplace">浏览插件市场</a>
+              <a class="inline-link" href="https://github.com/ibreez3/orbit/blob/main/docs/plugin-guide.md" target="_blank" rel="noopener noreferrer" data-i18n="plugins.links.guide">阅读插件开发手册</a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section-surface-light" id="security">
+      <div class="container">
+        <h2 class="section-heading section-heading-wide" data-i18n="security.heading">凭据留在本地，每次变更都可审计</h2>
+
+        <div class="security-ledger">
+          <div class="security-cell">
+            <h3 class="row-title" data-i18n="security.items.hostkey.title">严格的主机指纹核验</h3>
+            <p class="body-copy" data-i18n="security.items.hostkey.desc">直连、跳板机与隧道目标均在认证前校验 SHA256 公钥指纹。首次连接须确认信任；指纹发生变更时默认阻断并要求二次核对，不自动导入系统 known_hosts。</p>
+          </div>
+          <div class="security-cell">
+            <h3 class="row-title" data-i18n="security.items.vault.title">AES-256-GCM 本地加密</h3>
+            <p class="body-copy" data-i18n="security.items.vault.desc">服务器密码、SSH 私钥以及每个插件独立的 Vault 密钥全部以 AES-256-GCM 加密落盘，随机密钥保存在权限受限的本地 orbit.key 文件中，绝不离开本机。</p>
+          </div>
+          <div class="security-cell">
+            <h3 class="row-title" data-i18n="security.items.agent.title">逐台开放与会话级写授权</h3>
+            <p class="body-copy" data-i18n="security.items.agent.desc">外部 MCP 或 CLI Agent 仅能访问你显式开放的服务器列表；任何写操作都会触发人工授权面板，授权范围严格绑定到单一会话与单一目标主机。</p>
+          </div>
+          <div class="security-cell">
+            <h3 class="row-title" data-i18n="security.items.audit.title">全链路本地审计记录</h3>
+            <p class="body-copy" data-i18n="security.items.audit.desc">AI Agent 的每次调用都会记录至本机 audit.log，内嵌安全分类与脱敏策略，确保敏感环境变量与密钥不会被写入模型上下文。</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section-download" id="download">
+      <div class="container download-inner">
+        <h2 class="section-heading section-heading-light" data-i18n="download.heading">安装 Hostwren</h2>
+        <p class="body-copy body-copy-light download-subtitle" data-i18n="download.subtitle">最新版本已发布在 GitHub Releases，开源协议为 MIT。</p>
+
+        <div class="segmented-tabs download-tabs" role="tablist" aria-label="Target Platform" id="os-tabs">
+          <button type="button" role="tab" aria-selected="true" class="seg-tab is-active" data-os="macos">macOS Apple Silicon</button>
+          <button type="button" role="tab" aria-selected="false" class="seg-tab" data-os="windows">Windows x64</button>
+        </div>
+
+        <div class="download-action-box">
+          <a class="btn-primary btn-download" id="download-cta" href="https://github.com/ibreez3/orbit/releases/latest" target="_blank" rel="noopener noreferrer" data-i18n="download.ctaMac">下载 macOS 安装包 (DMG)</a>
+          <p class="download-req" id="download-req" data-i18n="download.reqMac">适用 macOS 13.0 及以上 Apple Silicon (arm64) 设备 · 文件名 Orbit-vX.Y.Z-AppleSilicon.dmg</p>
+        </div>
+
+        <div class="gatekeeper-box" id="gatekeeper-box">
+          <p class="gatekeeper-note" data-i18n="download.gatekeeper">当前发布包使用临时签名（ad-hoc），暂未 Apple 公证。首次打开请右键「打开」，或在终端清除隔离属性：</p>
+          <div class="gatekeeper-cmd-row">
+            <code id="gatekeeper-code">xattr -cr /Applications/Hostwren.app</code>
+            <button type="button" class="copy-btn" id="gatekeeper-copy-btn" data-i18n="common.copy">复制</button>
+          </div>
+        </div>
+
+        <div class="download-secondary">
+          <a class="inline-link inline-link-light" href="https://github.com/ibreez3/orbit/releases" target="_blank" rel="noopener noreferrer" data-i18n="download.allReleases">查看全部历史版本与校验说明</a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div class="footer-brand">
+        <div class="brand">
+          <img src="assets/hostwren.svg" alt="" width="24" height="24" />
+          <span class="brand-wordmark">Hostwren</span>
+        </div>
+        <p class="footer-note" data-i18n="footer.naming">Hostwren 为桌面应用产品品牌；开源仓库 ibreez3/orbit、安装包前缀、orbit-cli / orbit-mcp 与 OPP v1.0 插件生态沿用 Orbit 命名。</p>
+      </div>
+
+      <div class="footer-links">
+        <a href="https://github.com/ibreez3/orbit" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a href="https://github.com/ibreez3/orbit/releases" target="_blank" rel="noopener noreferrer" data-i18n="footer.releases">版本发布</a>
+        <a href="https://github.com/ibreez3/orbit-plugins" target="_blank" rel="noopener noreferrer" data-i18n="footer.plugins">插件市场</a>
+        <a href="https://github.com/ibreez3/orbit/blob/main/docs/plugin-guide.md" target="_blank" rel="noopener noreferrer" data-i18n="footer.pluginGuide">插件手册</a>
+        <a href="https://github.com/ibreez3/orbit/blob/main/docs/agent-mcp-setup.md" target="_blank" rel="noopener noreferrer" data-i18n="footer.agentSetup">MCP 接入</a>
+        <a href="https://github.com/ibreez3/orbit/blob/main/SECURITY.md" target="_blank" rel="noopener noreferrer" data-i18n="footer.security">安全策略</a>
+        <a href="https://github.com/ibreez3/orbit/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">MIT License</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="app.js" defer></script>
+</body>
+</html>

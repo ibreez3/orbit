@@ -2121,8 +2121,11 @@ pub extern "C" fn orbit_shutdown_pool(app: *mut OrbitApp) {
         return;
     }
     let app = unsafe { &*app };
-    if let Ok(mut mgr) = app.ssh.lock() {
-        mgr.shutdown();
+    app.plugins.shutdown_all(Some(&app.tunnels));
+    app.tunnels.stop_all();
+    let shutdown_work = app.ssh.lock().ok().map(|mut mgr| mgr.take_shutdown_work());
+    if let Some(work) = shutdown_work {
+        work.finish();
     }
 }
 
@@ -3003,6 +3006,15 @@ pub extern "C" fn orbit_stop_port_forward(app: *mut OrbitApp, forwarding_id: *co
 
 #[no_mangle]
 pub extern "C" fn orbit_export_config(app: *mut OrbitApp, out_json: *mut *mut c_char) -> i32 {
+    orbit_export_config_with_options(app, false, out_json)
+}
+
+#[no_mangle]
+pub extern "C" fn orbit_export_config_with_options(
+    app: *mut OrbitApp,
+    include_secrets: bool,
+    out_json: *mut *mut c_char,
+) -> i32 {
     if app.is_null() || out_json.is_null() {
         return -1;
     }
@@ -3016,18 +3028,24 @@ pub extern "C" fn orbit_export_config(app: *mut OrbitApp, out_json: *mut *mut c_
         Err(_) => return -2,
     };
 
-    #[derive(serde::Serialize)]
-    struct ExportPayload {
-        servers: Vec<Server>,
-        credential_groups: Vec<CredentialGroup>,
-        exported_at: String,
+    let mut servers_val = match serde_json::to_value(&servers) {
+        Ok(v) => v,
+        Err(_) => return -2,
+    };
+    let mut groups_val = match serde_json::to_value(&credential_groups) {
+        Ok(v) => v,
+        Err(_) => return -2,
+    };
+    if !include_secrets {
+        crate::redact::strip_secret_fields(&mut servers_val);
+        crate::redact::strip_secret_fields(&mut groups_val);
     }
 
-    let payload = ExportPayload {
-        servers,
-        credential_groups,
-        exported_at: chrono::Utc::now().to_rfc3339(),
-    };
+    let payload = serde_json::json!({
+        "servers": servers_val,
+        "credential_groups": groups_val,
+        "exported_at": chrono::Utc::now().to_rfc3339(),
+    });
     json_to_out(&payload, out_json)
 }
 
@@ -3048,9 +3066,80 @@ pub extern "C" fn orbit_import_config(
     };
 
     #[derive(serde::Deserialize)]
+    struct ImportCredentialGroup {
+        #[serde(default)]
+        id: String,
+        name: String,
+        #[serde(default = "default_import_auth_type")]
+        auth_type: String,
+        username: String,
+        #[serde(default)]
+        password: Option<String>,
+        #[serde(default)]
+        private_key: Option<String>,
+        #[serde(default = "default_import_key_source")]
+        key_source: String,
+        #[serde(default)]
+        key_file_path: String,
+        #[serde(default)]
+        key_passphrase: Option<String>,
+    }
+
+    #[derive(serde::Deserialize)]
+    struct ImportServer {
+        #[serde(default)]
+        id: String,
+        name: String,
+        host: String,
+        #[serde(default = "default_import_port")]
+        port: u16,
+        #[serde(default)]
+        group_name: String,
+        #[serde(default = "default_import_auth_type")]
+        auth_type: String,
+        username: String,
+        #[serde(default)]
+        password: Option<String>,
+        #[serde(default)]
+        private_key: Option<String>,
+        #[serde(default = "default_import_key_source")]
+        key_source: String,
+        #[serde(default)]
+        key_file_path: String,
+        #[serde(default)]
+        key_passphrase: Option<String>,
+        #[serde(default)]
+        credential_group_id: String,
+        #[serde(default)]
+        jump_server_id: String,
+        #[serde(default)]
+        proxy_type: String,
+        #[serde(default)]
+        proxy_host: String,
+        #[serde(default)]
+        proxy_port: u16,
+        #[serde(default)]
+        proxy_username: String,
+        #[serde(default)]
+        proxy_password: Option<String>,
+        #[serde(default)]
+        folder_id: Option<String>,
+    }
+
+    fn default_import_auth_type() -> String {
+        "password".to_string()
+    }
+    fn default_import_key_source() -> String {
+        "content".to_string()
+    }
+    fn default_import_port() -> u16 {
+        22
+    }
+
+    #[derive(serde::Deserialize)]
     struct ImportPayload {
-        servers: Option<Vec<Server>>,
-        credential_groups: Option<Vec<CredentialGroup>>,
+        servers: Option<Vec<ImportServer>>,
+        credential_groups: Option<Vec<ImportCredentialGroup>>,
     }
 
     let payload: ImportPayload = match serde_json::from_str(s) {
@@ -3065,32 +3154,49 @@ pub extern "C" fn orbit_import_config(
 
     if let Some(groups) = &payload.credential_groups {
         let existing = app.db.list_credential_groups().unwrap_or_default();
-        let existing_by_name: std::collections::HashMap<String, String> =
-            existing.into_iter().map(|cg| (cg.name, cg.id)).collect();
+        let existing_by_name: std::collections::HashMap<String, CredentialGroup> =
+            existing.into_iter().map(|cg| (cg.name.clone(), cg)).collect();
 
         for cg in groups {
-            let input = CredentialGroupInput {
-                name: cg.name.clone(),
-                auth_type: Some(cg.auth_type.clone()),
-                username: cg.username.clone(),
-                password: Some(cg.password.clone()),
-                private_key: Some(cg.private_key.clone()),
-                key_source: Some(cg.key_source.clone()),
-                key_file_path: Some(cg.key_file_path.clone()),
-                key_passphrase: Some(cg.key_passphrase.clone()),
-            };
-
-            if let Some(existing_id) = existing_by_name.get(&cg.name) {
-                credential_group_id_map.insert(cg.id.clone(), existing_id.clone());
+            if let Some(existing_cg) = existing_by_name.get(&cg.name) {
+                credential_group_id_map.insert(cg.id.clone(), existing_cg.id.clone());
                 if strategy == 1 {
-                    if let Ok(updated) = app.db.update_credential_group(existing_id, &input) {
+                    let input = CredentialGroupInput {
+                        name: cg.name.clone(),
+                        auth_type: Some(cg.auth_type.clone()),
+                        username: cg.username.clone(),
+                        password: cg.password.clone().or_else(|| Some(existing_cg.password.clone())),
+                        private_key: cg
+                            .private_key
+                            .clone()
+                            .or_else(|| Some(existing_cg.private_key.clone())),
+                        key_source: Some(cg.key_source.clone()),
+                        key_file_path: Some(cg.key_file_path.clone()),
+                        key_passphrase: cg
+                            .key_passphrase
+                            .clone()
+                            .or_else(|| Some(existing_cg.key_passphrase.clone())),
+                    };
+                    if let Ok(updated) = app.db.update_credential_group(&existing_cg.id, &input) {
                         credential_group_id_map.insert(cg.id.clone(), updated.id);
                         imported_count += 1;
                     }
                 }
-            } else if let Ok(added) = app.db.add_credential_group(&input) {
-                credential_group_id_map.insert(cg.id.clone(), added.id);
-                imported_count += 1;
+            } else {
+                let input = CredentialGroupInput {
+                    name: cg.name.clone(),
+                    auth_type: Some(cg.auth_type.clone()),
+                    username: cg.username.clone(),
+                    password: cg.password.clone(),
+                    private_key: cg.private_key.clone(),
+                    key_source: Some(cg.key_source.clone()),
+                    key_file_path: Some(cg.key_file_path.clone()),
+                    key_passphrase: cg.key_passphrase.clone(),
+                };
+                if let Ok(added) = app.db.add_credential_group(&input) {
+                    credential_group_id_map.insert(cg.id.clone(), added.id);
+                    imported_count += 1;
+                }
             }
         }
     }
@@ -3129,18 +3235,18 @@ pub extern "C" fn orbit_import_config(
                 group_name: Some(server.group_name.clone()),
                 auth_type: Some(server.auth_type.clone()),
                 username: server.username.clone(),
-                password: Some(server.password.clone()),
-                private_key: Some(server.private_key.clone()),
+                password: server.password.clone(),
+                private_key: server.private_key.clone(),
                 key_source: Some(server.key_source.clone()),
                 key_file_path: Some(server.key_file_path.clone()),
-                key_passphrase: Some(server.key_passphrase.clone()),
+                key_passphrase: server.key_passphrase.clone(),
                 credential_group_id: Some(credential_group_id),
                 jump_server_id: Some(jump_server_id),
                 proxy_type: Some(server.proxy_type.clone()),
                 proxy_host: Some(server.proxy_host.clone()),
                 proxy_port: Some(server.proxy_port),
                 proxy_username: Some(server.proxy_username.clone()),
-                proxy_password: Some(server.proxy_password.clone()),
+                proxy_password: server.proxy_password.clone(),
                 folder_id: server.folder_id.clone(),
             };
 
@@ -3208,7 +3314,7 @@ pub extern "C" fn orbit_plugins_set_state(
         app.set_error("无效的 plugin_id");
         return -1;
     };
-    match app.plugins.set_state(&app.db, pid, enabled, pinned) {
+    match app.plugins.set_state(&app.db, pid, enabled, pinned, Some(&app.tunnels)) {
         Ok(catalog) => write_json_out(out_json, &catalog),
         Err(err) => {
             app.set_error(err.to_string());
@@ -3272,7 +3378,7 @@ pub extern "C" fn orbit_plugins_uninstall(
         app.set_error("无效的 plugin_id");
         return -1;
     };
-    match app.plugins.uninstall(&app.db, pid) {
+    match app.plugins.uninstall(&app.db, pid, Some(&app.tunnels)) {
         Ok(catalog) => write_json_out(out_json, &catalog),
         Err(err) => {
             app.set_error(err.to_string());
@@ -3310,7 +3416,7 @@ pub extern "C" fn orbit_plugins_call(
         }
     };
     let redact = app.agent_redact_secrets.load(std::sync::atomic::Ordering::Relaxed);
-    match app.plugins.call_plugin(&app.db, &app.pool, redact, pid, m, params) {
+    match app.plugins.call_plugin_with_tunnels(&app.db, &app.pool, Some(&app.tunnels), redact, pid, m, params) {
         Ok(outcome) => write_json_out(out_json, &outcome),
         Err(err) => {
             app.set_error(err.to_string());
@@ -3625,6 +3731,65 @@ fn json_to_out<T: serde::Serialize>(value: &T, out: *mut *mut c_char) -> i32 {
             0
         }
         Err(_) => -99,
+    }
+}
+
+#[cfg(test)]
+mod export_import_ffi_tests {
+    use super::*;
+
+    #[test]
+    fn export_defaults_to_stripping_secrets_and_opt_in_includes_them() {
+        let db_path = CString::new(":memory:").unwrap();
+        let app = orbit_app_new(db_path.as_ptr());
+        assert!(!app.is_null());
+
+        let server_json = CString::new(
+            r#"{"name":"srv-a","host":"192.0.2.30","port":22,"username":"ops","password":"pw-a","private_key":"pk-a","key_passphrase":"pp-a","proxy_password":"proxy-a"}"#,
+        )
+        .unwrap();
+        let mut created_out: *mut c_char = ptr::null_mut();
+        assert_eq!(orbit_add_server(app, server_json.as_ptr(), &mut created_out), 0);
+        orbit_free_string(created_out);
+
+        let cg_json = CString::new(
+            r#"{"name":"cg-a","username":"ops","password":"cg-pw","private_key":"cg-pk","key_passphrase":"cg-pp"}"#,
+        )
+        .unwrap();
+        let mut cg_out: *mut c_char = ptr::null_mut();
+        assert_eq!(orbit_add_credential_group(app, cg_json.as_ptr(), &mut cg_out), 0);
+        orbit_free_string(cg_out);
+
+        let mut stripped_ptr: *mut c_char = ptr::null_mut();
+        assert_eq!(orbit_export_config(app, &mut stripped_ptr), 0);
+        let stripped = unsafe { CStr::from_ptr(stripped_ptr) }.to_str().unwrap().to_string();
+        orbit_free_string(stripped_ptr);
+        for secret in ["pw-a", "pk-a", "pp-a", "proxy-a", "cg-pw", "cg-pk", "cg-pp"] {
+            assert!(!stripped.contains(secret), "default FFI export leaked `{secret}`");
+        }
+
+        let mut full_ptr: *mut c_char = ptr::null_mut();
+        assert_eq!(orbit_export_config_with_options(app, true, &mut full_ptr), 0);
+        let full = unsafe { CStr::from_ptr(full_ptr) }.to_str().unwrap().to_string();
+        orbit_free_string(full_ptr);
+        for secret in ["pw-a", "pk-a", "pp-a", "proxy-a", "cg-pw", "cg-pk", "cg-pp"] {
+            assert!(full.contains(secret), "opt-in FFI export missing `{secret}`");
+        }
+
+        // Re-importing secret-stripped JSON with overwrite strategy preserves existing secrets
+        let stripped_c = CString::new(stripped).unwrap();
+        let mut count: i32 = 0;
+        assert_eq!(orbit_import_config(app, stripped_c.as_ptr(), 1, &mut count), 0);
+        assert_eq!(count, 2);
+
+        let app_ref = unsafe { &*app };
+        let reloaded_srv = &app_ref.db.list_servers().unwrap()[0];
+        assert_eq!(reloaded_srv.password, "pw-a");
+        assert_eq!(reloaded_srv.proxy_password, "proxy-a");
+        let reloaded_cg = &app_ref.db.list_credential_groups().unwrap()[0];
+        assert_eq!(reloaded_cg.password, "cg-pw");
+
+        orbit_app_free(app);
     }
 }
 

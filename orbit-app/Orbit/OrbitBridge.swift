@@ -1670,10 +1670,10 @@ class OrbitBridge: SftpTransferClient {
         }
     }
 
-    func exportConfig() throws -> String {
+    func exportConfig(includeSecrets: Bool = false) throws -> String {
         try ensureInitialized()
         var outJson: UnsafeMutablePointer<CChar>?
-        let rc = orbit_export_config(app, &outJson)
+        let rc = orbit_export_config_with_options(app, includeSecrets, &outJson)
         guard rc == 0, let json = outJson else {
             throw OrbitError.apiError(rc)
         }

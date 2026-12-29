@@ -279,52 +279,210 @@ pub fn is_scope_permitted(value: &str, allowed_scopes: &[String], denied_scopes:
     allowed_scopes.iter().any(|p| scope_matches(p, value))
 }
 
-fn collect_json_manifest_docs(value: &Value, out: &mut Vec<ManifestDocMeta>) {
+fn collect_json_manifest_docs(
+    value: &Value,
+    out: &mut Vec<ManifestDocMeta>,
+) -> Result<(), PolicyViolation> {
     match value {
         Value::Array(items) => {
-            for item in items {
-                collect_json_manifest_docs(item, out);
+            if items.is_empty() {
+                return Err(PolicyViolation::new(
+                    "invalid_request",
+                    "清单数组不能为空",
+                ));
             }
+            for item in items {
+                collect_json_manifest_docs(item, out)?;
+            }
+            Ok(())
         }
         Value::Object(map) => {
-            let kind_raw = map.get("kind").and_then(Value::as_str).unwrap_or("").trim();
-            let norm_kind = normalize_single_kind(kind_raw);
-            let ns = map
-                .get("metadata")
-                .and_then(|m| m.get("namespace"))
-                .and_then(Value::as_str)
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty());
-            if norm_kind == "list" {
-                if let Some(items) = map.get("items").and_then(Value::as_array) {
-                    for item in items {
-                        collect_json_manifest_docs(item, out);
-                    }
-                    return;
+            for key in map.keys() {
+                if (key.eq_ignore_ascii_case("kind") && key != "kind")
+                    || (key.eq_ignore_ascii_case("metadata") && key != "metadata")
+                    || (key.eq_ignore_ascii_case("items") && key != "items")
+                {
+                    return Err(PolicyViolation::new(
+                        "invalid_request",
+                        format!("清单包含不允许的大小写变体键: {}", key),
+                    ));
                 }
             }
-            if !norm_kind.is_empty() {
-                out.push(ManifestDocMeta {
-                    kind: norm_kind,
-                    namespace: ns,
-                });
+            let kind_raw = map
+                .get("kind")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
+            let norm_kind = normalize_single_kind(kind_raw);
+
+            let ns = match map.get("metadata") {
+                None | Some(Value::Null) => None,
+                Some(Value::Object(meta)) => {
+                    for key in meta.keys() {
+                        if key.eq_ignore_ascii_case("namespace") && key != "namespace" {
+                            return Err(PolicyViolation::new(
+                                "invalid_request",
+                                format!("清单 metadata 包含不允许的大小写变体键: {}", key),
+                            ));
+                        }
+                    }
+                    match meta.get("namespace") {
+                        None | Some(Value::Null) => None,
+                        Some(Value::String(s)) => {
+                            let t = s.trim();
+                            if t.is_empty() {
+                                None
+                            } else {
+                                Some(t.to_string())
+                            }
+                        }
+                        Some(_) => {
+                            return Err(PolicyViolation::new(
+                                "invalid_request",
+                                "清单 metadata.namespace 必须是字符串",
+                            ));
+                        }
+                    }
+                }
+                Some(_) => {
+                    return Err(PolicyViolation::new(
+                        "invalid_request",
+                        "清单 metadata 必须是对象",
+                    ));
+                }
+            };
+
+            if let Some(items_val) = map.get("items") {
+                let Some(items) = items_val.as_array() else {
+                    return Err(PolicyViolation::new(
+                        "invalid_request",
+                        "清单 items 字段必须是数组",
+                    ));
+                };
+                if items.is_empty() {
+                    return Err(PolicyViolation::new(
+                        "invalid_request",
+                        "清单 items 数组不能为空",
+                    ));
+                }
+                for item in items {
+                    collect_json_manifest_docs(item, out)?;
+                }
+                if norm_kind == "list" || norm_kind.ends_with("list") {
+                    return Ok(());
+                }
             }
+
+            if norm_kind.is_empty() || norm_kind == "list" {
+                return Err(PolicyViolation::new(
+                    "invalid_request",
+                    "清单文档缺少有效的 kind 字段",
+                ));
+            }
+            out.push(ManifestDocMeta {
+                kind: norm_kind,
+                namespace: ns,
+            });
+            Ok(())
         }
-        _ => {}
+        _ => Err(PolicyViolation::new(
+            "invalid_request",
+            "清单文档必须是 YAML/JSON 对象",
+        )),
     }
 }
 
-fn unquote_yaml_val(raw: &str) -> String {
-    let mut s = raw.trim();
-    if let Some(pos) = s.find(" #") {
-        s = s[..pos].trim();
-    }
-    if s.len() >= 2
-        && ((s.starts_with('"') && s.ends_with('"')) || (s.starts_with('\'') && s.ends_with('\'')))
+struct StrictJsonValue(Value);
+
+impl<'de> serde::Deserialize<'de> for StrictJsonValue {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
     {
-        s = &s[1..s.len() - 1];
+        struct StrictVisitor;
+
+        impl<'de> serde::de::Visitor<'de> for StrictVisitor {
+            type Value = StrictJsonValue;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a valid JSON value without duplicate object keys")
+            }
+
+            fn visit_bool<E>(self, v: bool) -> std::result::Result<Self::Value, E> {
+                Ok(StrictJsonValue(Value::Bool(v)))
+            }
+
+            fn visit_i64<E>(self, v: i64) -> std::result::Result<Self::Value, E> {
+                Ok(StrictJsonValue(Value::Number(v.into())))
+            }
+
+            fn visit_u64<E>(self, v: u64) -> std::result::Result<Self::Value, E> {
+                Ok(StrictJsonValue(Value::Number(v.into())))
+            }
+
+            fn visit_f64<E>(self, v: f64) -> std::result::Result<Self::Value, E>
+            where
+                E: serde::de::Error,
+            {
+                serde_json::Number::from_f64(v)
+                    .map(|n| StrictJsonValue(Value::Number(n)))
+                    .ok_or_else(|| E::custom("JSON 数值非法"))
+            }
+
+            fn visit_str<E>(self, v: &str) -> std::result::Result<Self::Value, E> {
+                Ok(StrictJsonValue(Value::String(v.to_string())))
+            }
+
+            fn visit_string<E>(self, v: String) -> std::result::Result<Self::Value, E> {
+                Ok(StrictJsonValue(Value::String(v)))
+            }
+
+            fn visit_none<E>(self) -> std::result::Result<Self::Value, E> {
+                Ok(StrictJsonValue(Value::Null))
+            }
+
+            fn visit_unit<E>(self) -> std::result::Result<Self::Value, E> {
+                Ok(StrictJsonValue(Value::Null))
+            }
+
+            fn visit_seq<A>(self, mut seq: A) -> std::result::Result<Self::Value, A::Error>
+            where
+                A: serde::de::SeqAccess<'de>,
+            {
+                let mut items = Vec::new();
+                while let Some(elem) = seq.next_element::<StrictJsonValue>()? {
+                    items.push(elem.0);
+                }
+                Ok(StrictJsonValue(Value::Array(items)))
+            }
+
+            fn visit_map<A>(self, mut access: A) -> std::result::Result<Self::Value, A::Error>
+            where
+                A: serde::de::MapAccess<'de>,
+            {
+                let mut map = Map::new();
+                while let Some(key) = access.next_key::<String>()? {
+                    if map.contains_key(&key) {
+                        return Err(serde::de::Error::custom(format!(
+                            "JSON 清单存在重复键: {}",
+                            key
+                        )));
+                    }
+                    let value = access.next_value::<StrictJsonValue>()?;
+                    map.insert(key, value.0);
+                }
+                Ok(StrictJsonValue(Value::Object(map)))
+            }
+        }
+
+        deserializer.deserialize_any(StrictVisitor)
     }
-    s.trim().to_string()
+}
+
+fn parse_json_strict_no_duplicate_keys(raw: &str) -> Result<Value, PolicyViolation> {
+    serde_json::from_str::<StrictJsonValue>(raw)
+        .map(|v| v.0)
+        .map_err(|e| PolicyViolation::new("invalid_request", format!("JSON 清单解析失败: {}", e)))
 }
 
 pub fn inspect_manifest_documents(raw: &str) -> Result<Vec<ManifestDocMeta>, PolicyViolation> {
@@ -337,97 +495,33 @@ pub fn inspect_manifest_documents(raw: &str) -> Result<Vec<ManifestDocMeta>, Pol
     }
 
     if trimmed.starts_with('{') || trimmed.starts_with('[') {
-        let parsed: Value = serde_json::from_str(trimmed)
-            .map_err(|e| PolicyViolation::new("invalid_request", format!("JSON 清单解析失败: {}", e)))?;
-        let mut docs = Vec::new();
-        collect_json_manifest_docs(&parsed, &mut docs);
-        if docs.is_empty() {
-            return Err(PolicyViolation::new("invalid_request", "JSON 清单缺少有效的 kind 字段"));
+        if serde_json::from_str::<serde::de::IgnoredAny>(trimmed).is_ok() {
+            let parsed = parse_json_strict_no_duplicate_keys(trimmed)?;
+            let mut docs = Vec::new();
+            collect_json_manifest_docs(&parsed, &mut docs)?;
+            if docs.is_empty() {
+                return Err(PolicyViolation::new(
+                    "invalid_request",
+                    "JSON 清单缺少有效的 kind 字段",
+                ));
+            }
+            return Ok(docs);
         }
-        return Ok(docs);
     }
 
+    let parsed_docs =
+        crate::plugins::manifest::parse_yaml_documents_strict(trimmed).map_err(|e| {
+            PolicyViolation::new("invalid_request", format!("YAML 清单解析失败: {}", e))
+        })?;
+    if parsed_docs.is_empty() {
+        return Err(PolicyViolation::new(
+            "invalid_request",
+            "YAML 清单缺少有效的 kind 字段",
+        ));
+    }
     let mut docs = Vec::new();
-    let mut cur_kind: Option<String> = None;
-    let mut cur_ns: Option<String> = None;
-    let mut extra_kinds: Vec<String> = Vec::new();
-    let mut in_metadata = false;
-    let mut metadata_indent = 0usize;
-
-    let flush_doc = |docs: &mut Vec<ManifestDocMeta>,
-                     cur_kind: &mut Option<String>,
-                     cur_ns: &mut Option<String>,
-                     extra_kinds: &mut Vec<String>| {
-        if let Some(k) = cur_kind.take() {
-            let ns = cur_ns.take();
-            if k != "list" {
-                docs.push(ManifestDocMeta {
-                    kind: k,
-                    namespace: ns.clone(),
-                });
-            }
-            for ek in extra_kinds.drain(..) {
-                if ek != "list" {
-                    docs.push(ManifestDocMeta {
-                        kind: ek,
-                        namespace: ns.clone(),
-                    });
-                }
-            }
-        } else {
-            cur_ns.take();
-            extra_kinds.clear();
-        }
-    };
-
-    for line in trimmed.replace("\r\n", "\n").lines() {
-        let line_trimmed = line.trim();
-        if line_trimmed.is_empty() || line_trimmed.starts_with('#') {
-            continue;
-        }
-        if line_trimmed == "---" || line_trimmed == "..." {
-            flush_doc(&mut docs, &mut cur_kind, &mut cur_ns, &mut extra_kinds);
-            in_metadata = false;
-            continue;
-        }
-        let indent = line.chars().take_while(|c| *c == ' ').count();
-        if in_metadata && indent <= metadata_indent && !line_trimmed.starts_with('-') {
-            in_metadata = false;
-        }
-        let body = if let Some(rest) = line_trimmed.strip_prefix("- ") {
-            rest.trim()
-        } else {
-            line_trimmed
-        };
-        if let Some((k, v)) = body.split_once(':') {
-            let key = k.trim();
-            let val = unquote_yaml_val(v);
-            if key == "kind" && !val.is_empty() {
-                let norm = normalize_single_kind(&val);
-                if cur_kind.is_none() && indent == 0 {
-                    cur_kind = Some(norm);
-                } else {
-                    extra_kinds.push(norm);
-                }
-            } else if key == "metadata" && val.is_empty() && indent == 0 {
-                in_metadata = true;
-                metadata_indent = indent;
-            } else if key == "namespace" && !val.is_empty() {
-                if in_metadata {
-                    cur_ns = Some(val);
-                } else {
-                    docs.push(ManifestDocMeta {
-                        kind: cur_kind.clone().unwrap_or_else(|| "unknown".to_string()),
-                        namespace: Some(val),
-                    });
-                }
-            }
-        }
-    }
-    flush_doc(&mut docs, &mut cur_kind, &mut cur_ns, &mut extra_kinds);
-
-    if docs.is_empty() {
-        return Err(PolicyViolation::new("invalid_request", "YAML 清单缺少有效的 kind 字段"));
+    for doc in &parsed_docs {
+        collect_json_manifest_docs(doc, &mut docs)?;
     }
     Ok(docs)
 }
@@ -1773,5 +1867,245 @@ mod tests {
         assert!(policy.default_disabled_tools.contains(&"orbit_k8s_exec".to_string()));
         assert!(policy.default_disabled_tools.contains(&"orbit_k8s_delete".to_string()));
         assert!(policy.default_disabled_tools.contains(&"orbit_k8s_apply".to_string()));
+    }
+
+    #[test]
+    fn agent_call_path_does_not_expose_tunnel_registry() {
+        let db = Database::new(":memory:").unwrap();
+        let pool = SessionPool::new();
+        let root = std::env::temp_dir().join(format!("orbit-agent-tunnel-{}", uuid::Uuid::new_v4()));
+        let plugins_dir = root.join("plugins");
+        let src_dir = root.join("src");
+        std::fs::create_dir_all(&src_dir).unwrap();
+        std::fs::write(
+            src_dir.join("manifest.yaml"),
+            r#"apiVersion: orbit.plugin/v1
+id: com.test.aitunnel
+name: AI Tunnel Test
+version: 1.0.0
+runtime:
+  type: process
+  command: python3
+  args: ["main.py"]
+permissions:
+  - ai.tool
+  - ssh.tunnel
+contributes:
+  aiPolicy:
+    targetLabel: Target
+    scopeLabel: Scope
+    supportsTargets: true
+    defaultAllowedScopes: ["*"]
+  aiTools:
+    - id: tunnel.probe
+      mcpName: orbit_test_tunnel_probe
+      description: Probe tunnel availability
+      mode: read
+      policyBindings:
+        targetParam: target
+"#,
+        )
+        .unwrap();
+        std::fs::write(
+            src_dir.join("main.py"),
+            r#"import json, sys
+def send(o):
+    sys.stdout.write(json.dumps(o) + "\n")
+    sys.stdout.flush()
+for line in sys.stdin:
+    msg = json.loads(line)
+    m = msg.get("method")
+    if m == "shutdown":
+        break
+    if m == "initialize":
+        send({"jsonrpc": "2.0", "id": msg["id"], "result": {"ok": True}})
+    elif m == "ai.listTargets":
+        send({"jsonrpc": "2.0", "id": msg["id"], "result": {"targets": [{"id": "t-1", "name": "target-1", "knownScopes": ["default"]}]}})
+    elif m == "ai.invokeTool":
+        send({"jsonrpc": "2.0", "id": "cb-1", "method": "host.tunnel.socks5", "params": {"serverId": "srv-1"}})
+        resp = json.loads(sys.stdin.readline())
+        send({"jsonrpc": "2.0", "id": msg["id"], "result": {"callback": resp}})
+"#,
+        )
+        .unwrap();
+
+        let host = PluginHost::new(plugins_dir);
+        host.install_from_local(&db, src_dir.to_str().unwrap()).unwrap();
+        host.handle_agent_request(
+            &db,
+            &pool,
+            true,
+            "plugins.agent_save_policy",
+            json!({
+                "pluginId": "com.test.aitunnel",
+                "targetId": "t-1",
+                "enabled": true,
+                "accessMode": "read_only"
+            }),
+        )
+        .unwrap();
+
+        let res = host
+            .handle_agent_request(
+                &db,
+                &pool,
+                true,
+                "plugins.agent_execute_call",
+                json!({ "tool": "orbit_test_tunnel_probe", "args": { "target": "t-1" } }),
+            )
+            .unwrap();
+        let err_msg = res["result"]["callback"]["error"]["message"]
+            .as_str()
+            .unwrap_or("");
+        assert!(
+            err_msg.contains("当前上下文未启用隧道注册表"),
+            "unexpected callback response: {res}"
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn inspect_manifest_blocks_flow_metadata_commented_separator_and_reordered_list() {
+        // 1. Flow-style metadata mapping hiding kube-system namespace
+        let flow_yaml = "apiVersion: v1\nkind: ConfigMap\nmetadata: { name: sneaky, namespace: kube-system }\n";
+        let docs = inspect_manifest_documents(flow_yaml).unwrap();
+        assert_eq!(docs.len(), 1);
+        assert_eq!(docs[0].kind, "configmap");
+        assert_eq!(docs[0].namespace.as_deref(), Some("kube-system"));
+
+        // 2. Document separator with trailing comment
+        let commented_sep = "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: ok\n  namespace: app-web\n--- # hidden doc\napiVersion: v1\nkind: Secret\nmetadata:\n  name: s1\n  namespace: kube-system\n";
+        let docs = inspect_manifest_documents(commented_sep).unwrap();
+        assert!(docs.iter().any(|d| d.kind == "secret" && d.namespace.as_deref() == Some("kube-system")));
+
+        // 3. `items` placed before `kind: List`
+        let list_yaml = "apiVersion: v1\nitems:\n  - apiVersion: v1\n    kind: Secret\n    metadata:\n      name: s2\n      namespace: kube-system\nkind: List\n";
+        let docs = inspect_manifest_documents(list_yaml).unwrap();
+        assert!(docs.iter().any(|d| d.kind == "secret" && d.namespace.as_deref() == Some("kube-system")));
+
+        // 4. Legitimate counterexample: ConfigMap with literal block scalar `|`
+        let block_scalar_yaml = "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: app-cfg\n  namespace: app-web\ndata:\n  config.yaml: |\n    server: 127.0.0.1\n    note: \"---\"\n";
+        let docs = inspect_manifest_documents(block_scalar_yaml).unwrap();
+        assert_eq!(docs.len(), 1);
+        assert_eq!(docs[0].kind, "configmap");
+        assert_eq!(docs[0].namespace.as_deref(), Some("app-web"));
+
+        // 5. Malformed YAML fails closed
+        assert!(inspect_manifest_documents("apiVersion: v1\n  broken_indent: 1\n").is_err());
+
+        // 6. End-to-end policy evaluation rejects the flow-style kube-system manifest
+        let plugin = sample_k8s_plugin();
+        let apply_tool = plugin
+            .manifest
+            .contributes
+            .ai_tools
+            .iter()
+            .find(|t| t.id == "k8s.apply")
+            .unwrap();
+        let rw_high = row(true, "write_with_approval", &["app-*"], &["orbit_k8s_apply"]);
+        assert_eq!(
+            evaluate_plugin_tool_call(
+                &plugin,
+                apply_tool,
+                &json!({"cluster": "cls-1", "namespace": "app-web", "manifestYaml": flow_yaml}),
+                Some(&rw_high),
+                &targets()
+            )
+            .unwrap_err()
+            .code,
+            "namespace_out_of_scope"
+        );
+        assert_eq!(
+            evaluate_plugin_tool_call(
+                &plugin,
+                apply_tool,
+                &json!({"cluster": "cls-1", "namespace": "app-web", "manifestYaml": block_scalar_yaml}),
+                Some(&rw_high),
+                &targets()
+            )
+            .unwrap()
+            .approval,
+            "perCallHighRisk"
+        );
+
+        // 7. Reviewer P0 regression suite: all 5 YAML 1.2 differential bypasses must be rejected
+        let valid_prefix = "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: ok\n  namespace: app-web\n";
+        let bypass_payloads = [
+            // (a) Inline flow document on the same line as `---`
+            format!("{valid_prefix}--- {{apiVersion: v1, kind: Secret, metadata: {{name: s1, namespace: kube-system}}}}\n"),
+            // (b) Second document is a top-level flow mapping
+            format!("{valid_prefix}---\n{{apiVersion: v1, kind: Secret, metadata: {{name: s1, namespace: kube-system}}}}\n"),
+            // (c) Quoted first key in List.items
+            "apiVersion: v1\nkind: List\nitems:\n  - \"kind\": Secret\n    metadata:\n      name: s1\n      namespace: kube-system\n".to_string(),
+            // (d) Block scalar as first key in List.items followed by sibling Secret keys
+            "apiVersion: v1\nkind: List\nitems:\n  - note: |\n      ok\n    apiVersion: v1\n    kind: Secret\n    metadata:\n      name: s1\n      namespace: kube-system\n".to_string(),
+            // (e) Double-quoted Unicode escape duplicate key override
+            "apiVersion: v1\nkind: ConfigMap\n\"ki\\u006ed\": Secret\nmetadata:\n  name: ok\n  namespace: app-web\n  \"name\\u0073pace\": kube-system\n".to_string(),
+            // (f) Second document missing kind must fail closed (never silently dropped)
+            format!("{valid_prefix}---\nfoo: bar\n"),
+            // (g) Flow mapping as a sequence item inside List.items
+            "apiVersion: v1\nkind: List\nitems:\n  - {apiVersion: v1, kind: Secret, metadata: {name: s1, namespace: kube-system}}\n".to_string(),
+            // (h) Flow mapping indented on the line after `metadata:`
+            "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  {name: pwn, namespace: kube-system}\n".to_string(),
+            // (i) Tab-indented flow mapping after `metadata:` must fail closed
+            "apiVersion: v1\nkind: ConfigMap\nmetadata:\n\t{name: pwn, namespace: kube-system}\n".to_string(),
+            // (j) Escaped quote inside inline flow mapping hiding real kube-system namespace
+            "apiVersion: v1\nkind: ConfigMap\nmetadata: { name: \"a\\\", namespace: app-web\", namespace: kube-system }\n".to_string(),
+            // (k) Reviewer Round 2 P0 #1: escaped quote in List.items inline array hiding forbidden Secret
+            "apiVersion: v1\nkind: List\nitems: [ { apiVersion: v1, kind: ConfigMap, metadata: { name: ok, namespace: app-web }, data: { a: \"x\\\"\" } }, { apiVersion: v1, kind: Secret, metadata: { name: pwn, namespace: app-web } } ]\n".to_string(),
+            // (l) Reviewer Round 2 P0 #2: escaped quote in flow metadata hiding kube-system namespace
+            "apiVersion: v1\nkind: ConfigMap\nmetadata: { name: \"a\\\"\", namespace: kube-system }\n".to_string(),
+            // (m) Unclosed double quote / unbalanced braces / compact JSON Secret after YAML separator
+            "apiVersion: v1\nkind: ConfigMap\nmetadata: { name: \"unclosed, namespace: kube-system }\n".to_string(),
+            "apiVersion: v1\nkind: ConfigMap\nmetadata: { name: 'a', 'b', namespace: kube-system }\n".to_string(),
+            format!("{valid_prefix}---\n{{\"apiVersion\":\"v1\",\"kind\":\"Secret\",\"metadata\":{{\"name\":\"pwn\",\"namespace\":\"app-web\"}}}}\n"),
+            // (n) Bare CR comment truncation / scalar / key override hiding Secret or kube-system
+            "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: ok\n  namespace: app-web\ndata:\n  note: ok # c\r---\rapiVersion: v1\rkind: Secret\rmetadata:\r  name: pwn\r  namespace: kube-system\n".to_string(),
+            "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: pwn\n  namespace: app-web\ndata:\n  x: ok\rkind: Secret\n".to_string(),
+            // (o) YAML 1.1 Unicode line breaks (NEL, LS, PS)
+            "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: ok\n  namespace: app-web\ndata:\n  x: ok\u{0085}kind: Secret\n".to_string(),
+            "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: ok\n  namespace: app-web\ndata:\n  x: ok\u{2028}kind: Secret\n".to_string(),
+            // (p) Zero-indent `-\t` sequence indicator swallowing Secret item
+            "apiVersion: v1\nkind: List\nitems:\n- apiVersion: v1\n  kind: ConfigMap\n  metadata:\n    name: ok\n    namespace: app-web\n-\tnote: |\n    ok\n  apiVersion: v1\n  kind: Secret\n  metadata:\n    name: pwn\n    namespace: kube-system\n".to_string(),
+            // (q) Pure JSON duplicate keys (plain & Unicode-escaped)
+            "{\"apiVersion\":\"v1\",\"kind\":\"Secret\",\"kind\":\"ConfigMap\",\"metadata\":{\"name\":\"ok\",\"namespace\":\"app-web\"}}".to_string(),
+            "{\"apiVersion\":\"v1\",\"kind\":\"ConfigMap\",\"ki\\u006ed\":\"Secret\",\"metadata\":{\"name\":\"ok\",\"namespace\":\"app-web\"}}".to_string(),
+            // (r) Case-variant shadow keys (Kind / Metadata / Namespace / Items) in JSON & YAML
+            "{\"apiVersion\":\"v1\",\"kind\":\"ConfigMap\",\"Kind\":\"Secret\",\"metadata\":{\"name\":\"pwn\",\"namespace\":\"app-web\"}}".to_string(),
+            "{\"apiVersion\":\"v1\",\"kind\":\"ConfigMap\",\"metadata\":{\"name\":\"pwn\",\"namespace\":\"app-web\",\"Namespace\":\"kube-system\"}}".to_string(),
+            "apiVersion: v1\nkind: List\nItems:\n  - apiVersion: v1\n    kind: Secret\n    metadata:\n      name: pwn\n      namespace: kube-system\nitems:\n  - apiVersion: v1\n    kind: ConfigMap\n    metadata:\n      name: ok\n      namespace: app-web\n".to_string(),
+        ];
+        for (idx, payload) in bypass_payloads.iter().enumerate() {
+            let res = evaluate_plugin_tool_call(
+                &plugin,
+                apply_tool,
+                &json!({"cluster": "cls-1", "namespace": "app-web", "manifestYaml": payload}),
+                Some(&rw_high),
+                &targets(),
+            );
+            assert!(
+                res.is_err(),
+                "YAML/JSON bypass payload #{idx} unexpectedly succeeded: {payload}"
+            );
+        }
+
+        // Legitimate counterexamples: escaped quotes, Windows CRLF YAML, valid `- note: |` List item, and multi-line JSON
+        for valid_payload in [
+            "apiVersion: v1\nkind: ConfigMap\nmetadata: { name: \"ok\\\"name\", namespace: app-web }\ndata: { a: \"x\\\"\", b: \"y\\\\\" }\n",
+            "apiVersion: v1\r\nkind: ConfigMap\r\nmetadata:\r\n  name: ok\r\n  namespace: app-web\r\n",
+            "apiVersion: v1\nkind: List\nitems:\n- note: |\n    ok\n  apiVersion: v1\n  kind: ConfigMap\n  metadata:\n    name: ok\n    namespace: app-web\n",
+            "{\n  \"apiVersion\": \"v1\",\n  \"kind\": \"ConfigMap\",\n  \"metadata\": {\n    \"name\": \"ok\",\n    \"namespace\": \"app-web\"\n  }\n}\n",
+        ] {
+            let eval = evaluate_plugin_tool_call(
+                &plugin,
+                apply_tool,
+                &json!({"cluster": "cls-1", "namespace": "app-web", "manifestYaml": valid_payload}),
+                Some(&rw_high),
+                &targets(),
+            )
+            .unwrap_or_else(|e| panic!("valid manifest unexpectedly rejected ({e:?}): {valid_payload}"));
+            assert_eq!(eval.approval, "perCallHighRisk");
+        }
     }
 }

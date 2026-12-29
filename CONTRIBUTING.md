@@ -1,4 +1,4 @@
-# Contributing to Hostwren (Orbit)
+# Contributing to Hostwren
 
 Thank you for your interest in contributing to Hostwren! Whether you are fixing a bug, improving macOS/Windows parity, adding a theme, or publishing a plugin, your help is welcome.
 
@@ -32,8 +32,16 @@ Thank you for your interest in contributing to Hostwren! Whether you are fixing 
 ### Common Commands
 
 ```bash
-# 1. Run Rust core unit tests
-cargo test --manifest-path orbit-rs/Cargo.toml --lib
+# 0. Run unified read-only local quality checks (fast / full)
+make check-fast
+make check
+
+# Optional: enable local pre-push fast quality hook
+make install-hooks
+
+# 1. Run Rust core unit & integration tests
+ORBIT_CHECK_CBINDGEN=1 cargo test --manifest-path orbit-rs/Cargo.toml --lib
+ORBIT_SKIP_CBINDGEN_WRITE=1 cargo test --manifest-path orbit-rs/Cargo.toml --tests
 
 # 2. Run script unit tests
 python3 -m unittest discover -s scripts/tests -v

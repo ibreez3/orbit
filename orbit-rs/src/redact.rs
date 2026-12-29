@@ -54,6 +54,33 @@ const PLACEHOLDER_AUTH_TOKEN: &str = "[REDACTED:AUTH_TOKEN]";
 const PLACEHOLDER_API_TOKEN: &str = "[REDACTED:API_TOKEN]";
 const PLACEHOLDER_SECRET: &str = "[REDACTED:SECRET]";
 
+/// Single authoritative list of JSON secret fields stripped on non-secret export and UI DTOs.
+pub const CREDENTIAL_JSON_FIELDS: &[&str] = &[
+    "password",
+    "private_key",
+    "key_passphrase",
+    "proxy_password",
+];
+
+pub fn strip_secret_fields(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::Object(map) => {
+            for key in CREDENTIAL_JSON_FIELDS {
+                map.remove(*key);
+            }
+            for child in map.values_mut() {
+                strip_secret_fields(child);
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                strip_secret_fields(item);
+            }
+        }
+        _ => {}
+    }
+}
+
 pub fn redact_text(input: &str) -> RedactOutput {
     if input.is_empty() {
         return RedactOutput {

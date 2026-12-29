@@ -17,7 +17,7 @@ struct TabBarView: View {
     }
 
     var body: some View {
-        HStack(spacing: 0) {
+        HStack(spacing: 4) {
             ViewThatFits(in: .horizontal) {
                 tabStrip
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -27,22 +27,25 @@ struct TabBarView: View {
             }
 
             newTabMenu
-                .padding(.leading, 4)
+                .padding(.leading, 2)
 
             networkIndicator
-                .padding(.leading, 6)
+                .padding(.leading, 4)
         }
+        .padding(.leading, 6)
+        .frame(height: 38)
+        .clipped()
     }
 
     private var tabStrip: some View {
-        HStack(spacing: 0) {
+        HStack(spacing: 4) {
             ForEach(Array(tabState.tabs.enumerated()), id: \.element.id) { index, tab in
                 let isActive = tab.id == tabState.activeTabId
                 let prevIsActive = index > 0 && tabState.tabs[index - 1].id == tabState.activeTabId
                 if index > 0 && !isActive && !prevIsActive {
                     Rectangle()
-                        .fill(Color.primary.opacity(0.1))
-                        .frame(width: 1, height: 15)
+                        .fill(Color.primary.opacity(0.08))
+                        .frame(width: 1, height: 12)
                 }
                 tabPill(tab)
             }
@@ -61,6 +64,21 @@ struct TabBarView: View {
                 NotificationCenter.default.post(name: .openBatchExecution, object: nil)
             }
             .disabled(!appState.canUsePersistedServerTools)
+            if !appState.workspaceTabPluginEntries.isEmpty {
+                Divider()
+                ForEach(appState.workspaceTabPluginEntries) { entry in
+                    Button {
+                        appState.openPluginWorkspaceTab(
+                            pluginId: entry.plugin.id,
+                            panelId: entry.panel.id,
+                            title: entry.panel.title,
+                            icon: entry.panel.icon
+                        )
+                    } label: {
+                        Label(entry.panel.title, systemImage: entry.panel.icon)
+                    }
+                }
+            }
         } label: {
             Image(systemName: "plus")
                 .font(.system(size: 11, weight: .medium))
@@ -132,6 +150,10 @@ struct TabBarView: View {
                     Circle()
                         .fill(connectionColor(tab))
                         .frame(width: 6, height: 6)
+                } else if tab.type == .plugin {
+                    Image(systemName: tab.pluginIcon ?? "flask")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(isActive ? chrome.accentColor : .secondary)
                 }
                 if isBroadcastTargeted {
                     Image(systemName: "antenna.radiowaves.left.and.right")
@@ -159,42 +181,23 @@ struct TabBarView: View {
             .help("关闭 \(tab.title)")
             .accessibilityLabel("关闭 \(tab.title)")
         }
-        .padding(.leading, 12)
-        .padding(.trailing, 8)
-        .frame(height: 38)
+        .padding(.leading, 10)
+        .padding(.trailing, 7)
+        .frame(height: 28)
         .background(
-            Group {
-                if isActive {
-                    activeTabFill
-                } else if isHovered {
-                    Color.primary.opacity(0.045)
-                } else {
-                    Color.clear
-                }
-            }
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(isActive ? activeTabFill : (isHovered ? Color.primary.opacity(0.055) : Color.clear))
         )
-        .overlay(alignment: .trailing) {
-            if isActive {
-                Rectangle()
-                    .fill(Color.primary.opacity(0.09))
-                    .frame(width: 1)
-            }
-        }
-        .overlay(alignment: .leading) {
-            if isActive && tab.id != tabState.tabs.first?.id {
-                Rectangle()
-                    .fill(Color.primary.opacity(0.09))
-                    .frame(width: 1)
-            }
-        }
-        .overlay(alignment: .top) {
-            if isActive {
-                Rectangle()
-                    .fill(chrome.accentColor.opacity(0.9))
-                    .frame(height: 2)
-            }
-        }
-        .contentShape(Rectangle())
+        .overlay(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .strokeBorder(
+                    isActive ? chrome.accentColor.opacity(0.32) : (isHovered ? Color.primary.opacity(0.08) : Color.clear),
+                    lineWidth: 1
+                )
+        )
+        .shadow(color: isActive ? Color.black.opacity(0.06) : .clear, radius: 2, x: 0, y: 1)
+        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
         .onTapGesture {
             appState.requestActivateTab(tab.id)
         }

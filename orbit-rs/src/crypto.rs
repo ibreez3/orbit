@@ -106,6 +106,14 @@ pub trait KeyStore {
     fn create(&self, key: &[u8]) -> Result<bool>;
 }
 
+pub fn ephemeral_key() -> Result<[u8; 32]> {
+    let mut key = [0u8; 32];
+    OsRng
+        .try_fill_bytes(&mut key)
+        .map_err(|_| anyhow!("无法生成安全随机密钥"))?;
+    Ok(key)
+}
+
 pub fn platform_key(database_path: &str, required: bool) -> Result<[u8; 32]> {
     let path = std::path::Path::new(database_path).with_extension("key");
     crate::credential_file::load_or_migrate(&path, required, || {
@@ -217,7 +225,7 @@ impl KeyStore for MacKeychain {
             return Ok(None);
         }
         if status != 0 {
-            bail!("无法访问 macOS Keychain（{}）。请解锁登录钥匙串并允许 Orbit 访问，然后重试；数据库未更改", status);
+            bail!("无法访问 macOS Keychain（{}）。请解锁登录钥匙串并允许 Hostwren 访问，然后重试；数据库未更改", status);
         }
         let bytes = if data.is_null() {
             Vec::new()

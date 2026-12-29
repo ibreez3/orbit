@@ -1,4 +1,4 @@
-# Orbit TODO（Roadmap）
+# Hostwren TODO（Roadmap）
 
 > 以 `feature/macos-optimization` 分支为当前基线：已具备 SSH / SFTP / 监控 / 跳板机 / 服务器分组 / 凭据分组 / 本地加密 / 多 Tab。  
 > 本 TODO 聚焦“下一步怎么更好用”：配置能力、数据库面板、自动化与批量效率等。

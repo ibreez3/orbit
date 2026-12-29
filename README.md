@@ -2,11 +2,11 @@
 
 <img src="app-icon.png" width="128" height="128" alt="Hostwren app icon" />
 
-# Hostwren (Orbit)
+# Hostwren
 
 A native cross-platform SSH workspace for developers and operators (macOS & Windows).
 
-> **Naming note:** The desktop app brand is **Hostwren**; the open-source repository (`ibreez3/orbit`), release binaries (`Orbit-v*`), CLI/MCP tools (`orbit-cli`, `orbit-mcp`), and plugin ecosystem ([ibreez3/orbit-plugins](https://github.com/ibreez3/orbit-plugins), OPP v1.0) use the **Orbit** name.
+> **Naming note:** The product brand across macOS and Windows is **Hostwren**. The repository URL (`ibreez3/orbit`), release artifact filenames (`Orbit-v*`), CLI/MCP binaries (`orbit-cli`, `orbit-mcp`), local data paths, and plugin protocol identifiers ([ibreez3/orbit-plugins](https://github.com/ibreez3/orbit-plugins), OPP v1.0/v1.1) retain `orbit` for ecosystem and upgrade compatibility.
 
 [![Release](https://img.shields.io/github/v/release/ibreez3/orbit?include_prereleases&label=release)](https://github.com/ibreez3/orbit/releases)
 [![CI](https://github.com/ibreez3/orbit/actions/workflows/ci.yml/badge.svg)](https://github.com/ibreez3/orbit/actions/workflows/ci.yml)
@@ -72,7 +72,7 @@ Hostwren includes a Rust-hosted cross-platform plugin engine (macOS & Windows) s
 
 - **Online Marketplace** — connected to [ibreez3/orbit-plugins](https://github.com/ibreez3/orbit-plugins) with automatic version update detection, SHA-256 integrity checks, Zip-Slip/symlink protection, and offline cache fallback.
 - **Official Plugins** — **Docker Workbench** (containers, images, Compose, volumes/networks, system disk cleanup & batch operations), **Aliyun ECS & Security Group**, **Tencent Cloud CVM**, and **Log Highlight & Snippet Pack**.
-- **Custom Plugins & Private Sources** — install directly from any GitHub repo URL, `.tar.gz`/`.zip` link, local directory, or custom enterprise `registry.json` source; each plugin's secrets are isolated in Orbit's AES-256-GCM Vault.
+- **Custom Plugins & Private Sources** — install directly from any GitHub repo URL, `.tar.gz`/`.zip` link, local directory, or custom enterprise `registry.json` source; each plugin's secrets are isolated in Hostwren's AES-256-GCM Vault.
 
 See the [Plugin Integration & Development Guide](docs/plugin-guide.md) and [OPP v1.0 Protocol Specification](docs/plugin-protocol.md) to get started.
 
@@ -83,7 +83,7 @@ Hostwren can expose selected servers to local AI agents such as Claude Code, Cod
 - **MCP bridge** — `orbit-mcp` exposes tools for server listing, read/write execution, long-running jobs, persistent shells, and approval status.
 - **CLI** — `orbit-cli` provides `auth`, `servers`, `exec`, `job`, and `shell` subcommands for agents without MCP support.
 - **Local only** — the gateway listens on a Unix socket (`agent.sock`, mode `0600`) and never opens a TCP port.
-- **Approval and audit** — sessions require user approval; servers are exposed individually; writes require a session-scoped grant; sessions can be revoked; calls are written to `~/Library/Application Support/Orbit/agent/audit.log`.
+- **Approval and audit** — sessions require user approval; servers are exposed individually; writes require a session-scoped grant; sessions can be revoked; calls are written to `~/Library/Application Support/Hostwren/agent/audit.log`.
 
 See [docs/agent-mcp-setup.md](docs/agent-mcp-setup.md) for the full setup and security model.
 

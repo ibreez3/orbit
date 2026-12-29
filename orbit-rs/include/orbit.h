@@ -226,6 +226,8 @@ ORBIT_API int32_t orbit_stop_port_forward(struct OrbitApp *app, const char *forw
 
 ORBIT_API int32_t orbit_export_config(struct OrbitApp *app, char **out_json);
 
+ORBIT_API int32_t orbit_export_config_with_options(struct OrbitApp *app, bool include_secrets, char **out_json);
+
 ORBIT_API int32_t orbit_import_config(struct OrbitApp *app, const char *json_input, int32_t strategy, int32_t *out_count);
 
 ORBIT_API int32_t orbit_plugins_list(struct OrbitApp *app, char **out_json);

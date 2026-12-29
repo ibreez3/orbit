@@ -25,6 +25,8 @@ pub struct ServerTag {
 pub struct ServerTagLink {
     pub server_id: String,
     pub tag_id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub updated_at: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -93,6 +93,16 @@ pub struct SessionGuard {
     _proxy: Option<ProxyGuard>,
 }
 
+#[cfg(test)]
+impl SessionGuard {
+    pub(crate) fn dummy_for_test() -> Self {
+        Self {
+            session: Session::new().expect("create dummy ssh2 session"),
+            _proxy: None,
+        }
+    }
+}
+
 #[instrument(skip(db), fields(server = %server.name))]
 pub fn create_session(server: &Server, db: &Database) -> Result<SessionGuard> {
     if server.jump_server_id.is_empty() {

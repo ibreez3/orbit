@@ -12,6 +12,8 @@ struct AssetTreeView: View {
     @State private var credentialsExpanded: Bool = false
     @State private var snippetsExpanded: Bool = false
     @State private var expandedDatabaseGroups: Set<String> = []
+    @State private var toggleHovered: Bool = false
+    @State private var hoveredCollapsedIcon: String? = nil
 
     var body: some View {
         Group {
@@ -67,27 +69,50 @@ struct AssetTreeView: View {
                         searchResults
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.bottom, 12)
             }
+
+            Divider()
+
+            HStack(spacing: 0) {
+                Button {
+                    uiState.assetTreeCollapsed = true
+                    appState.saveAssetTreePresentation()
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "sidebar.left")
+                            .font(.system(size: 11.5))
+                        Text("收起资产栏")
+                            .font(.system(size: 11))
+                    }
+                    .foregroundStyle(toggleHovered ? .primary : .secondary)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 4)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(toggleHovered ? Color.primary.opacity(0.08) : Color.clear)
+                    )
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .onHover { hovering in
+                    toggleHovered = hovering
+                }
+                .help("折叠资产栏")
+                .accessibilityLabel("折叠资产栏")
+                .accessibilityIdentifier("assetSidebarToggleButton")
+
+                Spacer()
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 30)
         }
-        .frame(minWidth: 180)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var collapsedTree: some View {
-        VStack(spacing: 8) {
-            Button {
-                uiState.assetTreeCollapsed = false
-                appState.saveAssetTreePresentation()
-            } label: {
-                Image(systemName: "sidebar.right")
-                    .frame(width: 32, height: 32)
-            }
-            .buttonStyle(.plain)
-            .help("展开资产栏")
-            .accessibilityLabel("展开资产栏")
-
-            Divider().padding(.horizontal, 8)
-
+        VStack(spacing: 6) {
             collapsedButton(icon: "desktopcomputer", label: "服务器") {
                 uiState.assetTreeCollapsed = false
                 appState.selectServerSystemView(.all)
@@ -108,18 +133,53 @@ struct AssetTreeView: View {
 
             Spacer()
 
+            Divider()
+                .padding(.horizontal, 8)
 
+            Button {
+                uiState.assetTreeCollapsed = false
+                appState.saveAssetTreePresentation()
+            } label: {
+                Image(systemName: "sidebar.left")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(toggleHovered ? .primary : .secondary)
+                    .frame(width: 32, height: 28)
+                    .background(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(toggleHovered ? Color.primary.opacity(0.08) : Color.clear)
+                    )
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .onHover { hovering in
+                toggleHovered = hovering
+            }
+            .help("展开资产栏")
+            .accessibilityLabel("展开资产栏")
+            .accessibilityIdentifier("assetSidebarToggleButton")
         }
-        .padding(.vertical, 8)
+        .padding(.top, 8)
+        .padding(.bottom, 4)
         .frame(width: 48)
     }
 
     private func collapsedButton(icon: String, label: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        let isHovered = hoveredCollapsedIcon == label
+        return Button(action: action) {
             Image(systemName: icon)
+                .font(.system(size: 13.5, weight: .medium))
+                .foregroundStyle(isHovered ? .primary : .secondary)
                 .frame(width: 32, height: 32)
+                .background(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(isHovered ? Color.primary.opacity(0.08) : Color.clear)
+                )
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .onHover { hovering in
+            hoveredCollapsedIcon = hovering ? label : (hoveredCollapsedIcon == label ? nil : hoveredCollapsedIcon)
+        }
         .help(label)
         .accessibilityLabel(label)
     }
@@ -147,7 +207,8 @@ struct AssetTreeView: View {
                         .foregroundStyle(.purple)
                     Text("数据库")
                         .font(.system(size: 12, weight: .semibold))
-                    Spacer()
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
                     Button(action: { appState.openDatabaseConnectionDialog() }) {
                         Image(systemName: "plus")
                             .font(.system(size: 9, weight: .bold))
@@ -245,7 +306,8 @@ struct AssetTreeView: View {
                         .foregroundStyle(.gray)
                     Text("凭据组")
                         .font(.system(size: 12, weight: .semibold))
-                    Spacer()
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
                     Button(action: { appState.openCgDialog() }) {
                         Image(systemName: "plus")
                             .font(.system(size: 9, weight: .bold))
@@ -317,7 +379,8 @@ struct AssetTreeView: View {
                         .foregroundStyle(.green)
                     Text("命令片段")
                         .font(.system(size: 12, weight: .semibold))
-                    Spacer()
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
                     Button(action: { appState.openSnippetEditor() }) {
                         Image(systemName: "plus")
                             .font(.system(size: 9, weight: .bold))

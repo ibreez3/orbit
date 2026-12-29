@@ -3,11 +3,14 @@ import Foundation
 
 public enum AgentSocketError: LocalizedError, Equatable {
     case pathTooLong(Int)
+    case alreadyInUse(String)
 
     public var errorDescription: String? {
         switch self {
         case .pathTooLong(let maximum):
             return "Unix socket path must be shorter than \(maximum) bytes"
+        case .alreadyInUse(let path):
+            return "Another Hostwren instance is already listening on \(path)"
         }
     }
 }
@@ -17,13 +20,41 @@ public final class AgentSocketServer {
 
     public var onRequest: Handler?
 
+    private struct FileIdentity: Equatable {
+        let dev: dev_t
+        let ino: ino_t
+    }
+
+    private enum SocketPathState {
+        case missing
+        case staleSocket
+        case activeSocket
+        case nonSocket
+        case error(Int32)
+    }
+
     private let socketPath: String
-    private let acceptQueue = DispatchQueue(label: "com.orbit.agent.socket.accept")
+    private let acceptQueue = DispatchQueue(label: "com.hostwren.agent.socket.accept")
+    private let stateLock = NSLock()
     private let connectionsLock = NSLock()
     private var connections: Set<Connection> = []
     private var listeningFD: Int32 = -1
+    private var boundFileIdentity: FileIdentity?
     private var running = false
     private var acceptThread: Thread?
+
+    public var isSocketHealthy: Bool {
+        stateLock.lock()
+        let active = running && listeningFD >= 0
+        let identity = boundFileIdentity
+        stateLock.unlock()
+        guard active, let identity else { return false }
+        var st = stat()
+        guard Darwin.lstat(socketPath, &st) == 0 else { return false }
+        return (st.st_mode & S_IFMT) == S_IFSOCK
+            && st.st_dev == identity.dev
+            && st.st_ino == identity.ino
+    }
 
     public init(socketPath: String) {
         self.socketPath = socketPath
@@ -34,7 +65,10 @@ public final class AgentSocketServer {
     }
 
     public func start() throws {
-        guard !running else { return }
+        stateLock.lock()
+        let alreadyRunning = running
+        stateLock.unlock()
+        guard !alreadyRunning else { return }
         let maximumPathBytes = MemoryLayout.size(ofValue: sockaddr_un().sun_path)
         guard socketPath.utf8.count < maximumPathBytes else {
             throw AgentSocketError.pathTooLong(maximumPathBytes - 1)
@@ -45,7 +79,18 @@ public final class AgentSocketServer {
             withIntermediateDirectories: true,
             attributes: [.posixPermissions: 0o700]
         )
-        unlink(socketPath)
+        switch probeSocketPath(socketPath) {
+        case .missing:
+            break
+        case .staleSocket:
+            Darwin.unlink(socketPath)
+        case .activeSocket:
+            throw AgentSocketError.alreadyInUse(socketPath)
+        case .nonSocket:
+            throw posixError(EADDRINUSE)
+        case .error(let code):
+            throw posixError(code)
+        }
 
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else {
@@ -66,41 +111,69 @@ public final class AgentSocketServer {
             }
         }
         guard bindResult == 0 else {
+            let code = errno
             close(fd)
-            throw posixError()
+            throw posixError(code)
         }
         guard chmod(socketPath, 0o600) == 0 else {
+            let code = errno
             close(fd)
             unlink(socketPath)
-            throw posixError()
+            throw posixError(code)
         }
         guard listen(fd, 16) == 0 else {
+            let code = errno
             close(fd)
             unlink(socketPath)
-            throw posixError()
+            throw posixError(code)
         }
 
         let flags = fcntl(fd, F_GETFL, 0)
         _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK)
 
+        var st = stat()
+        let identity: FileIdentity?
+        if Darwin.lstat(socketPath, &st) == 0, (st.st_mode & S_IFMT) == S_IFSOCK {
+            identity = FileIdentity(dev: st.st_dev, ino: st.st_ino)
+        } else {
+            identity = nil
+        }
+
+        stateLock.lock()
         listeningFD = fd
+        boundFileIdentity = identity
         running = true
+        stateLock.unlock()
         let thread = Thread { [weak self] in
             self?.acceptLoop()
         }
-        thread.name = "com.orbit.agent.socket.accept"
+        thread.name = "com.hostwren.agent.socket.accept"
         acceptThread = thread
         thread.start()
     }
 
     public func stop() {
+        stateLock.lock()
         running = false
-        if listeningFD >= 0 {
-            shutdown(listeningFD, SHUT_RDWR)
-            close(listeningFD)
-            listeningFD = -1
+        let fd = listeningFD
+        listeningFD = -1
+        let identity = boundFileIdentity
+        boundFileIdentity = nil
+        stateLock.unlock()
+
+        if fd >= 0 {
+            shutdown(fd, SHUT_RDWR)
+            Darwin.close(fd)
         }
-        unlink(socketPath)
+        if let identity {
+            var st = stat()
+            if Darwin.lstat(socketPath, &st) == 0,
+               (st.st_mode & S_IFMT) == S_IFSOCK,
+               st.st_dev == identity.dev,
+               st.st_ino == identity.ino {
+                Darwin.unlink(socketPath)
+            }
+        }
         connectionsLock.lock()
         let active = connections
         connections.removeAll()
@@ -110,11 +183,58 @@ public final class AgentSocketServer {
         }
     }
 
+    private func currentAcceptState() -> (running: Bool, fd: Int32) {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return (running, listeningFD)
+    }
+
+    private func probeSocketPath(_ path: String) -> SocketPathState {
+        var st = stat()
+        guard Darwin.lstat(path, &st) == 0 else {
+            return errno == ENOENT ? .missing : .error(errno)
+        }
+        guard (st.st_mode & S_IFMT) == S_IFSOCK else {
+            return .nonSocket
+        }
+        let probeFD = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
+        guard probeFD >= 0 else {
+            return .error(errno)
+        }
+        defer { Darwin.close(probeFD) }
+        let flags = Darwin.fcntl(probeFD, F_GETFL, 0)
+        if flags >= 0 {
+            _ = Darwin.fcntl(probeFD, F_SETFL, flags | O_NONBLOCK)
+        }
+        var address = sockaddr_un()
+        address.sun_family = sa_family_t(AF_UNIX)
+        let pathBytes = Array(path.utf8)
+        withUnsafeMutableBytes(of: &address.sun_path) { raw in
+            let count = min(pathBytes.count, raw.count - 1)
+            raw.copyBytes(from: pathBytes.prefix(count))
+        }
+        let addressLength = socklen_t(MemoryLayout<sockaddr_un>.size)
+        let result = withUnsafePointer(to: &address) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.connect(probeFD, $0, addressLength)
+            }
+        }
+        if result == 0 || errno == EINPROGRESS || errno == EAGAIN || errno == EWOULDBLOCK {
+            return .activeSocket
+        }
+        if errno == ECONNREFUSED {
+            return .staleSocket
+        }
+        return .error(errno)
+    }
+
     private func acceptLoop() {
-        while running {
-            let client = accept(listeningFD, nil, nil)
+        while true {
+            let state = currentAcceptState()
+            guard state.running, state.fd >= 0 else { break }
+            let client = accept(state.fd, nil, nil)
             if client < 0 {
-                if !running { break }
+                if !currentAcceptState().running { break }
                 if errno == EAGAIN || errno == EWOULDBLOCK {
                     usleep(10_000)
                     continue
@@ -141,11 +261,11 @@ public final class AgentSocketServer {
         }
     }
 
-    private func posixError() -> Error {
+    private func posixError(_ code: Int32 = errno) -> Error {
         NSError(
             domain: NSPOSIXErrorDomain,
-            code: Int(errno),
-            userInfo: [NSLocalizedDescriptionKey: String(cString: strerror(errno))]
+            code: Int(code),
+            userInfo: [NSLocalizedDescriptionKey: String(cString: strerror(code))]
         )
     }
 
@@ -154,8 +274,8 @@ public final class AgentSocketServer {
         var onClose: (() -> Void)?
 
         private let fd: Int32
-        private let readQueue = DispatchQueue(label: "com.orbit.agent.socket.connection.read")
-        private let writeQueue = DispatchQueue(label: "com.orbit.agent.socket.connection.write")
+        private let readQueue = DispatchQueue(label: "com.hostwren.agent.socket.connection.read")
+        private let writeQueue = DispatchQueue(label: "com.hostwren.agent.socket.connection.write")
         private let stateLock = NSLock()
         private var open = true
         private var buffer = Data()
