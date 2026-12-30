@@ -7,24 +7,33 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <description>Orbit macOS stable updates</description>
     <language>zh-CN</language>
     <item>
-      <title>Orbit 0.1.17</title>
-      <description sparkle:format="markdown"><![CDATA[## Changed
+      <title>Orbit 0.2.0</title>
+      <description sparkle:format="markdown"><![CDATA[## Added
 
-- **Hierarchical AI Agent Settings Subpages (macOS & Windows)**: Refactored the AI Agent settings panel into a macOS System Settings–style 3-level drill-down layout (Level 1 Overview with compact gateway/security controls and live summary rows → Level 2 Servers Exposure, Read-Only Databases, Plugin Capability Boundaries, Active Sessions & Audit, and MCP/CLI Setup with copy buttons → Level 3 per-target plugin policy editor with sticky save footer), plus capability-driven `supportsScopeAllowlist` / `supportsResourceDenylist` UI gating that hides Kubernetes Namespace and Secret controls for non-K8s plugins such as Docker.
+- **Testing Workbench Plugin (`com.orbit.testing` v0.1.0) & OPP v1.1 (`daemon` + `webview`)**: Cross-platform API debugging and infinite-canvas DAG functional testing workbench over SSH tunnels, backed by native `PluginWorkspaceTabView` on macOS and Tauri `orbit-plugin:` WebView protocol on Windows. Install directly from **Settings → Plugins → Online Market** (`ibreez3/orbit-plugins`).
+- **Seven-Layer Correctness Assurance System (L1–L7)**: Unified local/CI contract verification (`scripts/check_contracts.py`, `scripts/check.py`, `make check-fast` / `make check` / `make install-hooks`), L4 invariant/property model suite (`model_invariants_tests.rs`), expanded cross-platform CI (`clippy::correctness`, `ORBIT_CHECK_CBINDGEN=1`, `--tests`, Windows `--bins`, conditional `Testing Plugin Checks`), and single-source rule index (`.agents/references/quality-rules.md`).
+- **Unified Release Pipeline & Hostwren Website**: Consolidated macOS & Windows release workflow (`release.yml` + `scripts/release_preflight.py`) and updated Hostwren website assets.
+
+## Changed
+
+- **Hostwren Product Branding**: Unified macOS, Windows, docs, and official plugins under the **Hostwren** brand while keeping historical Bundle IDs (`com.orbit.terminal` / `com.orbit.terminal.windows`), CLI/MCP binaries, local data paths, and release artifact naming for seamless upgrades.
+- **Default Secret-Stripped Config Export on macOS**: Aligned macOS config export with Windows to exclude credentials by default with an opt-in checkbox (`orbit_export_config_with_options`).
 
 ## Fixed
 
-- **Kubernetes Local Kubeconfig & GUI `kubectl` Resolution**: Resolved multi-context kubeconfig handling, GUI `kubectl` PATH lookup, and cluster configuration form modes (`6f56bc4`).
+- **Credential Redaction & Vault Safety**: Centralized secret stripping in `redact::CREDENTIAL_JSON_FIELDS` / `strip_secret_fields` (closing `proxy_password` export leak), expanded encrypted vault detection to `proxy_password` and `plugin_secrets`, and switched `:memory:` databases to ephemeral in-memory keys.
+- **Plugin Security Hardening**: Strict multi-document YAML & duplicate-key-rejecting JSON manifest validation in `plugins/policy.rs`, sensitive host path & symlink denylist in `host.sftp.upload`, and Windows `open_local_path` `.data` sandbox with `\\?\` prefix stripping for `explorer.exe`.
+- **Shutdown, Migrations & Sync Convergence**: Moved `SshManager` shutdown and `port_forwards` cleanup outside mutex locks, made SQLite `ALTER TABLE` migrations fail-closed, and added `server_tag_links` tombstones with RFC3339 UTC sync convergence.
 
 ## Upgrade Note
 
 - Users upgrading from v0.0.8 or earlier need a one-time manual DMG install due to Sparkle public key rotation; subsequent updates will deliver automatically via Sparkle.]]></description>
-      <sparkle:fullReleaseNotesLink>https://github.com/ibreez3/orbit/releases/tag/v0.1.17</sparkle:fullReleaseNotesLink>
-      <pubDate>Tue, 22 Dec 2026 09:58:06 +0000</pubDate>
-      <enclosure url="https://github.com/ibreez3/orbit/releases/download/v0.1.17/Orbit-v0.1.17-AppleSilicon.dmg" sparkle:version="33" sparkle:shortVersionString="0.1.17" sparkle:minimumSystemVersion="13.0" sparkle:edSignature="UEKys1QasHG9eEaOXpeyymOuKzy/xRTXpok9J1yCVDaddUY6DWco/AfOxGLyCo+rnVDyNcGBd06YpAkS2YNiBQ==" length="20195721" type="application/x-apple-diskimage"></enclosure>
+      <sparkle:fullReleaseNotesLink>https://github.com/ibreez3/orbit/releases/tag/v0.2.0</sparkle:fullReleaseNotesLink>
+      <pubDate>Wed, 30 Dec 2026 06:34:29 +0000</pubDate>
+      <enclosure url="https://github.com/ibreez3/orbit/releases/download/v0.2.0/Orbit-v0.2.0-AppleSilicon.dmg" sparkle:version="34" sparkle:shortVersionString="0.2.0" sparkle:minimumSystemVersion="13.0" sparkle:edSignature="z8jK+RHB+9kHQ/AjYgALAueYCiXSgYl62G9PojyBYjoP3vGAIcGBKBEdCKSqT3DwrJNdgG+4ybUN6p59huBKCg==" length="20361853" type="application/x-apple-diskimage"></enclosure>
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: 3ZMfwUoS3ZorKx3lOrUBMX5I9KXPATGSrPRrm0+FcMjx/kltKIq0Kw5QMqJPPO21JKznUXyRHLywjT2XteH0Cw==
-length: 2310
+edSignature: J+qbP61kpz6FMRL6fH0EZ8qWG8PXTRLOdJWNvFc/ntiJYj8Q97q5Pz22Al60U9aFz4wMwi7jit7PLQbf/I/OCQ==
+length: 3896
 -->
